@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "migrations": [
+    {
+      "name": "0000_accthub_baseline.sql",
+      "sha256": "87c1b0a55adfca476ebafe72dd6110f76501ed4f8a40613e4cda05072cc185c0"
+    }
+  ]
+}
