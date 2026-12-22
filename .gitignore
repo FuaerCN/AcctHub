@@ -1,0 +1,47 @@
+# 依赖目录
+node_modules/
+.pnpm-store/
+
+# 构建产物
+dist/
+build/
+release/
+.vite/
+*.tsbuildinfo
+
+# 测试产物
+test-results/
+playwright-report/
+
+# Cloudflare Wrangler 与本地 D1 / Miniflare 状态
+.wrangler/
+.dev.vars
+.dev.vars.*
+wrangler.local.toml
+
+# 环境变量与密钥
+.env
+.env.local
+.env.*.local
+
+# 日志
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+
+# AI 编辑器与临时工作目录
+.trae/
+.cursor/
+.claude/
+.windsurf/
+.screenshots/
+
+# 编辑器与操作系统文件
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
