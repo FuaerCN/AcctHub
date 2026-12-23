@@ -1,8 +1,11 @@
 name: AcctHub 部署
 
 on:
-  push:
+  workflow_run:
+    workflows: ["AcctHub CI"]
+    types: [completed]
     branches: ["main"]
+  push:
     tags:
       - "v*.*.*"
   workflow_dispatch:
@@ -20,6 +23,7 @@ permissions:
 jobs:
   check_credentials:
     name: 检查 Cloudflare 部署凭据
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     outputs:
       ready: ${{ steps.check.outputs.ready }}
@@ -37,7 +41,7 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::尚未配置 CLOUDFLARE_API_TOKEN 或 CLOUDFLARE_ACCOUNT_ID Secrets，本次自动跳过 Cloudflare 部署。配置后每次推送 main 或发版 Tag 将自动部署到 $TARGET 环境。"
+            echo "::notice::尚未配置 CLOUDFLARE_API_TOKEN 或 CLOUDFLARE_ACCOUNT_ID Secrets，已自动跳过 Cloudflare 部署。配置后每次推送 main 或发版 Tag 将自动部署到 $TARGET 环境。"
           fi
 
   deploy:
@@ -57,6 +61,8 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -65,6 +71,7 @@ jobs:
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
       - name: 运行静态检查、架构守卫与单元测试
+        if: github.event_name != 'workflow_run'
         run: |
           pnpm run lint
           pnpm run typecheck
