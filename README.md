@@ -7,7 +7,7 @@
   <h1>AcctHub</h1>
   <p>运行在 <strong>Cloudflare Workers + D1</strong> 边缘计算栈上的全栈多级代理自动发卡与数字商品交易系统，覆盖零成本边缘部署、白牌分站分发、多渠道支付聚合、上游货源对接与金融级资金账本对账。</p>
   <p align="center" style="display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; margin: 12px 0 16px;">
-    <a href="https://github.com/GXSZone/AcctHub/releases" title="Release v0.1.0-beta.1" style="display: inline-flex; align-items: center; line-height: 0;"><img src="https://img.shields.io/badge/Release-v0.1.0--beta.1-D97757?style=flat-square" alt="" width="138" height="20" style="width: 138px; height: 20px; margin: 0; vertical-align: middle; display: inline-block;" /></a>
+    <a href="https://github.com/GXSZone/AcctHub/releases" title="Release v0.1.0-beta.2" style="display: inline-flex; align-items: center; line-height: 0;"><img src="https://img.shields.io/badge/Release-v0.1.0--beta.2-D97757?style=flat-square" alt="" width="138" height="20" style="width: 138px; height: 20px; margin: 0; vertical-align: middle; display: inline-block;" /></a>
     <a href="https://accthub-demo.gxszone.workers.dev" title="Live Demo" style="display: inline-flex; align-items: center; line-height: 0;"><img src="https://img.shields.io/badge/Live%20Demo-Online-10B981?style=flat-square" alt="" width="114" height="20" style="width: 114px; height: 20px; margin: 0; vertical-align: middle; display: inline-block;" /></a>
     <a href="./docs/deployment.md" title="Cloudflare Workers + D1" style="display: inline-flex; align-items: center; line-height: 0;"><img src="https://img.shields.io/badge/Cloudflare-Workers%20%2B%20D1-F38020?style=flat-square&logo=cloudflare&logoColor=white" alt="" width="169" height="20" style="width: 169px; height: 20px; margin: 0; vertical-align: middle; display: inline-block;" /></a>
     <a href="./docs/architecture.md" title="TypeScript 5.8" style="display: inline-flex; align-items: center; line-height: 0;"><img src="https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="" width="113" height="20" style="width: 113px; height: 20px; margin: 0; vertical-align: middle; display: inline-block;" /></a>
@@ -19,7 +19,7 @@
 
 > [!WARNING]
 > **公开测试（Beta）阶段声明**
-> 本项目当前处于 **公开测试（`v0.1.0-beta.1`）阶段**，核心资金账本、并发防超卖、安全防线与全栈自动化门禁（单元与集成测试、真实 D1 运行时测试、Playwright E2E）均已通过校验。在正式承载真实线上资金交易前，仍建议先在 Staging 预发环境使用真实 D1 与真实支付商户号完成小流量全链路实单验收。
+> 本项目当前处于 **公开测试（`v0.1.0-beta.2`）阶段**，核心资金账本、并发防超卖、安全防线与全栈自动化门禁（单元与集成测试、真实 D1 运行时测试、Playwright E2E）均已通过校验。在正式承载真实线上资金交易前，仍建议先在 Staging 预发环境使用真实 D1 与真实支付商户号完成小流量全链路实单验收。
 
 ---
 

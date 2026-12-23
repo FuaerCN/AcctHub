@@ -1,6 +1,6 @@
 {
   "name": "accthub",
-  "version": "0.1.0-beta.1",
+  "version": "0.1.0-beta.2",
   "description": "基于 Cloudflare Workers + D1 的全栈多级代理自动发卡与数字商品交易系统",
   "license": "Apache-2.0",
   "private": true,
