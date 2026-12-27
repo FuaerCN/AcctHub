@@ -8,6 +8,10 @@
 
 [文档目录](docs/README.md) · [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [版本变化](CHANGELOG.md) · [Apache-2.0](LICENSE)
 
+## 版本与安装方式
+
+本分支提供 PostgreSQL 16 版。已发布的 `v0.1.0-beta.2` 使用旧架构。两者的账户、资金、订单和部署方式不互通。首次使用请从同一标签或提交获取应用与文档。已有店铺先阅读[切换与回退指南](docs/release.md)。
+
 ## 首次使用
 
 准备 Docker Compose，按[部署与首次开店](docs/postgres-store.md)配置独立数据库密码、卡密密钥、验证器密钥和首位管理员。只在隔离环境使用演示数据。
@@ -15,12 +19,9 @@
 1. 管理员创建商品、设置成本和售价、补库存，再预检并上架。
 2. 买家在[收银台](docs/checkout.md)使用钱包、在线付款或混合支付。可按商品选择即时交付或手动领取，审核优先。
 3. 在[经营工作台](docs/desk.md)处理异常和查账，在[供应页](docs/supply.md)管理批次，买家可在[资产中心](docs/assets.md)续费、领取和下载。
-
 4. 配置[购买表单](docs/forms.md)后，检查普通购买、活动和分销是否能提交交付信息。提供私有下载时，按[归档手册](docs/archive.md)在空库和新目录中演练恢复。
 
-这是全新安装入口。没有旧协议适配、旧会话复用或历史余额导入。存量资金和未结订单须单独核对。切换前请阅读[功能与流程对照](docs/features.md)。
-
-[密钥、渠道与日结核对](docs/integrations.md) · [本机演示收银台](docs/demo.md) · [验收与评分](docs/review.md)
+[密钥、渠道与日结核对](docs/integrations.md) · [本机演示收银台](docs/demo.md) · [验收记录与限制](docs/review.md)
 
 ## 开发与验收
 

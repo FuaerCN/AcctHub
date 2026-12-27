@@ -2,6 +2,8 @@
 
 [项目首页](../README.md) · [变更记录](../CHANGELOG.md) · [安全反馈](../SECURITY.md)
 
+[版本选择、切换与回退](release.md) · [历史版本差异](features.md)
+
 ## 开店与运营
 
 1. 阅读[功能与流程对照](features.md)，确认存量账户、资金和订单的切换边界。
