@@ -1,0 +1,447 @@
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { Copy, RefreshCw, Ticket } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { z } from 'zod';
+import { formatCny } from '../../packages/money';
+import { Articles, StockAlert } from './Content';
+import { FxPrice } from './Fx';
+import { post, type Text } from './fields';
+import { Group } from './Group';
+import { Card, Redeem } from './manage';
+import { History } from './orders';
+import { Pricing } from './Pricing';
+import { FilterOffers, useStorefront } from './PublicShop';
+import { Term } from './Seats';
+import { type Action, api, issue, pendingOrder, useShop } from './shop';
+import { Topup } from './Topup';
+import { Usdt } from './Usdt';
+
+const price = (cents: string) => `¥${formatCny(BigInt(cents))}`;
+function License({ id, t }: { id: string; t: Text }) {
+  const [status, setStatus] = useState<'copy' | 'copied' | 'manual'>('copy');
+  return (
+    <button
+      className="plain"
+      type="button"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(id);
+          setStatus('copied');
+        } catch {
+          setStatus('manual');
+        }
+      }}
+    >
+      <Copy size={14} />
+      {t[status]}
+    </button>
+  );
+}
+
+export default function Shop({
+  email,
+  slug,
+  admin,
+  session,
+  t,
+  lang,
+  active,
+}: {
+  email: string;
+  slug: string;
+  admin: boolean;
+  session: string;
+  t: Text;
+  lang: string;
+  active: boolean;
+}) {
+  const pendingKey = JSON.stringify(['accthub.purchase', slug, email]);
+  const { store, action, refresh } = useShop(session, pendingKey);
+  const site = useStorefront(slug);
+  const [cmd, setCmd] = useState<Action | undefined>(() => pendingOrder(pendingKey));
+  const draftKey = JSON.stringify(['accthub.checkout', slug, email]);
+  const [draft, setDraft] = useState(() => pendingOrder(draftKey));
+  const [latest, setLatest] = useState('');
+  const dialog = useRef<HTMLDialogElement>(null);
+  const { data } = store;
+  const unknown =
+    !action.isPending &&
+    ((cmd?.kind === 'buy' && Boolean(pendingOrder(pendingKey))) ||
+      (action.error && issue(action.error) === 'INTERNAL'));
+  const blocked = Boolean(unknown || action.isPending);
+  const [coupon, setCoupon] = useState(cmd?.kind === 'buy' ? (cmd.coupon ?? '') : '');
+  const check = useMutation({
+    mutationFn: (input: { sku: string; coupon: string }) =>
+      api(z.object({ price: z.string().regex(/^[0-9]{1,18}$/) }), session, '/quote', post(input)),
+  });
+  const applied =
+    cmd?.kind === 'buy' && cmd.coupon
+      ? cmd.expectedCents
+      : check.data && check.variables?.coupon === coupon.trim() && check.variables?.sku === cmd?.item.sku
+        ? check.data.price
+        : null;
+  const needsQuote = cmd?.kind === 'buy' && Boolean(coupon.trim()) && !applied;
+  const [redeem, setRedeem] = useState('');
+  const selected = cmd?.kind === 'buy' ? cmd : undefined;
+  const quote = useQuery({
+    queryKey: ['credit-quote', selected?.requestId, applied, coupon.trim()],
+    enabled: Boolean(selected && !admin && !blocked && !needsQuote && !selected.promoCents),
+    retry: false,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    queryFn: ({ signal }) =>
+      api(
+        z.object({ price: z.string(), maximum: z.string().regex(/^\d{1,19}$/) }),
+        session,
+        '/referrals/quote',
+        { ...post({ sku: selected?.item.sku, coupon: coupon.trim() || undefined }), signal }
+      ),
+  });
+  const due = applied ?? selected?.item.price ?? '0';
+  const maxCredit = quote.data?.price === due ? quote.data.maximum : '0';
+  const promoCents = selected?.promoCents ?? (redeem || undefined);
+  const cash = (BigInt(due) - BigInt(promoCents ?? '0')).toString();
+  function gap(value: string) {
+    return BigInt(value) - BigInt(data?.balance ?? '0');
+  }
+  const remainder =
+    draft?.kind === 'buy'
+      ? gap(draft.expectedCents ?? draft.item.price) - BigInt(draft.promoCents ?? '0')
+      : 0n;
+  const shortfall = cmd?.kind === 'buy' && !unknown && !needsQuote && data ? gap(cash) : 0n;
+  function clearDraft() {
+    setDraft(undefined);
+    sessionStorage.removeItem(draftKey);
+  }
+  function ask(next: Action) {
+    setRedeem('');
+    setCoupon(next.kind === 'buy' ? (next.coupon ?? '') : '');
+    check.reset();
+    action.reset();
+    setCmd(next);
+    dialog.current?.showModal();
+  }
+  function submit() {
+    if (!cmd || action.isPending || needsQuote) return;
+    if (cmd.kind === 'buy' && shortfall > 0n) {
+      sessionStorage.setItem(
+        draftKey,
+        JSON.stringify({
+          title: cmd.item.title,
+          kind: cmd.item.kind,
+          sku: cmd.item.sku,
+          expectedCents: applied ?? cmd.item.price,
+          coupon: applied ? coupon.trim().toUpperCase() : undefined,
+          promoCents,
+          requestId: cmd.requestId,
+        })
+      );
+      setDraft(pendingOrder(draftKey));
+      dialog.current?.close();
+      document.getElementById('funding')?.scrollIntoView({ block: 'center' });
+      return;
+    }
+    if (cmd.kind === 'buy' && draft?.kind === 'buy' && draft.requestId === cmd.requestId) clearDraft();
+    action.mutate(
+      cmd.kind === 'buy'
+        ? { ...cmd, promoCents, coupon: coupon.trim() || undefined, expectedCents: due }
+        : cmd,
+      {
+        onSuccess: (order) => {
+          if (cmd.kind === 'buy') setLatest(order.id);
+          dialog.current?.close();
+          document.getElementById('order-search')?.scrollIntoView({ block: 'center' });
+        },
+        onError: (e) => {
+          if (issue(e) !== 'INTERNAL') dialog.current?.close();
+        },
+      }
+    );
+  }
+  return (
+    <main>
+      <div className="between">
+        <h1 style={{ overflowWrap: 'anywhere' }}>{site.data?.brand || t.market}</h1>
+        <button
+          type="button"
+          className="plain"
+          disabled={store.isFetching}
+          onClick={() => {
+            refresh();
+            site.refetch();
+          }}
+        >
+          <RefreshCw size={15} />
+          {t.refresh}
+        </button>
+      </div>
+      {store.isPending && <p>{t.busy}</p>}
+      {unknown && (
+        <div role="alert" className="between">
+          {t.unknown}
+          <button type="button" onClick={() => dialog.current?.showModal()}>
+            {t.retry}
+          </button>
+        </div>
+      )}
+      {store.error && <p role="alert">{t[issue(store.error)]}</p>}
+      {action.error && !unknown && <p role="alert">{t[issue(action.error)]}</p>}
+      {data && !store.error && (
+        <>
+          <section className="cover">
+            <span>{t.wallet}</span>
+            <strong>{price(data.balance)}</strong>
+            <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              {site.data?.announcement || t.marketIntro}
+            </p>
+          </section>
+          {site.data?.paused && <p role="alert">{t.PAUSED}</p>}
+          <div id="funding">
+            {draft?.kind === 'buy' && !unknown && (
+              <article>
+                <h2>
+                  {draft.item.title} ·{' '}
+                  {price(
+                    (
+                      BigInt(draft.expectedCents ?? draft.item.price) - BigInt(draft.promoCents ?? '0')
+                    ).toString()
+                  )}
+                </h2>
+                <p>{t.fundNote}</p>
+                {remainder > 0n ? (
+                  <strong>
+                    {t.shortfall} · {price(remainder.toString())}
+                  </strong>
+                ) : (
+                  <button id="resume-buy" type="button" disabled={blocked} onClick={() => ask(draft)}>
+                    {t.continueBuy}
+                  </button>
+                )}
+                <button type="button" className="plain" onClick={clearDraft}>
+                  {t.cancel}
+                </button>
+              </article>
+            )}
+          </div>
+          <Redeem t={t} session={session} />
+          <Topup
+            t={t}
+            session={session}
+            lang={lang}
+            shortfall={remainder > 0n && remainder <= 99999999n ? remainder : undefined}
+          />
+          <Usdt t={t} session={session} lang={lang} />
+          {!admin && active && (
+            <>
+              <Pricing t={t} session={session} admin={false} lang={lang} />
+              <Group t={t} session={session} admin={false} lang={lang} />
+            </>
+          )}
+          <Articles slug={slug} />
+          <h2>{t.offers}</h2>
+          <FilterOffers items={data.offers} t={t}>
+            {(items) => (
+              <section className="grid">
+                {items.map((item) => (
+                  <article key={item.sku}>
+                    <Ticket />
+                    <h3>{item.title}</h3>
+                    {item.options}
+                    <Term days={item.serviceDays} />
+                    {item.category && <small>{item.category}</small>}
+                    {item.description && (
+                      <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.description}</p>
+                    )}
+                    <small>
+                      {t[item.kind]} · {t.stock} · {item.available}
+                    </small>
+                    <div className="between">
+                      <b>
+                        {item.retail && item.retail !== item.price && <del>{price(item.retail)} </del>}
+                        {price(item.price)}
+                        <FxPrice cents={item.price} />
+                      </b>
+                      <button
+                        type="button"
+                        disabled={blocked || site.data?.paused || item.available <= 0}
+                        onClick={() => ask({ kind: 'buy', item, requestId: crypto.randomUUID() })}
+                      >
+                        {item.available ? t.buy : t.SOLD_OUT}
+                      </button>
+                    </div>
+                    {!item.available && <StockAlert t={t} session={session} lang={lang} sku={item.sku} />}
+                  </article>
+                ))}
+              </section>
+            )}
+          </FilterOffers>
+          <h2>{t.orders}</h2>
+          <History t={t} session={session} key={latest}>
+            {(item) => (
+              <article key={item.id} className="between order">
+                <div>
+                  <b>{item.title}</b>
+                  <small>
+                    {price((BigInt(item.price) - BigInt(item.promoCents ?? '0')).toString())}{' '}
+                    {item.promoCents && item.promoCents !== '0' && (
+                      <>
+                        + {t.promo} {price(item.promoCents)}
+                      </>
+                    )}{' '}
+                    · {item.group_id && t.groups}{' '}
+                    {item.reviewPending && item.state === 'reserved' ? t.pending : t[item.state]}
+                  </small>
+                  <code>{item.id}</code>
+                </div>
+                {active &&
+                  item.state === 'claimed' &&
+                  (item.kind === 'card' ? (
+                    <Card session={session} t={t} id={item.id} />
+                  ) : (
+                    <License id={item.id} t={t} />
+                  ))}
+                {item.state === 'reserved' && (
+                  <div className="buttons">
+                    {!item.group_id && (
+                      <button
+                        type="button"
+                        className="plain"
+                        disabled={blocked}
+                        onClick={() => ask({ kind: 'refund', item })}
+                      >
+                        {t.refund}
+                      </button>
+                    )}
+                    {!item.reviewPending && (
+                      <button type="button" disabled={blocked} onClick={() => ask({ kind: 'claim', item })}>
+                        {item.kind === 'card' ? t.claimCard : t.claim}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </article>
+            )}
+          </History>
+        </>
+      )}
+      <dialog
+        ref={dialog}
+        aria-labelledby="confirm"
+        onCancel={(e) => {
+          if (action.isPending) e.preventDefault();
+        }}
+      >
+        {cmd && (
+          <>
+            <h2 id="confirm">
+              {cmd.kind === 'claim' && cmd.item.kind === 'card' ? t.claimCard : t[cmd.kind]} ·{' '}
+              {cmd.item.title}
+            </h2>
+            {cmd.kind === 'buy' ? (
+              <>
+                <form
+                  className="inline"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!blocked && coupon.trim()) check.mutate({ sku: cmd.item.sku, coupon: coupon.trim() });
+                  }}
+                >
+                  <input
+                    name="coupon"
+                    value={coupon}
+                    disabled={blocked || check.isPending || !!cmd.coupon || !!cmd.promoCents}
+                    aria-label={t.coupon}
+                    placeholder={t.couponHint}
+                    maxLength={32}
+                    onChange={(e) => {
+                      setRedeem('');
+                      setCoupon(e.target.value);
+                      check.reset();
+                    }}
+                  />
+                  <button
+                    id="coupon-apply"
+                    type="submit"
+                    className="plain"
+                    disabled={!coupon.trim() || check.isPending || blocked}
+                  >
+                    {t.apply}
+                  </button>
+                </form>
+                {cmd.promoCents ? (
+                  <p>
+                    {t.promo} · {price(cmd.promoCents)}
+                  </p>
+                ) : (
+                  !blocked &&
+                  (maxCredit !== '0' || redeem) && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={!!redeem}
+                        onChange={(e) => setRedeem(e.currentTarget.checked ? maxCredit : '')}
+                      />
+                      {t.promo} · {price(redeem || maxCredit)}
+                    </label>
+                  )
+                )}
+                {check.error && <p role="alert">{t[issue(check.error)]}</p>}
+                <b>
+                  {t.totalDue} {applied && !cmd.coupon && <del>{price(cmd.item.price)}</del>} {price(cash)}
+                </b>
+              </>
+            ) : (
+              <b>
+                {price((BigInt(cmd.item.price) - BigInt(cmd.item.promoCents ?? '0')).toString())}{' '}
+                {cmd.item.promoCents && cmd.item.promoCents !== '0' && (
+                  <>
+                    + {t.promo} {price(cmd.item.promoCents)}
+                  </>
+                )}
+              </b>
+            )}
+            <p>
+              {cmd.kind === 'buy'
+                ? t.purchaseNote
+                : cmd.kind === 'claim'
+                  ? cmd.item.kind === 'card'
+                    ? t.cardNote
+                    : t.confirmClaim
+                  : t.confirmRefund}
+            </p>
+            {shortfall > 0n && (
+              <p>
+                {t.shortfall} · {price(shortfall.toString())}
+                <br />
+                {t.fundNote}
+              </p>
+            )}
+            {unknown && <p role="alert">{t.unknown}</p>}
+            <div className="buttons">
+              <button
+                type="button"
+                className="plain"
+                disabled={action.isPending}
+                onClick={() => dialog.current?.close()}
+              >
+                {t.cancel}
+              </button>
+              <button type="button" disabled={action.isPending || needsQuote} onClick={submit}>
+                {action.isPending
+                  ? t.busy
+                  : shortfall > 0n
+                    ? t.fund
+                    : unknown
+                      ? t.retry
+                      : cmd.kind === 'claim' && cmd.item.kind === 'card'
+                        ? t.claimCard
+                        : t[cmd.kind]}
+              </button>
+            </div>
+          </>
+        )}
+      </dialog>
+    </main>
+  );
+}

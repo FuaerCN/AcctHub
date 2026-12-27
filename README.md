@@ -12,6 +12,8 @@
 
 这是全新安装入口。没有旧协议适配、旧会话复用或历史余额导入。存量资金和未结订单须单独核对。切换前请阅读[功能与流程对照](docs/features.md)。
 
+[密钥、渠道与日结核对](docs/integrations.md) · [本机演示收银台](docs/demo.md)
+
 ## 开发与验收
 
 使用 Node.js 24.19.0、pnpm 10.34.9 和 Docker，确保能启动 PostgreSQL 16 容器。

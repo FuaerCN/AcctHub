@@ -2,6 +2,7 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import type { Actor } from '../../packages/store/index.ts';
+import { availability } from '../../packages/upstream/availability.ts';
 import { BudgetExceeded, budgetInput, setBudget } from '../../packages/upstream/budget.ts';
 import {
   overview,
@@ -12,11 +13,12 @@ import {
   sourceOne,
   sources,
 } from '../../packages/upstream/index.ts';
+import { identifier, permitted } from '../../packages/upstream/protocol.ts';
 
 const request = z.strictObject({
   requestId: z.uuid().toLowerCase(),
   source: z.string().regex(/^[a-z0-9_-]{1,48}$/),
-  remoteSku: z.uuid().toLowerCase(),
+  remoteSku: identifier,
   sku: z.uuid().toLowerCase(),
   cents: z.string().regex(/^[1-9]\d{0,11}$/),
 });
@@ -44,8 +46,11 @@ export function installUpstream(app: Hono<{ Variables: { actor: Actor } }>, db: 
     const source = sources(c.get('actor').tenant).find((s) => s.id === c.req.param('source'));
     if (!source) return c.json({ code: 'NOT_FOUND' }, 404);
     const data = await products(source);
-    return data ? c.json(data) : c.json({ code: 'UPSTREAM' }, 502);
+    return data
+      ? c.json(data.map((p) => (permitted(source, p.sku, p.price) ? p : { ...p, readOnly: true })))
+      : c.json({ code: 'UPSTREAM' }, 502);
   });
+  app.get('/api/upstream/availability', async (c) => c.json(await availability(db, c.get('actor').tenant)));
   app.post('/api/upstream/route', async (c) => {
     const cmd = request
       .pick({ requestId: true, sku: true, cents: true })

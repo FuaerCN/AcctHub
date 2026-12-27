@@ -5,9 +5,10 @@ import postgres from 'postgres';
 if (!process.env.DATABASE_URL) throw new Error('缺少 DATABASE_URL');
 const db = postgres(process.env.DATABASE_URL, { max: 1, onnotice: () => undefined });
 const path = new URL('../packages/database/', import.meta.url);
-const files = readdirSync(path)
-  .filter((x) => /^\d{3}-[a-z-]+\.sql$/.test(x))
-  .sort();
+const entries = readdirSync(path);
+const files = entries.filter((x) => /^\d{3}-[a-z-]+\.sql$/.test(x)).sort();
+if (!files.length || entries.some((name) => /\.sql$/i.test(name) && !files.includes(name)))
+  throw new Error('数据库迁移清单为空或存在命名异常');
 try {
   await db.begin(async (tx) => {
     await tx`select pg_advisory_xact_lock(900615101)`;
@@ -17,6 +18,7 @@ try {
     for (const [i, name] of files.entries()) {
       if (Number(name.slice(0, 3)) !== i + 1) throw new Error(`迁移序号不连续 ${name}`);
       const source = readFileSync(new URL(name, path), 'utf8').replaceAll('\r\n', '\n');
+      if (!source.trim()) throw new Error(`迁移为空 ${name}`);
       const digest = createHash('sha256').update(source).digest('hex');
       if (previous[i]) {
         if (previous[i].name !== name || previous[i].digest !== digest)

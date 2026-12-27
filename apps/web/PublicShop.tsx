@@ -1,12 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { z } from 'zod';
 import { catalog, type Offer } from '../../packages/contracts/store.ts';
 import { formatCny } from '../../packages/money';
 import { Articles } from './Content';
 import { FxPrice, FxProvider } from './Fx';
 import type { Text } from './fields';
-import { findOffer } from './find';
+import { findOffer, paths } from './find';
 import { Term } from './Seats';
 import { api } from './shop';
 
@@ -46,20 +46,116 @@ const filters: Record<string, string[]> = {
 };
 
 const published = catalog.shape.offers.element.extend({ description: z.string(), category: z.string() });
+const discovery: Record<string, string[]> = {
+  'zh-CN': [
+    '卡片',
+    '列表',
+    '本地选品',
+    '例如「帮我找 办公 预算 50 元 有货」。可继续输入关键词或「库存至少 2」逐步筛选。只检索当前目录。',
+    '添加条件',
+    '匹配规格数',
+    '有货最低价',
+    '移除条件',
+    '标签',
+    '分类路径',
+  ],
+  'zh-TW': [
+    '卡片',
+    '清單',
+    '本機選品',
+    '例如「幫我找 辦公 預算 50 元 有貨」。繼續輸入關鍵詞或「庫存至少 2」逐步篩選。只搜尋目前目錄。',
+    '新增條件',
+    '符合規格數',
+    '有貨最低價',
+    '移除條件',
+    '標籤',
+    '分類路徑',
+  ],
+  en: [
+    'Cards',
+    'List',
+    'Local product finder',
+    'Try “Show me Office budget 50 in stock”. Add keywords or “stock >= 2” to narrow the current catalog.',
+    'Add filter',
+    'Matching options',
+    'Lowest in-stock price',
+    'Remove filter',
+    'Tags',
+    'Category path',
+  ],
+  ja: [
+    'カード',
+    'リスト',
+    'ローカル商品検索',
+    '例「オフィス 予算 50 在庫あり」。キーワードや「在庫>=2」で現在の商品を絞り込みます。',
+    '条件を追加',
+    '該当する仕様数',
+    '在庫ありの最低価格',
+    '条件を解除',
+    'タグ',
+    'カテゴリー階層',
+  ],
+  ko: [
+    '카드',
+    '목록',
+    '로컬 상품 찾기',
+    '예시 “오피스 예산 50 재고 있음”. 키워드나 “재고>=2”로 현재 목록을 좁힙니다.',
+    '조건 추가',
+    '일치 옵션 수',
+    '재고 보유 최저가',
+    '조건 삭제',
+    '태그',
+    '카테고리 경로',
+  ],
+};
 const content = z.object({
   slug: z.string(),
   paused: z.boolean(),
   brand: z.string(),
+  theme: z.enum(['indigo', 'jade', 'plum', 'copper']).default('indigo'),
+  seoTitle: z.string().default(''),
+  seoDescription: z.string().default(''),
   announcement: z.string(),
   offers: z.array(published),
 });
 export function useStorefront(slug: string) {
-  return useQuery({
+  const query = useQuery({
     queryKey: ['public', slug],
     enabled: /^[a-z0-9][a-z0-9-]{0,47}$/.test(slug),
     queryFn: ({ signal }) => api(content, '', `/shops/${slug}`, { signal }),
     retry: false,
   });
+  const data = query.error ? undefined : query.data;
+  const lang = document.documentElement.lang;
+  useEffect(() => {
+    if (!data || !lang) return;
+    const title = document.title;
+    const next = data.seoTitle || data.brand || title;
+    document.title = next;
+    const meta = document.createElement('meta');
+    meta.name = 'description';
+    meta.content = data.seoDescription || data.announcement.slice(0, 200);
+    if (meta.content) document.head.append(meta);
+    const [accent, bg, shade] = {
+      indigo: ['#304ac5', '#f4f5f9', '#18295a'],
+      jade: ['#076852', '#f1f7f4', '#0b3534'],
+      plum: ['#77386c', '#faf5f9', '#352048'],
+      copper: ['#944324', '#fcf7f2', '#41251e'],
+    }[data.theme];
+    const style = document.body.style;
+    const cover = document.querySelector<HTMLElement>('.login .cover');
+    style.setProperty('--blue', accent);
+    style.backgroundColor = bg;
+    if (cover) cover.style.backgroundImage = `linear-gradient(113deg,${shade},${accent})`;
+    return () => {
+      if (document.title === next) document.title = title;
+      meta.remove();
+      style.removeProperty('--blue');
+      style.removeProperty('background-color');
+      cover?.style.removeProperty('background-image');
+    };
+  }, [data, lang]);
+  return query;
 }
 
 export function FilterOffers({
@@ -85,16 +181,27 @@ export function FilterOffers({
   const [picked, pick] = useState<Record<string, string>>({});
   const [find, setFind] = useState('');
   const [category, setCategory] = useState('');
-  const categories = [...new Set(items.map((i) => i.category ?? '').filter(Boolean))].sort();
+  const [cards, list, finder, example, add, count, lowest, remove, tagsLabel, categoryLabel] =
+    discovery[lang] ?? discovery.en;
+  const [compact, setCompact] = useState(false);
+  const [conversation, setConversation] = useState<string[]>([]);
+  const [tags, setTags] = useState<string[]>([]);
+  const availableTags = [...new Set(items.flatMap((item) => item.tags ?? []))].sort();
+  const categories = [...new Set(items.flatMap((i) => paths(i.category)))].sort();
   const selected = categories.includes(category) ? category : '';
-  const matches = findOffer(find);
+  const matches = [find, ...conversation].map(findOffer);
   const filtered = items.filter(
-    (i) =>
-      (!selected || selected === i.category) &&
+    (i, index) =>
+      (!selected || paths(i.category).includes(selected)) &&
+      tags.every((tag) => i.tags?.includes(tag)) &&
       (!stock || i.available > 0) &&
       (!featured || i.featured) &&
       (!kind || kind === i.kind) &&
-      matches(i)
+      matches.every((test) => test(source[index]))
+  );
+  const best = filtered.reduce<Visible | undefined>(
+    (a, b) => (b.available > 0 && (!a || BigInt(b.price) < BigInt(a.price)) ? b : a),
+    undefined
   );
   const groups = new Map<string, Offer[]>();
   for (const item of filtered) {
@@ -108,8 +215,11 @@ export function FilterOffers({
     const item =
       options.find((o) => o.sku === picked[key]) ?? options.find((o) => o.available > 0) ?? options[0];
     const selector =
-      item.family || item.featured ? (
+      item.family || item.featured || item.tags?.length ? (
         <div style={{ marginBlock: 10, overflowWrap: 'anywhere' }}>
+          {item.tags?.length ? (
+            <small style={{ display: 'block' }}>{item.tags.map((tag) => `#${tag}`).join(' ')}</small>
+          ) : null}
           {item.featured && <strong style={{ color: '#3154ba' }}>★ {featuredLabel} </strong>}
           {item.family && (
             <label>
@@ -148,6 +258,56 @@ export function FilterOffers({
     });
   return (
     <FxProvider lang={lang}>
+      <details
+        style={{ background: '#fff', color: '#1a253f', borderRadius: 10, paddingInline: 12, marginBlock: 10 }}
+      >
+        <summary>{finder}</summary>
+        <small>{example}</small>
+        {conversation.map((q, index) => (
+          <button
+            type="button"
+            key={q}
+            className="plain"
+            style={{ marginBlock: 6, overflowWrap: 'anywhere', maxWidth: '100%' }}
+            aria-label={`${remove} ${q}`}
+            onClick={() => setConversation(conversation.filter((_, i) => i !== index))}
+          >
+            {q} ×
+          </button>
+        ))}
+        {conversation.length > 0 && (
+          <div role="status" style={{ overflowWrap: 'anywhere' }}>
+            {count} · {filtered.length}
+            {best && (
+              <div>
+                {lowest} · {best.title} {best.variant} · ¥{formatCny(BigInt(best.price))} · {t.stock}{' '}
+                {best.available}
+              </div>
+            )}
+          </div>
+        )}
+        <form
+          className="inline"
+          style={{ paddingBottom: 12, flexWrap: 'wrap' }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const value = String(new FormData(e.currentTarget).get('prompt')).trim();
+            if (value && !conversation.includes(value)) setConversation([...conversation, value]);
+            e.currentTarget.reset();
+          }}
+        >
+          <input
+            required
+            name="prompt"
+            maxLength={128}
+            aria-label={finder}
+            disabled={conversation.length >= 6}
+          />
+          <button type="submit" disabled={conversation.length >= 6}>
+            {add}
+          </button>
+        </form>
+      </details>
       {(items.length > 1 || categories.length > 0 || find) && (
         <input
           type="search"
@@ -159,7 +319,10 @@ export function FilterOffers({
         />
       )}
       {categories.length > 0 && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBlock: 12 }}>
+        <fieldset
+          aria-label={categoryLabel}
+          style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBlock: 12 }}
+        >
           {['', ...categories].map((c) => (
             <button
               key={c}
@@ -169,13 +332,31 @@ export function FilterOffers({
               aria-pressed={selected === c}
               onClick={() => setCategory(c)}
             >
-              {c || t.offers}
+              {c.replaceAll('/', ' › ') || t.offers}
             </button>
           ))}
-        </div>
+        </fieldset>
+      )}
+      {availableTags.length > 0 && (
+        <fieldset aria-label={tagsLabel} style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {availableTags.map((tag) => (
+            <button
+              key={tag}
+              type="button"
+              aria-pressed={tags.includes(tag)}
+              className={tags.includes(tag) ? '' : 'plain'}
+              onClick={() => setTags(tags.includes(tag) ? tags.filter((v) => v !== tag) : [...tags, tag])}
+            >
+              #{tag}
+            </button>
+          ))}
+        </fieldset>
       )}
       {(items.length > 1 || kind || stock || featured || sort) && (
         <div className="inline" style={{ marginBlock: 12, flexWrap: 'wrap' }}>
+          <button type="button" className="plain" aria-pressed={compact} onClick={() => setCompact(!compact)}>
+            {compact ? cards : list}
+          </button>
           <select
             style={selectorStyle}
             aria-label={t.kind}
@@ -216,7 +397,14 @@ export function FilterOffers({
           )}
         </div>
       )}
-      {(find || kind || selected || featured || stock || sort) && (
+      {(find ||
+        kind ||
+        selected ||
+        featured ||
+        stock ||
+        sort ||
+        tags.length > 0 ||
+        conversation.length > 0) && (
         <button
           type="button"
           className="plain"
@@ -227,12 +415,26 @@ export function FilterOffers({
             setFeatured(false);
             setStock(false);
             setSort('');
+            setTags([]);
+            setConversation([]);
           }}
         >
           {clear}
         </button>
       )}
-      {ordered.length ? children(ordered) : <p>{t.empty}</p>}
+      {ordered.length ? (
+        compact ? (
+          <div style={{ display: 'grid', gap: 10 }}>
+            {ordered.map((item) => (
+              <div key={item.sku}>{children([item])}</div>
+            ))}
+          </div>
+        ) : (
+          children(ordered)
+        )
+      ) : (
+        <p>{t.empty}</p>
+      )}
     </FxProvider>
   );
 }
@@ -250,23 +452,25 @@ export function PublicShop({ slug, t }: { slug: string; t: Text }) {
       <Articles slug={slug} />
       <h2>{t.offers}</h2>
       <FilterOffers items={data.offers} t={t}>
-        {(items) =>
-          items.map((item) => (
-            <article key={item.sku}>
-              <div className="between">
-                <b>{item.title}</b>
-                <strong>
-                  ¥{formatCny(BigInt(item.price))}
-                  <FxPrice cents={item.price} />
-                </strong>
-              </div>
-              {item.options}
-              <Term days={item.serviceDays} />
-              {item.description && <div style={{ whiteSpace: 'pre-wrap' }}>{item.description}</div>}
-              <small>{item.available ? `${t.stock} · ${item.available}` : t.SOLD_OUT}</small>
-            </article>
-          ))
-        }
+        {(items) => (
+          <div className="grid">
+            {items.map((item) => (
+              <article key={item.sku}>
+                <div className="between">
+                  <b>{item.title}</b>
+                  <strong>
+                    ¥{formatCny(BigInt(item.price))}
+                    <FxPrice cents={item.price} />
+                  </strong>
+                </div>
+                {item.options}
+                <Term days={item.serviceDays} />
+                {item.description && <div style={{ whiteSpace: 'pre-wrap' }}>{item.description}</div>}
+                <small>{item.available ? `${t.stock} · ${item.available}` : t.SOLD_OUT}</small>
+              </article>
+            ))}
+          </div>
+        )}
       </FilterOffers>
     </section>
   );

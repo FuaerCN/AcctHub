@@ -25,6 +25,7 @@ type Status = {
   restricted: boolean;
   groupOpen: boolean;
   invalidCards: boolean;
+  belowCost: boolean;
   invalidRule: boolean;
 };
 
@@ -39,7 +40,7 @@ export async function inspect(
     sql`,`
   );
   const rows = await db.execute<Status>(sql`select o.sku,o.version,o.available,o.restricted,
- o.published<>${published} as changed,
+ o.price<o.cost as "belowCost",o.published<>${published} as changed,
  exists(select from group_sales where tenant=o.tenant and sku=o.sku and state='open') as "groupOpen",
  (o.kind='card' and o.available<>(select count(*) from stock_cards c where c.tenant=o.tenant and c.sku=o.sku and c.order_id is null and c.corrupted_at is null)) as "invalidCards",
  o.restricted<>exists(select from pricing_rules where tenant=o.tenant and sku=o.sku and retired_at is null) as "invalidRule"
@@ -50,7 +51,7 @@ export async function inspect(
   return {
     items: rows,
     changed: changed.length,
-    blocked: published && changed.some((row) => row.invalidCards || row.invalidRule),
+    blocked: published && changed.some((row) => row.invalidCards || row.invalidRule || row.belowCost),
   };
 }
 export async function batch(db: Db, actor: { tenant: string; buyer: string }, input: Input) {

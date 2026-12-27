@@ -64,9 +64,13 @@ it('可信域名选择唯一商店，只有本站管理员能发布，变更同�
       )
     ).status
   ).toBe(403);
-  const brand = { type: 'brand', brand: '本站', announcement: '质保七日', version: 1 };
+  const appearance = { theme: 'jade', seoTitle: '新店', seoDescription: '新品上架' };
+  const brand = { ...appearance, type: 'brand', brand: '本站', announcement: '质保七日', version: 1 };
   expect((await request('/manage/site', a.member, brand)).status).toBe(403);
   expect((await request('/manage/site', a.admin, brand)).status).toBe(200);
+  expect((await request('/manage/site', a.admin, brand)).status).toBe(409);
+  expect((await request('/manage/site', a.admin, { ...brand, theme: 'url(...)' })).status).toBe(400);
+  expect(await (await request('/manage/site', a.admin)).json()).toMatchObject(appearance);
   const visible = {
     type: 'product',
     sku: a.sku,
@@ -84,6 +88,7 @@ it('可信域名选择唯一商店，只有本站管理员能发布，变更同�
   const listing = z.looseObject({ offers: z.array(z.looseObject({ sku: z.uuid() })) });
   const before = listing.parse(await (await request(`/shops/${a.slug}`)).json());
   expect(before).toMatchObject({
+    ...appearance,
     brand: '本站',
     announcement: '质保七日',
     offers: [{ sku: a.sku, description: '说明', category: '授权' }],

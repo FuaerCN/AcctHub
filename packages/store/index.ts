@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { BuyCommand, Order } from '../contracts/store.ts';
+import { creditCap, creditReward, planCredit, refundSplit, spendCredit } from '../finance/credits.ts';
 import { plan, settle } from '../finance/index.ts';
 import { enqueue } from '../jobs/index.ts';
 import { post } from '../ledger/index.ts';
@@ -17,7 +18,7 @@ export type Purchase = Order;
 
 export { Conflict };
 
-const fields = sql`id,sku,kind,title,price::text,group_id,state`;
+const fields = sql`id,sku,kind,title,price::text,promo_cents::text AS "promoCents",group_id,state`;
 
 export async function buy(
   db: Db,
@@ -26,13 +27,16 @@ export async function buy(
   channel: 'store' | 'reseller' = 'store',
   group?: { id: string; price: string },
   bundle?: { id: string; price: string },
-  pricing?: { price: string; selection?: string }
+  pricing?: { price: string; selection?: string; extra?: string }
 ) {
   const { tenant, buyer } = actor;
   return db.transaction(async (tx) => {
     // 先确定请求归属。相同请求并发时，后到者在前一事务提交后重新读取。
     const key = JSON.stringify([tenant, buyer, input.requestId]);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key},0))`);
+    const promo = BigInt(input.promoCents ?? '0');
+    const ordinary = channel === 'store' && !group && !bundle && !pricing;
+    if (promo < 0n || (promo > 0n && !ordinary)) throw new Conflict('INVALID');
     const [prior] = await tx.execute<
       Purchase & { channel: string; bundle_id: string | null; coupon: string | null }
     >(
@@ -54,6 +58,7 @@ export async function buy(
       if (
         prior.coupon !== (input.coupon ?? null) ||
         prior.sku !== input.sku ||
+        BigInt(prior.promoCents ?? 0) !== promo ||
         prior.price !== input.expectedCents
       )
         throw new Conflict('REQUEST_CHANGED');
@@ -65,6 +70,7 @@ export async function buy(
         group_id: prior.group_id,
         state: prior.state,
         price: prior.price,
+        promoCents: prior.promoCents,
         sku: prior.sku,
         kind: prior.kind,
         title: prior.title,
@@ -108,7 +114,8 @@ export async function buy(
         channel !== 'store' ||
         input.coupon ||
         BigInt(pricing.price) < BigInt(item.cost) ||
-        BigInt(pricing.price) > BigInt(item.price) ||
+        BigInt(pricing.price) >
+          BigInt(item.price) + (pricing.selection ? BigInt(pricing.extra ?? '0') : 0n) ||
         BigInt(pricing.price) <= 0n)
     )
       throw new Conflict('PRICE_CHANGED');
@@ -122,15 +129,20 @@ export async function buy(
             ? BigInt(await priceWithCoupon(tx, actor, input.sku, input.coupon, true))
             : quote(BigInt(item.price), 10000, 1).total;
     if (total.toString() !== input.expectedCents) throw new Conflict('PRICE_CHANGED');
+    if (total < BigInt(item.cost)) throw new Conflict('BELOW_COST');
+    if (promo > creditCap(total, BigInt(item.cost))) throw new Conflict('PRICE_CHANGED');
     const [order] =
-      await tx.execute<Purchase>(sql`insert into purchases(bundle_id,group_id,channel,tenant,buyer,request_id,sku,kind,title,price,cost,warranty_days,coupon,discount)
- values(${bundle?.id ?? null},${group?.id ?? null},${channel},${tenant},${buyer},${input.requestId},${input.sku},${item.kind},${item.title},${total.toString()},${item.cost},${item.warranty_days},${input.coupon ?? null},${(input.coupon ? BigInt(item.price) - total : 0n).toString()}) returning ${fields}`);
+      await tx.execute<Purchase>(sql`insert into purchases(promo_cents,bundle_id,group_id,channel,tenant,buyer,request_id,sku,kind,title,price,cost,warranty_days,coupon,discount)
+ values(${promo.toString()},${bundle?.id ?? null},${group?.id ?? null},${channel},${tenant},${buyer},${input.requestId},${input.sku},${item.kind},${item.title},${total.toString()},${item.cost},${item.warranty_days},${input.coupon ?? null},${(input.coupon ? BigInt(item.price) - total : 0n).toString()}) returning ${fields}`);
     await tx.execute(
       sql`update offers set version=version+1,available=available-1 where tenant=${tenant} and sku=${input.sku}`
     );
     if (item.kind === 'card') await reserveCard(tx, tenant, input.sku, order.id, pricing?.selection);
-    await plan(tx, tenant, buyer, order.id, total, BigInt(item.cost));
-    await post(tx, tenant, `reserve:${order.id}`, `wallet:${buyer}`, 'unearned', total);
+    await plan(tx, tenant, buyer, order.id, total - promo, BigInt(item.cost));
+    if (ordinary && promo === 0n) await planCredit(tx, tenant, order.id);
+    await post(tx, tenant, `reserve:${order.id}`, `wallet:${buyer}`, 'unearned', total - promo);
+    if (promo > 0n && !(await spendCredit(tx, tenant, buyer, order.id, promo)))
+      throw new Conflict('INSUFFICIENT');
     const reviewPending =
       channel === 'store' && !group && !bundle && !pricing && (await flagOrder(tx, tenant, order.id, total));
     await enqueue(tx, tenant, `reserved:${order.id}`, { orderId: order.id, state: order.state });
@@ -163,6 +175,8 @@ export async function finish(
         throw new Conflict('ORDER_FINAL');
     } else if (groupId) throw new Conflict('ORDER_FINAL');
     const { cost, ...result } = order;
+    // 分销只使用现金钱包，首次交付和按请求号读取应返回相同字段。
+    if (channel === 'reseller') delete result.promoCents;
     if (
       order.state === 'claimed' &&
       (await tx.execute(sql`select 1 from order_reversals where tenant=${tenant} and order_id=${id}`)).length
@@ -198,7 +212,7 @@ export async function finish(
         );
         if (released.length !== 1) throw new Error('卡密释放失败');
       }
-      await post(tx, tenant, `refund:${id}`, 'unearned', `wallet:${buyer}`, BigInt(order.price));
+      await refundSplit(tx, tenant, buyer, id, BigInt(order.price), BigInt(order.promoCents ?? 0));
     } else {
       if (await needsReview(tx, tenant, id)) throw new Conflict('REVIEW_REQUIRED');
       // 卡密领取快照会读取商品。与下单保持先商品再账本的加锁顺序。
@@ -212,7 +226,10 @@ export async function finish(
     await tx.execute(
       sql`update purchases set state=${target},finished_at=clock_timestamp() where id=${id} and tenant=${tenant}`
     );
-    if (target === 'claimed') await settle(tx, tenant, id);
+    if (target === 'claimed') {
+      await settle(tx, tenant, id);
+      await creditReward(tx, tenant, id);
+    }
     await enqueue(tx, tenant, `${target}:${id}`, { orderId: id, state: target });
     return { ...result, state: target };
   });

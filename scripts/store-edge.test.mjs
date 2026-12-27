@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { networkPolicy } from '../apps/api/network.ts';
 import { caddyfile } from './store-edge.mjs';
 
 const main = { STORE_ORIGIN: 'https://main.invalid' };
@@ -19,8 +20,35 @@ test('多域名按主机名去重、排序，店铺名只传给 API', () => {
   const config = caddyfile({ ...main, SITE_HOSTS: '{"shop.invalid":"other-1","main.invalid":"demo"}' });
   assert.equal(config, caddyfile({ ...main, SITE_HOSTS: '{"shop.invalid":"other-1"}' }));
   assert.equal(config.match(/reverse_proxy/g).length, 2);
+  assert.equal(config.match(/header_up X-AcctHub-Client-IP \{remote_host\}/g).length, 2);
   assert.match(config, /header_up Host shop\.invalid/);
   assert.doesNotMatch(config, /demo|other-1/);
+});
+
+test('直连按连接地址执行单个地址和 IPv4、IPv6 网段策略', () => {
+  const request = new Request('https://main.invalid/api/site');
+  assert.equal(networkPolicy({})(request, '192.0.2.15'), true);
+  const allows = networkPolicy({ STORE_DENY_CIDRS: '192.0.2.15, 198.51.100.0/24, 2001:db8:1::/48' });
+  assert.equal(allows(request, '192.0.2.15'), false);
+  assert.equal(allows(request, '::ffff:198.51.100.6'), false);
+  assert.equal(allows(request, '2001:db8:1::23'), false);
+  assert.equal(allows(request, '2001:db8:2::23'), true);
+});
+
+test('由指定 Caddy 入口传入单个真实来源，健康检查与支付回执正常进入渠道处理', () => {
+  const allows = networkPolicy({ STORE_DENY_CIDRS: '192.0.2.0/24', STORE_EDGE_PROXY_IP: '172.30.248.2' });
+  function accepts(address, path, method = 'GET') {
+    return allows(
+      new Request(`https://main.invalid${path}`, { method, headers: { 'X-AcctHub-Client-IP': address } }),
+      '172.30.248.2'
+    );
+  }
+  assert.equal(accepts('198.51.100.7', '/api/site'), true);
+  assert.equal(accepts('192.0.2.7', '/api/site'), false);
+  assert.equal(accepts('192.0.2.7', '/readyz'), true);
+  assert.equal(accepts('192.0.2.7', '/api/webhooks/epay/demo'), true);
+  assert.equal(accepts('192.0.2.7', '/api/webhooks/stripe/demo', 'POST'), true);
+  assert.equal(accepts('192.0.2.7', '/api/webhooks/alipay/demo', 'POST'), true);
 });
 
 test('域名或映射不合法时拒绝生成整份配置', () => {

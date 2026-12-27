@@ -33,10 +33,13 @@ it('本地模拟 OIDC 签发方，实际执行发现、签名校验、绑定、�
   const token = await issueSession(db, tenant, buyer);
   const auth = await session(db, token);
   if (!auth) throw new Error('缺少测试账号');
-  vi.stubEnv('OIDC_ISSUER', issuer);
-  vi.stubEnv('OIDC_ORIGIN', origin);
-  vi.stubEnv('OIDC_CLIENT_ID', id);
-  vi.stubEnv('OIDC_CLIENT_SECRET', randomUUID());
+  vi.stubEnv(
+    'OIDC_PROVIDERS',
+    JSON.stringify([
+      { origin, issuer, id, secret: randomUUID() },
+      { origin: 'https://other.invalid', issuer: 'https://id2.invalid', id: 'other', secret: randomUUID() },
+    ])
+  );
   vi.stubEnv('STORE_MFA_KEY', randomBytes(32).toString('hex'));
   const { privateKey, publicKey } = await generateKeyPair('RS256');
   const jwk = await exportJWK(publicKey);

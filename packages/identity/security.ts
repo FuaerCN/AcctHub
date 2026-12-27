@@ -18,7 +18,7 @@ function key() {
   if (
     !value ||
     !/^[0-9a-f]{64}$/i.test(value) ||
-    value.toLowerCase() === process.env.STORE_CARD_KEY?.toLowerCase()
+    value.toLowerCase() === process.env.STORE_MAIL_KEY?.toLowerCase()
   )
     return null;
   return Buffer.from(value, 'hex');

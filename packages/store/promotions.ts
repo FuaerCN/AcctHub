@@ -44,7 +44,7 @@ export async function priceWithCoupon(
 }
 export async function history(db: Db, { tenant, buyer }: Actor, q: string, page: number) {
   const rows =
-    await db.execute(sql`select id,sku,kind,title,price::text,group_id,${pendingReview} AS "reviewPending",case when state='reserved' and exists(select 1 from group_sales g where g.tenant=purchases.tenant and g.id=purchases.group_id and g.state='open') then 'forming' when exists(select 1 from order_reversals r where r.tenant=purchases.tenant and r.order_id=purchases.id) then 'revoked' else state end as state from purchases where channel='store' and tenant=${tenant} and buyer=${buyer}
+    await db.execute(sql`select id,sku,kind,title,price::text,promo_cents::text AS "promoCents",group_id,${pendingReview} AS "reviewPending",case when state='reserved' and exists(select 1 from group_sales g where g.tenant=purchases.tenant and g.id=purchases.group_id and g.state='open') then 'forming' when exists(select 1 from order_reversals r where r.tenant=purchases.tenant and r.order_id=purchases.id) then 'revoked' else state end as state from purchases where channel='store' and tenant=${tenant} and buyer=${buyer}
  and (strpos(lower(title),lower(${q}))>0 or strpos(id::text,lower(${q}))>0)
  order by created_at desc,id desc offset ${(page - 1) * 20} limit 21`);
   return { orders: rows.slice(0, 20), more: rows.length > 20 };

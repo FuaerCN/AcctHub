@@ -28,8 +28,10 @@
     "test:unit": "vitest run && node --test scripts/store-edge.test.mjs",
     "test:e2e": "pnpm run test:pg --browser-only",
     "test:pg": "pnpm run build && node scripts/test-pg.mjs",
-    "test": "pnpm run test:unit && pnpm run test:pg",
-    "check": "pnpm run lint && pnpm run typecheck && pnpm run arch:check && pnpm run test"
+    "test": "pnpm run test:unit && pnpm run test:pg && pnpm run test:demo",
+    "check": "pnpm run lint && pnpm run typecheck && pnpm run arch:check && pnpm run test",
+    "demo:checkout": "node scripts/demo-checkout.ts",
+    "test:demo": "node scripts/demo-browser.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.2.0",

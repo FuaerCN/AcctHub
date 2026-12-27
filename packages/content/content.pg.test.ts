@@ -52,7 +52,8 @@ it('店铺公告和帮助只展示末版公开稿，冲突编辑只能提交一�
     id: randomUUID(),
     kind: 'notice',
     title: '公告',
-    body: '新店开业',
+    body: '## 新店开业\n**欢迎**',
+    popup: true,
     version: 0,
     published: true,
   };
@@ -65,8 +66,9 @@ it('店铺公告和帮助只展示末版公开稿，冲突编辑只能提交一�
   const edit = () => call(path, f.admin, { ...item, version: 1, published: false });
   expect((await Promise.all([edit(), edit()])).map((r) => r.status).sort()).toEqual([200, 409]);
   expect(await read()).toEqual([]);
-  expect((await call(path, f.admin, { ...item, version: 2, kind: 'help' })).status).toBe(200);
-  expect(await read()).toEqual([{ ...item, kind: 'help', version: 3 }]);
+  expect((await call(path, f.admin, { ...item, version: 2, kind: 'help' })).status).toBe(400);
+  expect((await call(path, f.admin, { ...item, version: 2, kind: 'help', popup: false })).status).toBe(200);
+  expect(await read()).toEqual([{ ...item, kind: 'help', popup: false, version: 3 }]);
 });
 it('同一缺货登记可取消，补货并发轮询仅投递一封加密排队邮件', async () => {
   const f = await fixture();

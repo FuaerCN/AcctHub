@@ -3,9 +3,11 @@ import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { type Actor, buy, Conflict, finish } from '../store/index.ts';
 
+type Premiums = Record<string, { label: string; extra: string }>;
 type Tier = { quantity: number; price: string };
 type RuleInput = { sku: string; version: number } & (
-  | { mode: 'ordinary' | 'secret' | 'pick' }
+  | { mode: 'ordinary' | 'secret' }
+  | { mode: 'pick'; premiums?: Premiums }
   | { mode: 'flash'; starts: string; ends: string; quota: number; price: string }
   | { mode: 'bulk'; tiers: Tier[] }
 );
@@ -53,6 +55,17 @@ export function configure(db: Db, { tenant, buyer, role }: Actor, input: RuleInp
     )
       throw new Conflict('INVALID');
     if (input.mode === 'pick' && o.kind !== 'card') throw new Conflict('INVALID');
+    const premiums = input.mode === 'pick' ? (input.premiums ?? {}) : {};
+    const ids = Object.keys(premiums);
+    if (ids.length) {
+      const available = await tx.execute(
+        sql`select id from stock_cards where tenant=${tenant} and sku=${input.sku} and order_id is null and corrupted_at is null and id in (${sql.join(
+          ids.map((id) => sql`${id}`),
+          sql`,`
+        )})`
+      );
+      if (available.length !== ids.length) throw new Conflict('STALE');
+    }
     // 切换私密商品必须先下架，避免口令失效时自动公开。
     const [previous] = await tx.execute<{ mode: string }>(
       sql`update pricing_rules set retired_at=clock_timestamp() where tenant=${tenant} and sku=${input.sku} and retired_at is null returning mode`
@@ -66,8 +79,8 @@ export function configure(db: Db, { tenant, buyer, role }: Actor, input: RuleInp
     const pass = input.mode === 'secret' ? randomBytes(24).toString('hex') : undefined;
     const [rule] = await tx.execute<{
       id: string;
-    }>(sql`insert into pricing_rules(tenant,sku,mode,owner_id,starts,ends,quota,flash_price,tiers,token_digest)
- values(${tenant},${input.sku},${input.mode},${buyer},${flash?.starts ?? null},${flash?.ends ?? null},${flash?.quota ?? null},${flash?.price ?? null},${tiers ? JSON.stringify(tiers) : null}::jsonb,${pass ? digest(pass) : null}) returning id`);
+    }>(sql`insert into pricing_rules(tenant,sku,mode,owner_id,starts,ends,quota,flash_price,tiers,token_digest,premiums)
+ values(${tenant},${input.sku},${input.mode},${buyer},${flash?.starts ?? null},${flash?.ends ?? null},${flash?.quota ?? null},${flash?.price ?? null},${tiers ? JSON.stringify(tiers) : null}::jsonb,${pass ? digest(pass) : null},${JSON.stringify(premiums)}::jsonb) returning id`);
     return { id: rule.id, pass };
   });
 }
@@ -79,7 +92,7 @@ export async function rules(db: Db, { tenant, buyer, role }: Actor, pass?: strin
       ? sql`true`
       : sql`o.published and r.mode<>'secret'`;
   const rows = await db.execute(sql`
- select r.id,r.sku,r.mode,r.starts,r.ends,r.flash_price::text as "flashPrice",r.tiers,o.title,o.price::text,o.available,
+ select r.id,r.sku,r.mode,r.premiums,r.starts,r.ends,r.flash_price::text as "flashPrice",r.tiers,o.title,o.price::text,o.available,
  case when r.mode='flash' then r.quota-(select count(*)::int from pricing_sales s where s.tenant=r.tenant and s.rule_id=r.id) end as remaining,
  exists(select 1 from pricing_sales s where s.tenant=r.tenant and s.rule_id=r.id and s.buyer=${buyer}) as bought,
  case when r.mode='pick' then array(select c.id::text from stock_cards c where c.tenant=o.tenant and c.sku=o.sku
@@ -132,8 +145,9 @@ export function checkout(db: Db, actor: Actor, input: Checkout) {
       tiers: Tier[];
       quota: number;
       flash_price: string;
+      premiums: Premiums;
     }>(sql`
- select r.mode,o.price::text,o.available,r.tiers,r.quota,r.flash_price::text
+ select r.mode,r.premiums,o.price::text,o.available,r.tiers,r.quota,r.flash_price::text
  from pricing_rules r join offers o using(tenant,sku) where r.tenant=${tenant} and r.id=${input.rule}
  and o.published and o.restricted and r.retired_at is null and r.token_digest is not distinct from ${input.pass ? digest(input.pass) : null}
  for update of o`);
@@ -147,7 +161,8 @@ export function checkout(db: Db, actor: Actor, input: Checkout) {
     if ((row.mode === 'pick') !== Boolean(input.selection) || (row.mode !== 'bulk' && input.quantity !== 1))
       throw new Conflict('INVALID');
     if (row.available < input.quantity) throw new Conflict('SOLD_OUT');
-    let unit = row.price;
+    const extra = input.selection ? (row.premiums[input.selection]?.extra ?? '0') : '0';
+    let unit = String(BigInt(row.price) + BigInt(extra));
     if (row.mode === 'bulk')
       unit = row.tiers.filter((t) => t.quantity <= input.quantity).at(-1)?.price ?? row.price;
     if (row.mode === 'flash') {
@@ -177,7 +192,7 @@ export function checkout(db: Db, actor: Actor, input: Checkout) {
         'store',
         undefined,
         undefined,
-        { price: unit, selection: input.selection }
+        { price: unit, selection: input.selection, extra }
       );
       ids.push(order.id);
     }

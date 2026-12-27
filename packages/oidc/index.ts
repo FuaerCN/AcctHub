@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import * as oidc from 'openid-client';
+import { z } from 'zod';
 import { issueSession, type SignedIn } from '../identity/index.ts';
 import { authorize } from '../identity/security.ts';
 
@@ -18,22 +19,15 @@ type Flow = {
   verifier: string;
 };
 export function provider(url: string) {
-  const {
-    OIDC_ISSUER: issuer,
-    OIDC_CLIENT_ID: id,
-    OIDC_CLIENT_SECRET: secret,
-    OIDC_ORIGIN: origin,
-  } = process.env;
-  if (
-    !issuer ||
-    !id ||
-    !secret ||
-    !origin ||
-    !issuer.startsWith('https://') ||
-    !origin.startsWith('https://') ||
-    new URL(origin).origin !== origin ||
-    new URL(url).host !== new URL(origin).host
-  )
+  const providers = z
+    .array(
+      z.strictObject({ origin: z.url(), issuer: z.url(), id: z.string().min(1), secret: z.string().min(1) })
+    )
+    .parse(JSON.parse(process.env.OIDC_PROVIDERS || '[]'));
+  const matches = providers.filter((p) => new URL(p.origin).host === new URL(url).host);
+  if (matches.length !== 1) return null;
+  const { origin, issuer, id, secret } = matches[0];
+  if (!origin.startsWith('https://') || new URL(origin).origin !== origin || !issuer.startsWith('https://'))
     return null;
   const config = () =>
     oidc.discovery(new URL(issuer), id, secret, undefined, {

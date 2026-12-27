@@ -35,10 +35,23 @@ try {
     }
   }
   if (!ready) throw new Error('临时数据库启动失败');
+  // 测试从空渠道配置开始，避免开发机的真实网关参与回归。
+  const isolated = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) =>
+        !/^(?:STORE_|ACCT_|DATABASE_URL$|USDT_|COINGECKO_|EPAY_|ALIPAY_|STRIPE_|STATEMENT_|OIDC_|UPSTREAM_|MAIL_|RESEND_|SITE_HOSTS$|LOCALE_AI$|FX_)/i.test(
+          key
+        )
+    )
+  );
   const env = {
-    ...process.env,
+    ...isolated,
     STORE_RUNTIME_PASSWORD: randomBytes(32).toString('hex'),
-    STORE_CARD_KEY: randomBytes(32).toString('hex'),
+    STORE_CARD_KEYS: JSON.stringify({
+      1: randomBytes(32).toString('hex'),
+      2: randomBytes(32).toString('hex'),
+    }),
+    STORE_CARD_KEYS_FILE: '',
     ACCT_TEST_URL: `postgres://postgres:${password}@127.0.0.1:${port}/postgres`,
   };
   if (

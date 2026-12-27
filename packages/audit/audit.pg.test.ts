@@ -49,6 +49,18 @@ it('审计只允许同租户管理员查看，分页按微秒和业务标识稳�
     items: [{ action: 'brand' }, { action: 'pay', cents: '301' }, { action: 'approve', target: buyer }],
   });
   expect(JSON.stringify(review)).not.toContain('private');
+  const exportRequest = { method: 'POST', body: JSON.stringify({ area: 'audit', count: 2 }) };
+  expect(
+    (await app.request('/api/audit/export', { ...exportRequest, headers: { member: '1' } })).status
+  ).toBe(403);
+  expect((await app.request('/api/audit/export', exportRequest)).status).toBe(200);
+  const access = await db.execute(
+    sql`select area,kind,records from admin_access where tenant=${tenant} order by created_at`
+  );
+  expect(access).toEqual([
+    { area: 'audit', kind: 'read', records: null },
+    { area: 'audit', kind: 'export', records: 2 },
+  ]);
   const result = await app.request(url);
   expect(result.status).toBe(200);
   expect(result.headers.get('cache-control')).toContain('no-store');

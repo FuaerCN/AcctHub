@@ -16,11 +16,13 @@ export function reports(db: PostgresJsDatabase, tenant: string, { from, to }: z.
       SELECT ${from}::date+i AS day FROM generate_series(0,${to}::date-${from}::date-1) i
     ), flow AS (
       SELECT (posted_at AT TIME ZONE 'UTC')::date AS day,
+        sum(CASE WHEN credit='tier_income' THEN cents WHEN debit='tier_income' THEN -cents ELSE 0 END) AS tier_income,
         sum(CASE WHEN credit='sales' THEN cents WHEN debit='sales' THEN -cents ELSE 0 END) AS sales,
-        sum(CASE WHEN debit IN ('cost_of_sales','warranty_cost','voucher_expense') THEN cents ELSE 0 END) AS cost,
+        sum(CASE WHEN debit IN ('cost_of_sales','warranty_cost','voucher_expense','promo_expense') THEN cents WHEN credit='promo_expense' THEN -cents ELSE 0 END) AS cost,
         sum(CASE WHEN debit='commission' THEN cents WHEN credit='commission' THEN -cents ELSE 0 END) AS commission,
         sum(CASE WHEN debit IN ('stripe_clearance','alipay_clearance','epay_clearance','usdt_clearance') THEN cents ELSE 0 END) AS topups,
-        sum(CASE WHEN debit='stripe_refund_pending' AND credit='stripe_clearance' THEN cents ELSE 0 END) AS returned,
+        sum(CASE WHEN (debit,credit) IN (('stripe_refund_pending','stripe_clearance'),
+          ('alipay_refund_pending','alipay_clearance'),('epay_refund_pending','epay_clearance'),('usdt_refund_pending','usdt_clearance')) THEN cents ELSE 0 END) AS returned,
         sum(CASE WHEN debit='payout_pending' AND credit='cash' THEN cents ELSE 0 END) AS payouts,
         sum(CASE WHEN credit='upstream_wallet' THEN cents ELSE 0 END) AS procurement,
         sum(CASE WHEN debit IN ('unearned','sales') AND credit LIKE 'wallet:%' THEN cents ELSE 0 END) AS refunds
@@ -33,7 +35,8 @@ export function reports(db: PostgresJsDatabase, tenant: string, { from, to }: z.
       coalesce(sum(sales),0)::text AS sales,
       coalesce(sum(cost),0)::text AS cost,
       coalesce(sum(commission),0)::text AS commission,
-      coalesce(sum(sales-cost-commission),0)::text AS profit,
+      coalesce(sum(tier_income),0)::text AS "tierIncome",
+      coalesce(sum(sales+tier_income-cost-commission),0)::text AS profit,
       coalesce(sum(topups),0)::text AS topups,
       coalesce(sum(returned),0)::text AS "returns",
       coalesce(sum(payouts),0)::text AS payouts,

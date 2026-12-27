@@ -58,6 +58,7 @@ const orders = z.array(
     id: z.uuid(),
     title: z.string(),
     email: z.string(),
+    promoCents: z.string().optional(),
     price: z.string().regex(/^\d+$/),
     at: z.string(),
     reason: z.string().nullable(),
@@ -108,7 +109,13 @@ export function Reversal({ t, lang, session }: Props & { lang: string }) {
         query.data.map((row) => (
           <details key={row.id}>
             <summary>
-              {row.email} · {row.title} · ¥{formatCny(BigInt(row.price))} {row.reason ? done : ''}
+              {row.email} · {row.title} · ¥{formatCny(BigInt(row.price))}{' '}
+              {row.promoCents && row.promoCents !== '0' && (
+                <>
+                  + {t.promo} ¥{formatCny(BigInt(row.promoCents))}
+                </>
+              )}{' '}
+              {row.reason ? done : ''}
             </summary>
             <p>
               <code>{row.id}</code> · {new Date(row.at).toLocaleString(lang)}

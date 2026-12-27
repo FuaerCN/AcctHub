@@ -18,6 +18,8 @@ type Change =
   | { mode: 'update'; sku: string; item: Offer; version: number }
   | { mode: 'restock'; sku: string; codes: string[] };
 export async function change(db: Db, { tenant, buyer }: Actor, cmd: Change) {
+  if (cmd.mode !== 'restock' && BigInt(cmd.item.price) < BigInt(cmd.item.cost))
+    throw new Conflict('BELOW_COST');
   return db.transaction(async (tx) => {
     const sku = cmd.mode === 'create' ? randomUUID() : cmd.sku;
     const [before] = await tx.execute<Row>(

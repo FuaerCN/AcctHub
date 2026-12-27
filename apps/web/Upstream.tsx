@@ -156,7 +156,7 @@ const overview = z.object({
   orders: z.array(
     result.extend({
       source: z.string(),
-      remoteSku: z.uuid(),
+      remoteSku: z.string(),
       sku: z.uuid(),
       cents: z.string(),
       remoteRequest: z.uuid(),
@@ -164,11 +164,62 @@ const overview = z.object({
   ),
 });
 const products = z.array(
-  z.object({ sku: z.uuid(), title: z.string(), price: z.string(), available: z.number() })
+  z.object({
+    sku: z.string(),
+    title: z.string(),
+    price: z.string(),
+    available: z.number(),
+    readOnly: z.boolean().optional(),
+  })
 );
+const availability = z.object({
+  sources: z.array(
+    z.object({ source: z.string(), protocol: z.string(), wallet: z.string().nullable(), loaded: z.boolean() })
+  ),
+  rows: z.array(z.object({ sku: z.string(), local: z.number(), purchasable: z.number() })),
+});
+const stockLabels: Record<string, string[]> = {
+  'zh-CN': [
+    '核对上游库存与余额',
+    '本站现货',
+    '可采购',
+    '只读',
+    '按商品单独估算，受上游余额和本站日额度限制，不计入现货。',
+  ],
+  'zh-TW': [
+    '核對上游庫存與餘額',
+    '本站現貨',
+    '可採購',
+    '唯讀',
+    '按商品單獨估算，受上游餘額及本站日額度限制，不計入現貨。',
+  ],
+  en: [
+    'Check supplier stock and balances',
+    'Local stock',
+    'Purchasable',
+    'Read only',
+    'Per-product estimate capped by supplier funds and daily budget. Excluded from local stock.',
+  ],
+  ja: [
+    '仕入先の在庫と残高を照会',
+    '店舗在庫',
+    '仕入可能',
+    '閲覧のみ',
+    '商品別の見込み数です。仕入先残高と日次予算を上限とし、店舗在庫には含めません。',
+  ],
+  ko: [
+    '공급처 재고 및 잔액 확인',
+    '보유 재고',
+    '구매 가능',
+    '읽기 전용',
+    '상품별 예상 수량입니다. 공급처 잔액과 일일 한도가 적용되며 현지 재고에는 포함되지 않습니다.',
+  ],
+};
 const money = (cents: string) => `¥${formatCny(BigInt(cents))}`;
 type Cmd = { requestId: string; sku: string; remoteSku: string; source: string; cents: string };
 export function Upstream({ session, t, lang }: Props & { lang: string }) {
+  const [inspect, localLabel, possible, readonly, noteStock] = stockLabels[lang] ?? stockLabels.en;
+  const inventory = useMutation({ mutationFn: () => api(availability, session, '/upstream/availability') });
   const w = labels[lang] ?? labels.en;
   const [daily, spent, heldLabel, available, limited, note] = limits[lang] ?? limits.en;
   const [provider, setProvider] = useState('');
@@ -187,6 +238,7 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
         post({ cents: amount(form), version })
       ),
     onSettled: async () => {
+      inventory.reset();
       await list.refetch();
     },
   });
@@ -202,6 +254,7 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
         ? api(result, session, `/upstream/${cmd}/recover`, { method: 'POST' })
         : api(result, session, 'source' in cmd ? '/upstream' : '/upstream/route', post(cmd)),
     onSettled: async () => {
+      inventory.reset();
       await Promise.all(
         ['upstream', 'manage', 'store', 'finance'].map((key) => client.invalidateQueries({ queryKey: [key] }))
       );
@@ -259,7 +312,28 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
           <p>{w.none}</p>
         ) : (
           <>
+            <button
+              type="button"
+              className="plain"
+              onClick={() => inventory.mutate()}
+              disabled={inventory.isPending || action.isPending}
+            >
+              {inventory.isPending ? t.busy : inspect}
+            </button>
+            {inventory.error && <p role="alert">{t[issue(inventory.error)]}</p>}
+            {inventory.data && (
+              <>
+                <small>{noteStock}</small>
+                {inventory.data.sources.map((s) => (
+                  <p key={s.source}>
+                    {s.source} · {s.protocol} · {s.wallet === null ? '—' : money(s.wallet)} · {t.stock}{' '}
+                    {s.loaded ? '✓' : '—'}
+                  </p>
+                ))}
+              </>
+            )}
             {data.routes.map(({ sku, choices }) => {
+              const info = inventory.data?.rows.find((item) => item.sku === sku);
               const item = data.local.find((i) => i.sku === sku);
               if (!item) return null;
               const label = [item.title, money(item.cost), choices.map((c) => c.source).join(' → ')].join(
@@ -272,6 +346,11 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
                 <article key={sku}>
                   <strong>{w.auto}</strong>
                   <p>{label}</p>
+                  {info && (
+                    <p>
+                      {localLabel} {info.local} · {possible} {info.purchasable}
+                    </p>
+                  )}
                   <button
                     type="button"
                     disabled={
@@ -319,6 +398,7 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
                     e.preventDefault();
                     const sku = String(new FormData(e.currentTarget).get('sku'));
                     if (
+                      !p.readOnly &&
                       !action.isPending &&
                       !update.isPending &&
                       BigInt(data.budget.remaining) >= BigInt(p.price) &&
@@ -351,6 +431,7 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
                   <button
                     type="submit"
                     disabled={
+                      !!p.readOnly ||
                       !p.available ||
                       !targets.length ||
                       pending ||
@@ -361,7 +442,11 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
                       !!list.error
                     }
                   >
-                    {BigInt(data.budget.remaining) < BigInt(p.price) ? limited : w.buy}
+                    {p.readOnly
+                      ? readonly
+                      : BigInt(data.budget.remaining) < BigInt(p.price)
+                        ? limited
+                        : w.buy}
                   </button>
                 </form>
               );

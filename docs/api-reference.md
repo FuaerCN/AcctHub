@@ -43,7 +43,7 @@
 | POST `/api/redeem`                                                                           | `code` 兑换余额                                                                                                                                                     |
 | GET、POST `/api/topups`、`/api/alipay`、`/api/epay`                                          | GET 读取 `enabled,items`。POST 提交 `requestId,cents`，Stripe 至少 500 分。易支付另传 `channel`，取 `alipay` 或 `wxpay`                                             |
 | POST `/api/topups/:id/check`、`/api/alipay/:id/check`、`/api/epay/:id/check`                 | 使用充值 ID 主动复核。浏览器回跳不代表入账                                                                                                                          |
-| GET `/api/usdt`，POST `/api/usdt/{quote,proof,review}`                                       | 非管理员报价传 `requestId,network,whole`。提交凭证传 `id,hash`。管理员复核传 `id,action`，`confirm` 另带 `amount,confirmations,eventIndex,at`，`reject` 带 `reason` |
+| GET `/api/usdt`，POST `/api/usdt/{quote,proof,review,recheck,refund}`                        | 非管理员报价传 `requestId,network,whole`。提交凭证传 `id,hash`。管理员复核传 `id,action`，`confirm` 另带 `amount,confirmations,eventIndex,at`，`reject` 带 `reason` |
 | GET、POST `/api/groups`，POST `/api/groups/:id/join`                                         | 管理员以 `sku,price,goal,deadline` 设团。非管理员以 `expectedCents` 参团，按团和买家识别重复加入                                                                    |
 | GET、POST `/api/bundles`，POST `/api/bundles/:sku/buy`，GET `/api/bundles/receipts/:request` | 管理员以 `title,price,skus` 建套餐。购买传 `requestId,expectedCents`，回执按请求号查询                                                                              |
 | GET、POST `/api/pricing`，POST `/api/pricing/{unlock,checkout}`                              | 管理员配置 `ordinary,secret,pick,flash,bulk` 规则。解锁传 `pass`。结账传 `rule,requestId,quantity,expectedCents`，按规则带 `pass` 或 `selection`                    |
@@ -83,7 +83,16 @@
 | GET、POST `/api/finance/members`                                          | 以下限管理员。按 `email` 查会员。写入 `email,version,requestId,action,cents,reason`。`freeze,resume,revoke` 使用 `"0"`，`credit,debit` 使用正分值 |
 | POST `/api/finance/relations`、`/api/finance/rates`                       | 代理关系传 `email,parent,bps`，分销让利传 `email,bps,version`                                                                                     |
 | GET、POST `/api/finance/reversals`                                        | 例外撤销已领取订单，查询可带 `id`，提交传 `id,reason`                                                                                             |
-| GET `/api/returns`，POST `/api/returns/:id/{start,check}`                 | Stripe 充值整笔原路退款。用充值 ID，发起需 `reason`。未知结果只核对                                                                               |
+| GET `/api/returns`，POST `/api/returns/:id/{start,check}`                 | 按 provider 选择 stripe、alipay 或 epay 整笔原路退款。用充值 ID，发起需 `reason`。未知结果只核对                                                  |
 | GET `/api/finance/reports`、`/api/audit`                                  | 必填 `from,to`，UTC 日期，含起始不含截止，最长 366 天。审计可传 `id,group,before`，每页 100 条，下一页使用 `next` 作为 `before`                   |
 
 审计分类为 `all,member,config,branch,catalog,commission,payout,refund,stock,alert`。CSV 在界面生成。审计仅导出已加载记录，报表导出所选期间。
+
+## 运营与扩展接口
+
+- `GET /api/manage/card-keys` 返回本店当前版本、待处理数与可切换版本。管理员提交 `POST /api/manage/card-keys` 的 version、next。每次最多处理 50 行，版本相等时继续当前轮换。
+- `POST /api/audit/export` 记录 area（audit 或 finance）及导出行数 count，前端得到确认后再生成文件。
+- `GET /api/finance/statements` 返回最近 30 批核对结果。管理员可 POST 同一路径上传[标准日结单](integrations.md)。
+- `GET /api/tiers` 查询等级。管理员使用 `POST /api/tiers/config` 设定价格、直接奖励与让利。用户通过 `POST /api/tiers/upgrade` 明确确认单次升级。
+- 普通购买可传 promoCents。试算与退款见[消费金规则](../packages/referrals/README.md)。选号规则 premiums 按库存编号映射到 label 和 extra（非负分字符串），最多 100 项。
+- 分销余额与批量请求见[分销 API](../packages/reseller/README.md)。采购参考量见 `GET /api/upstream/availability`。

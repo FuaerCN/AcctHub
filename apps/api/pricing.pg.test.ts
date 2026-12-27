@@ -121,3 +121,17 @@ it('指定编号只交付对应卡密，重放不能换号', async () => {
   expect(await (await buy(id, { requestId, selection: a })).json()).toEqual({ code: 'REQUEST_CHANGED' });
   expect((await buy(id, { selection: b })).status).toBe(409);
 });
+
+it('选号标签和加价绑定可售库存，服务端核价，旧规则无法重用', async () => {
+  const { tenant, sku, buy, set, user } = await setup({ codes: [randomUUID(), randomUUID()] });
+  const [choice] = await db.execute<{ id: string }>(
+    sql`select id::text from stock_cards where tenant=${tenant} and sku=${sku} order by id limit 1`
+  );
+  const { id } = (await (
+    await set({ mode: 'pick', premiums: { [choice.id]: { label: 'VIP', extra: '30' } } })
+  ).json()) as { id: string };
+  expect((await buy(id, { selection: choice.id })).status).toBe(409);
+  expect((await buy(id, { selection: choice.id, expectedCents: '230' })).status).toBe(200);
+  expect(await (await user('store')).json()).toMatchObject({ balance: '770' });
+  expect(await balance(db, tenant, 'sales')).toBe(230n);
+});

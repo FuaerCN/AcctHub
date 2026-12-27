@@ -83,6 +83,7 @@ it('下单时确定分润，领取后结算。提现可驳回或核对打款，�
   }
   expect((await admin.read()).report).toEqual({
     sales: '200',
+    tierIncome: '0',
     cost: '100',
     commission: '30',
     profit: '70',

@@ -4,28 +4,31 @@ import { z } from 'zod';
 import { enabled, notify } from '../mail/index.ts';
 
 type Actor = { tenant: string; buyer: string };
-export const article = z.strictObject({
-  id: z.uuid(),
-  version: z.int().min(0).max(2147483646),
-  kind: z.enum(['notice', 'help']),
-  title: z.string().trim().min(1).max(120),
-  body: z.string().trim().min(1).max(8000),
-  published: z.boolean(),
-});
+export const article = z
+  .strictObject({
+    id: z.uuid(),
+    version: z.int().min(0).max(2147483646),
+    kind: z.enum(['notice', 'help']),
+    title: z.string().trim().min(1).max(120),
+    body: z.string().trim().min(1).max(8000),
+    published: z.boolean(),
+    popup: z.boolean().default(false),
+  })
+  .refine((data) => !data.popup || data.kind === 'notice');
 export async function articles(db: Db, scope: { slug: string } | { tenant: string }) {
   // 先取每篇的末版，再检查发布状态，避免下架后露出旧稿。
   const admin = 'tenant' in scope;
   return db.execute(sql`
- SELECT id,kind,title,body,version,published FROM (
- SELECT DISTINCT ON (id) id,kind,title,body,version,published,changed_at
+ SELECT id,kind,title,body,version,published,popup FROM (
+ SELECT DISTINCT ON (id) id,kind,title,body,version,published,popup,changed_at
  FROM shop_articles WHERE tenant=${admin ? scope.tenant : sql`(SELECT tenant FROM tenants WHERE slug=${scope.slug})`}
  ORDER BY id,version DESC) latest
  WHERE published OR ${admin} ORDER BY changed_at DESC,id`);
 }
 export async function save(db: Db, a: Actor, input: z.infer<typeof article>) {
   const rows =
-    await db.execute(sql`INSERT INTO shop_articles(tenant,id,version,actor,kind,title,body,published)
- SELECT ${a.tenant},${input.id},${input.version + 1},${a.buyer},${input.kind},${input.title},${input.body},${input.published}
+    await db.execute(sql`INSERT INTO shop_articles(tenant,id,version,actor,kind,title,body,published,popup)
+ SELECT ${a.tenant},${input.id},${input.version + 1},${a.buyer},${input.kind},${input.title},${input.body},${input.published},${input.popup}
  WHERE ${input.version}::int=0 OR EXISTS (
  SELECT 1 FROM shop_articles WHERE tenant=${a.tenant} AND id=${input.id} AND version=${input.version})
  ON CONFLICT DO NOTHING RETURNING version`);

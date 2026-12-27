@@ -3,7 +3,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { catalog, command, type Offer, type Order, order } from '../../packages/contracts/store.ts';
 export type Action =
-  | { kind: 'buy'; item: Offer; requestId: string; coupon?: string; expectedCents?: string }
+  | {
+      kind: 'buy';
+      item: Offer;
+      requestId: string;
+      coupon?: string;
+      promoCents?: string;
+      expectedCents?: string;
+    }
   | { kind: 'claim' | 'refund'; item: Order };
 
 // 仅保留普通购买的确认信息，不记录会话、卡密或领取结果。
@@ -12,12 +19,15 @@ export function pendingOrder(key: string): Action | undefined {
   try {
     const stored = sessionStorage.getItem(key);
     if (!stored) return;
-    const { title, kind, sku, expectedCents, requestId, coupon } = pendingBuy.parse(JSON.parse(stored));
+    const { title, kind, sku, expectedCents, requestId, coupon, promoCents } = pendingBuy.parse(
+      JSON.parse(stored)
+    );
     return {
       kind: 'buy',
       item: { sku, title, kind, price: expectedCents, available: 0 },
       requestId,
       coupon,
+      promoCents,
       expectedCents,
     };
   } catch {
@@ -26,6 +36,7 @@ export function pendingOrder(key: string): Action | undefined {
 }
 
 const errors = [
+  'BELOW_COST',
   'SOLD_OUT',
   'REQUEST_CHANGED',
   'PRICE_CHANGED',
@@ -99,6 +110,7 @@ export function useShop(session: string, key: string) {
         requestId: cmd.requestId,
         expectedCents: cmd.expectedCents ?? cmd.item.price,
         coupon: cmd.coupon,
+        promoCents: cmd.promoCents,
       };
       const saved = JSON.stringify({ ...body, title: cmd.item.title, kind: cmd.item.kind });
       sessionStorage.setItem(key, saved);

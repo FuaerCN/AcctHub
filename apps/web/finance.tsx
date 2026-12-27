@@ -10,7 +10,9 @@ import { Rate } from './Rate';
 import { Reports } from './Reports';
 import { Returns } from './Returns';
 import { Reversal } from './Reversal';
+import { Statements } from './Statements';
 import { api, issue } from './shop';
+import { Tiers } from './Tiers';
 
 const cents = z.string().regex(/^-?\d+$/);
 const account = z.object({
@@ -37,7 +39,14 @@ const schema = z.object({
   withdrawals: z.array(withdrawal),
   accounts: z.array(account).optional(),
   report: z
-    .object({ sales: cents, cost: cents, commission: cents, profit: cents, issues: z.number() })
+    .object({
+      sales: cents,
+      tierIncome: cents,
+      cost: cents,
+      commission: cents,
+      profit: cents,
+      issues: z.number(),
+    })
     .optional(),
 });
 const price = (n: string) => `¥${formatCny(BigInt(n))}`;
@@ -246,6 +255,7 @@ export function Finance({ session, t, user, lang }: Props & { user: Person; lang
   const agents = accounts?.filter((a) => a.role === 'agent') ?? [];
   return (
     <main>
+      <Tiers session={session} lang={lang} t={t} />
       <div className="between">
         <h1>{t.finance}</h1>
         <button
@@ -277,7 +287,7 @@ export function Finance({ session, t, user, lang }: Props & { user: Person; lang
         </article>
         {report && (
           <article>
-            {(['sales', 'cost', 'commission', 'profit'] as const).map((k) => (
+            {(['sales', 'tierIncome', 'cost', 'commission', 'profit'] as const).map((k) => (
               <div className="between" key={k}>
                 {k === 'cost' ? t.expenses : t[k]}
                 <b>{price(report[k])}</b>
@@ -292,6 +302,7 @@ export function Finance({ session, t, user, lang }: Props & { user: Person; lang
       {user.role === 'admin' && (
         <>
           <Audit session={session} t={t} lang={lang} />
+          <Statements session={session} t={t} lang={lang} />
           <Reports t={t} session={session} lang={lang} />
           <Returns t={t} session={session} lang={lang} />
           <Reversal t={t} session={session} lang={lang} />

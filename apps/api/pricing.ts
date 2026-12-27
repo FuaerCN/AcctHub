@@ -10,7 +10,21 @@ const price = z.string().regex(/^[1-9]\d{0,11}$/);
 const dates = z.iso.datetime({ offset: true });
 const common = { sku: uuid, version: z.int().positive() };
 const create = z.discriminatedUnion('mode', [
-  z.strictObject({ ...common, mode: z.enum(['ordinary', 'secret', 'pick']) }),
+  z.strictObject({
+    ...common,
+    mode: z.literal('pick'),
+    premiums: z
+      .record(
+        z.string().regex(/^[1-9]\d{0,17}$/),
+        z.strictObject({
+          label: z.string().trim().min(1).max(32),
+          extra: z.string().regex(/^(0|[1-9]\d{0,7})$/),
+        })
+      )
+      .refine((v) => Object.keys(v).length <= 100)
+      .optional(),
+  }),
+  z.strictObject({ ...common, mode: z.enum(['ordinary', 'secret']) }),
   z.strictObject({
     ...common,
     mode: z.literal('flash'),

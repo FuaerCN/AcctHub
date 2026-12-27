@@ -26,7 +26,7 @@ it('唯一尾数与人工核对，确认不足、重复链上事件都不能多�
     JSON.stringify([
       {
         network: 'ERC20',
-        address: `0x${'a'.repeat(40)}`,
+        address: `0x${'9'.repeat(40)}`,
         contract: `0x${'b'.repeat(40)}`,
         confirmations: 12,
         cnyRate: '7.1234',

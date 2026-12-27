@@ -36,6 +36,7 @@ export function caddyfile({ STORE_ORIGIN: origin, SITE_HOSTS: mapping }) {
 https://${host} {
   reverse_proxy api:3100 {
     header_up Host ${host}
+    header_up X-AcctHub-Client-IP {remote_host}
   }
 }`
   );

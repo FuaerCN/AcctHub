@@ -13,6 +13,7 @@ const product = z.object({
 });
 const offer = product.extend({
   retail: cents.optional(),
+  tags: z.array(z.string()).optional(),
   family: z.string().optional(),
   variant: z.string().optional(),
   featured: z.boolean().optional(),
@@ -30,6 +31,7 @@ const offer = product.extend({
 });
 export const order = product.extend({
   id: z.uuid(),
+  promoCents: cents.optional(),
   reviewPending: z.boolean().optional(),
   group_id: z.uuid().nullable().optional(),
   state: z.enum(['reserved', 'claimed', 'refunded', 'revoked', 'forming']),
@@ -47,6 +49,10 @@ export const command = z.strictObject({
   sku: uuid,
   requestId: uuid,
   coupon: coupon.optional(),
+  promoCents: z
+    .string()
+    .regex(/^[1-9]\d{0,18}$/)
+    .optional(),
   expectedCents: z.string().regex(/^[1-9]\d{0,18}$/),
 });
 export type BuyCommand = z.infer<typeof command>;

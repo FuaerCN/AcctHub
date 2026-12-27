@@ -2,18 +2,25 @@ import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
 import { post } from '../ledger/index.ts';
-import { addCards } from '../store/cards.ts';
+import { addCards, assertCardKeys } from '../store/cards.ts';
 import { type Actor, Conflict } from '../store/index.ts';
 import { BudgetExceeded, budget, lockBudget } from './budget.ts';
 
 type Db = PostgresJsDatabase;
-const provider = z.strictObject({
-  tenant: z.uuid(),
-  id: z.string().regex(/^[a-z0-9_-]{1,48}$/),
-  origin: z.url().refine((v) => v.startsWith('https://') && new URL(v).origin === v),
-  key: z.string().regex(/^ah_[0-9a-f]{64}$/),
-});
-type Provider = z.infer<typeof provider>;
+
+import {
+  fingerprint,
+  funds,
+  identifier,
+  type Provider,
+  permitted,
+  products,
+  provider,
+  sourceId,
+  transfer,
+} from './protocol.ts';
+
+export { products };
 export function sources(tenant: string) {
   try {
     const values = z
@@ -30,7 +37,7 @@ const route = z.strictObject({
   tenant: z.uuid(),
   sku: z.uuid(),
   choices: z
-    .array(z.strictObject({ source: provider.shape.id, remoteSku: z.uuid() }))
+    .array(z.strictObject({ source: sourceId, remoteSku: identifier }))
     .min(1)
     .max(4),
 });
@@ -45,13 +52,15 @@ export function routes(tenant: string) {
 
 type Input = { source: string; remoteSku: string; sku: string; cents: string; requestId: string };
 type Intent = Input & {
+  protocol: Provider['protocol'];
+  mapping: string | null;
   routed: boolean;
   remoteRequest: string;
   remote_id: string | null;
   state: 'unknown' | 'rejected' | 'review' | 'imported';
   origin: string;
 };
-const columns = sql`routed,source,remote_sku AS "remoteSku",sku,cents::text,request_id AS "requestId",
+const columns = sql`protocol,mapping,routed,source,remote_sku AS "remoteSku",sku,cents::text,request_id AS "requestId",
  remote_request AS "remoteRequest",state,origin`;
 export async function overview(db: Db, tenant: string) {
   const local = await db.execute(
@@ -59,40 +68,11 @@ export async function overview(db: Db, tenant: string) {
   );
   const orders = await db.execute(sql`SELECT ${columns},remote_id AS "remoteId",created_at AS "createdAt"
  FROM upstream_orders WHERE tenant=${tenant} ORDER BY (state in ('unknown','review')) DESC,created_at DESC LIMIT 100`);
-  return { local, orders, budget: await budget(db, tenant) };
-}
-
-async function call(source: Provider, path: string, body?: unknown) {
-  try {
-    const response = await fetch(`${source.origin}/api/reseller/v1/${path}`, {
-      method: body ? 'POST' : 'GET',
-      headers: { Authorization: `Bearer ${source.key}`, 'Content-Type': 'application/json' },
-      body: body ? JSON.stringify(body) : undefined,
-      redirect: 'error',
-      signal: AbortSignal.timeout(8000),
-    });
-    return { status: response.status, data: (await response.json()) as unknown };
-  } catch {
-    return null;
-  }
-}
-const catalog = z.object({
-  products: z.array(
-    z.object({
-      sku: z.uuid(),
-      title: z.string(),
-      price: z.string().regex(/^[1-9]\d{0,11}$/),
-      kind: z.enum(['card', 'license']),
-      available: z.int().nonnegative(),
-    })
-  ),
-});
-export async function products(source: Provider) {
-  const result = await call(source, 'products');
-  const parsed = catalog.safeParse(result?.data);
-  return result?.status === 200 && parsed.success
-    ? parsed.data.products.filter((v) => v.kind === 'card')
-    : null;
+  return {
+    local,
+    orders: orders.map(({ mapping, origin, ...order }) => order),
+    budget: await budget(db, tenant),
+  };
 }
 
 function config(tenant: string, id: string, origin?: string) {
@@ -134,8 +114,15 @@ export async function sourceOne(db: Db, actor: Actor, cmd: Pick<Input, 'sku' | '
   const candidates = await Promise.all(
     choices.map(async (item) => {
       const supplier = config(tenant, item.source);
-      const product = (await products(supplier))?.find((p) => p.sku === item.remoteSku);
-      return product && product.price === cmd.cents && product.available > 0 ? item : null;
+      const [list, amount] = await Promise.all([products(supplier), funds(supplier)]);
+      if (!amount || BigInt(amount) < BigInt(cmd.cents)) return null;
+      const product = list?.find((p) => p.sku === item.remoteSku);
+      return product &&
+        permitted(supplier, item.remoteSku, cmd.cents) &&
+        product.price === cmd.cents &&
+        product.available > 0
+        ? item
+        : null;
     })
   );
   const selected = candidates.find((v) => v !== null);
@@ -144,15 +131,26 @@ export async function sourceOne(db: Db, actor: Actor, cmd: Pick<Input, 'sku' | '
 }
 
 export async function purchase(db: Db, actor: Actor, input: Input, routed = false) {
-  if (!/^[0-9a-f]{64}$/i.test(process.env.STORE_CARD_KEY ?? '')) throw new Conflict('UNAVAILABLE');
   const { tenant, buyer } = actor;
+  await assertCardKeys(db, tenant);
   const source = config(tenant, input.source);
   // 租户内先锁额度再写入意图。超额时整笔回滚，网络调用在提交后执行。
   const created = await db.transaction(async (tx) => {
     await lockBudget(tx, tenant);
+    if (!permitted(source, input.remoteSku, input.cents)) {
+      if (
+        (
+          await tx.execute(
+            sql`select 1 from upstream_orders where tenant=${tenant} and request_id=${input.requestId}`
+          )
+        ).length
+      )
+        return [];
+      throw new Conflict('UNAVAILABLE');
+    }
     const inserted = await tx.execute(sql`
- INSERT INTO upstream_orders (tenant,request_id,actor,source,origin,remote_sku,sku,cents,routed)
- SELECT tenant,${input.requestId},${buyer},${source.id},${source.origin},${input.remoteSku},sku,cost,${routed}
+ INSERT INTO upstream_orders (tenant,request_id,actor,source,origin,remote_sku,sku,cents,routed,protocol,mapping)
+ SELECT tenant,${input.requestId},${buyer},${source.id},${source.origin},${input.remoteSku},sku,cost,${routed},${source.protocol},${fingerprint(source)}
  FROM offers WHERE tenant=${tenant} AND sku=${input.sku} AND kind='card' AND cost=${input.cents}
  ON CONFLICT DO NOTHING RETURNING request_id`);
     if (inserted.length) {
@@ -189,9 +187,9 @@ export async function recover(db: Db, tenant: string, id: string) {
 const receipt = z.object({
   requestId: z.uuid(),
   order: z.object({
-    id: z.uuid(),
+    id: identifier,
     kind: z.literal('card'),
-    sku: z.uuid(),
+    sku: identifier,
     price: z.string(),
     state: z.literal('claimed'),
   }),
@@ -201,9 +199,9 @@ async function sync(db: Db, tenant: string, intent: Intent, first: boolean) {
   const { requestId, remoteRequest, remoteSku, sku, cents } = intent;
   if (intent.state === 'imported' || intent.state === 'rejected') return { requestId, state: intent.state };
   const source = config(tenant, intent.source, intent.origin);
-  const result = first
-    ? await call(source, 'orders', { requestId: remoteRequest, sku: remoteSku, expectedCents: cents })
-    : await call(source, `orders/${remoteRequest}`);
+  if (intent.protocol !== source.protocol || intent.mapping !== fingerprint(source))
+    throw new Conflict('REQUEST_CHANGED');
+  const result = await transfer(source, intent, first);
   const parsed = receipt.safeParse(result?.data);
   const failure = z
     .strictObject({ code: z.enum(['SOLD_OUT', 'PRICE_CHANGED', 'INSUFFICIENT', 'UNAUTHORIZED', 'INVALID']) })
@@ -229,6 +227,7 @@ async function sync(db: Db, tenant: string, intent: Intent, first: boolean) {
     if (result?.status !== 200) return { requestId, state: row.state };
     if (
       !parsed.success ||
+      (source.protocol === 'accthub' && !z.uuid().safeParse(parsed.data.order.id).success) ||
       parsed.data.requestId !== remoteRequest ||
       parsed.data.order.sku !== remoteSku ||
       parsed.data.order.price !== cents ||

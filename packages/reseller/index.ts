@@ -43,7 +43,9 @@ export async function products(db: Db, actor: Actor) {
  FROM offers WHERE cost<=price and published AND NOT restricted AND tenant=${actor.tenant} ORDER BY title,sku`);
 }
 
-async function delivery(tx: Db, actor: Actor, order: Purchase, requestId: string) {
+async function delivery(tx: Db, actor: Actor, purchase: Purchase, requestId: string) {
+  const { id, sku, kind, title, price, state, group_id } = purchase;
+  const order = { id, sku, kind, title, price, state, group_id };
   // 下单和查询分别通过 finish 与 FOR SHARE 持有订单行锁，随后以新快照核实冲正。
   const reversed = await tx.execute(
     sql`SELECT 1 FROM order_reversals WHERE tenant=${actor.tenant} AND order_id=${order.id}`
@@ -60,6 +62,14 @@ export async function place(
   input: { sku: string; expectedCents: string; requestId: string }
 ) {
   const order = await buy(tx, actor, input, 'reseller');
+  if (
+    (
+      await tx.execute(
+        sql`select from reseller_batches where tenant=${actor.tenant} and buyer=${actor.buyer} and request_id=${input.requestId}`
+      )
+    ).length
+  )
+    throw new Conflict('REQUEST_CHANGED');
   if (order.state !== 'reserved') {
     const prior = await read(tx, actor, input.requestId);
     if (!prior) throw new Conflict('CONFLICT');

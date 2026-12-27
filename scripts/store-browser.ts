@@ -88,7 +88,23 @@ try {
     expect(csv.startsWith('\uFEFF')).toBe(true);
     expect(csv).toContain('12.90');
     await download.delete();
+    await page.getByText('渠道日结核对', { exact: true }).click();
+    const statement = page
+      .locator('details')
+      .filter({ has: page.getByText('渠道日结核对', { exact: true }) });
+    await statement.locator('input[type=file]').setInputFiles({
+      name: 'settlement.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(
+        JSON.stringify({ tenant, day: '2025-01-01', channel: 'stripe', complete: true, rows: [] })
+      ),
+    });
+    await statement.getByRole('button', { name: '核对', exact: true }).click();
+    await expect(statement.getByText(/差异 0/)).toBeVisible();
     await page.click('#nav-manage');
+    await page.getByText('卡密密钥轮换', { exact: true }).click();
+    await page.getByRole('button', { name: '启用版本 2', exact: true }).click();
+    await expect(page.getByText(/当前版本 · 2/)).toBeVisible();
     await page.getByText('暂停交易', { exact: true }).first().click();
     await page.fill('input[name=reason]', '维护');
     await page.getByRole('button', { name: '暂停交易', exact: true }).click();

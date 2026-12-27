@@ -13,7 +13,10 @@ export type Merchant = {
   app: string;
   seller: string;
   origin: string;
-  call: (method: 'precreate' | 'query', body: Record<string, string>) => Promise<unknown>;
+  call: (
+    method: 'precreate' | 'query' | 'refund' | 'fastpay/refund/query',
+    body: Record<string, string>
+  ) => Promise<unknown>;
   verify: (params: Record<string, string>) => boolean;
 };
 type Topup = Owner & {

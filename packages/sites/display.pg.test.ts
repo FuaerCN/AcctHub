@@ -41,7 +41,8 @@ it('规格目录按精选和顺序展示，前后台保持会员价与原文快�
   const base = {
     type: 'product',
     version: 1,
-    category: '模板',
+    category: '软件 / 模板',
+    tags: ['Office', '办公'],
     description: '说明',
     memberBps: 2500,
     family: '模板包',
@@ -53,6 +54,8 @@ it('规格目录按精选和顺序展示，前后台保持会员价与原文快�
   const update = (sku: string, extra: object = {}) =>
     request('manage/site', token, { ...base, sku, ...extra });
   expect((await update(first, { variant: '' })).status).toBe(400);
+  expect((await update(first, { category: '软件//办公' })).status).toBe(400);
+  expect((await update(first, { tags: ['Office', 'ＯＦＦＩＣＥ'] })).status).toBe(400);
   expect((await update(first)).status).toBe(200);
   expect((await update(second, { variant: 's' })).status).toBe(409);
   expect((await update(second, { variant: 'L', featured: true, priority: 99 })).status).toBe(200);
@@ -66,6 +69,8 @@ it('规格目录按精选和顺序展示，前后台保持会员价与原文快�
       {
         sku: second,
         featured: true,
+        tags: ['Office', '办公'],
+        category: '软件/模板',
         price: '500',
         family: '模板包',
         variant: 'L',
@@ -77,7 +82,7 @@ it('规格目录按精选和顺序展示，前后台保持会员价与原文快�
   });
   expect(await (await request('store', customer)).json()).toMatchObject({
     offers: [
-      { sku: second, price: '400', retail: '500', variant: 'L' },
+      { sku: second, price: '400', retail: '500', variant: 'L', tags: ['Office', '办公'] },
       { sku: third },
       { sku: first, price: '250', serviceDays: 0 },
     ],

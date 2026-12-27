@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { z } from 'zod';
+import { Export } from './Export';
 import type { Props } from './fields';
 import { api, issue } from './shop';
 
@@ -98,6 +99,7 @@ const text = {
 };
 const fields = [
   'sales',
+  'tierIncome',
   'cost',
   'commission',
   'profit',
@@ -111,6 +113,7 @@ const money = z.string().regex(/^-?\d+$/);
 const row = z.object({
   day: z.iso.date().nullable(),
   sales: money,
+  tierIncome: money,
   cost: money,
   commission: money,
   profit: money,
@@ -183,7 +186,19 @@ export function Reports({ session, lang, t }: Props & { lang: string }) {
     enabled: open && valid,
     queryFn: ({ signal }) => api(payload, session, `/finance/reports?from=${from}&to=${to}`, { signal }),
   });
-  const h = [day, sales, t.expenses, t.commission, t.profit, topups, payouts, procurement, refunds, returns];
+  const h = [
+    day,
+    sales,
+    t.tierIncome,
+    t.expenses,
+    t.commission,
+    t.profit,
+    topups,
+    payouts,
+    procurement,
+    refunds,
+    returns,
+  ];
   const data = query.data;
   const rows = data
     ? [data.total, ...data.days].map((r) => [r.day ?? total, ...fields.map((k) => decimal(r[k]))])
@@ -238,13 +253,15 @@ export function Reports({ session, lang, t }: Props & { lang: string }) {
               ))}
             </details>
           )}
-          <button
-            type="button"
+          <Export
+            session={session}
+            t={t}
+            area="finance"
+            count={rows.length}
+            label={download}
             disabled={query.isFetching}
-            onClick={() => exportReport(`accthub-${from}-${until}.csv`, [h, ...rows])}
-          >
-            {download}
-          </button>
+            save={() => exportReport(`accthub-${from}-${until}.csv`, [h, ...rows])}
+          />
           <div style={{ overflow: 'auto', maxHeight: '28rem' }}>
             <table style={{ whiteSpace: 'nowrap', borderSpacing: '1em 0.5em', textAlign: 'right' }}>
               <caption>

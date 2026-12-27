@@ -1,6 +1,12 @@
 services:
   api:
     ports: !reset []
+    environment:
+      STORE_EDGE_PROXY_IP: ${STORE_EDGE_PROXY_IP:-172.30.248.2}
+    networks:
+      default: {}
+      frontend:
+        ipv4_address: ${STORE_EDGE_API_IP:-172.30.248.3}
   edge-config:
     image: node:24.19.0-bookworm-slim
     command: ["node", "/store-edge.mjs", "/edge/Caddyfile"]
@@ -14,6 +20,9 @@ services:
       - edge_config:/edge
   edge:
     image: caddy:2-alpine
+    networks:
+      frontend:
+        ipv4_address: ${STORE_EDGE_PROXY_IP:-172.30.248.2}
     restart: unless-stopped
     command: ["caddy", "run", "--config", "/edge/Caddyfile", "--adapter", "caddyfile"]
     depends_on:
@@ -33,3 +42,9 @@ volumes:
   edge_config:
   edge_data:
   edge_state:
+
+networks:
+  frontend:
+    ipam:
+      config:
+        - subnet: ${STORE_EDGE_SUBNET:-172.30.248.0/28}

@@ -11,7 +11,7 @@ const labels = {
     '充值单号（留空查看最近记录）',
     '查询',
     '退款原因',
-    '确认冻结全额钱包余额并向原付款方式退款，此操作不可撤回。',
+    '确认从钱包冻结本笔充值全款并向原付款方式退款，此操作不可撤回。',
     '发起退款',
     '只核对结果',
     '可申请',
@@ -25,7 +25,7 @@ const labels = {
     '儲值單號（留空查看最近記錄）',
     '查詢',
     '退款原因',
-    '確認凍結全額錢包餘額並退回原付款方式，無法撤回。',
+    '確認從錢包凍結本筆儲值全款並退回原付款方式，無法撤回。',
     '申請退款',
     '只核對結果',
     '可申請',
@@ -93,27 +93,54 @@ const schema = z.object({
   ),
 });
 
-export function Returns({ t, session, lang }: Props & { lang: string }) {
+export function Returns(props: Props & { lang: string }) {
+  return (
+    <>
+      {(['stripe', 'alipay', 'epay'] as const).map((provider) => (
+        <ProviderReturns {...props} key={provider} provider={provider} />
+      ))}
+    </>
+  );
+}
+function ProviderReturns({
+  t,
+  session,
+  lang,
+  provider,
+}: Props & { lang: string; provider: 'stripe' | 'alipay' | 'epay' }) {
+  const name =
+    provider === 'stripe'
+      ? 'Stripe'
+      : provider === 'alipay'
+        ? ({ 'zh-CN': '支付宝', 'zh-TW': '支付寶', ja: 'アリペイ', ko: '알리페이' }[lang] ?? 'Alipay')
+        : ({ 'zh-CN': '易支付', 'zh-TW': '易支付' }[lang] ?? 'Epay');
   const [title, label, search, why, warning, start, check, available, unknown, pending, succeeded, failed] =
     labels[lang as keyof typeof labels] ?? labels.en;
   const messages = { available, unknown, pending, succeeded, failed };
   const client = useQueryClient();
   const [id, setId] = useState('');
   const query = useQuery({
-    queryKey: ['returns', id],
+    queryKey: ['returns', provider, id],
     queryFn: ({ signal }) =>
-      api(schema, session, `/returns${id ? `?id=${encodeURIComponent(id)}` : ''}`, { signal }),
+      api(schema, session, `/returns?provider=${provider}${id ? `&id=${encodeURIComponent(id)}` : ''}`, {
+        signal,
+      }),
   });
   const change = useMutation({
     mutationFn: ({ order, reason }: { order: string; reason?: string }) =>
-      api(result, session, `/returns/${order}/${reason === undefined ? 'check' : 'start'}`, post({ reason })),
+      api(
+        result,
+        session,
+        `/returns/${order}/${reason === undefined ? 'check' : 'start'}?provider=${provider}`,
+        post({ reason })
+      ),
     onSettled: () => client.invalidateQueries(),
   });
   if (!query.error && !query.data?.enabled) return null;
   const busy = change.isPending || query.isFetching;
   return (
     <details>
-      <summary>{title}</summary>
+      <summary>{title.replace('Stripe', name)}</summary>
       <form
         className="inline"
         onSubmit={(e) => {

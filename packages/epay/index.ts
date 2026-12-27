@@ -107,7 +107,7 @@ function canonical(params: Params) {
       .join('&')
   );
 }
-function signed(g: Gateway, fields: Params) {
+export function signed(g: Gateway, fields: Params) {
   const params = {
     ...fields,
     pid: g.pid,
@@ -149,7 +149,7 @@ export async function create(db: Db, g: Gateway, { tenant, buyer }: Owner, input
   return { action: `${g.origin}/api/pay/submit`, fields };
 }
 
-export async function confirm(db: Db, g: Gateway, params: Params, expectedId?: string) {
+export function verifySigned(g: Gateway, params: Params) {
   if (
     !params.sign ||
     params.sign_type !== 'RSA' ||
@@ -158,6 +158,10 @@ export async function confirm(db: Db, g: Gateway, params: Params, expectedId?: s
     !verify('RSA-SHA256', canonical(params), g.publicKey, Buffer.from(params.sign, 'base64'))
   )
     throw new InvalidReceipt();
+}
+
+export async function confirm(db: Db, g: Gateway, params: Params, expectedId?: string) {
+  verifySigned(g, params);
   const parsed = receipt.safeParse(params);
   if (!parsed.success || parsed.data.pid !== g.pid) throw new InvalidReceipt();
   const { out_trade_no: id, trade_no: tradeNo, money, type } = parsed.data;

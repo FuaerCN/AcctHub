@@ -109,9 +109,29 @@ const display: Record<string, string[]> = {
     '두 항목을 모두 입력하세요. 같은 그룹 내 옵션 이름은 중복될 수 없습니다.',
   ],
 };
+const taxonomies: Record<string, string[]> = {
+  'zh-CN': ['分类路径最多四层，例如「软件/效率/办公」。', '标签（逗号分隔，最多 12 个，每个不超过 24 字）'],
+  'zh-TW': ['分類路徑最多四層，例如「軟體/效率/辦公」。', '標籤（逗號分隔，最多 12 個，每個不超過 24 字）'],
+  en: [
+    'Up to four levels, e.g. Software/Productivity/Office.',
+    'Tags (comma-separated, up to 12, 24 characters each)',
+  ],
+  ja: ['最大4階層。例 ソフト/効率化/オフィス', 'タグ（カンマ区切り、12個まで、各24文字以内）'],
+  ko: ['최대 4단계. 예시 소프트웨어/생산성/오피스', '태그 (쉼표 구분, 최대 12개, 각 24자 이내)'],
+};
+const branding: Record<string, string[]> = {
+  'zh-CN': ['店铺主题', '网页标题', '网页描述', '靛蓝', '青玉', '梅紫', '赤铜'],
+  'zh-TW': ['商店主題', '網頁標題', '網頁描述', '靛藍', '青玉', '梅紫', '赤銅'],
+  en: ['Theme', 'Page title', 'Meta description', 'Indigo', 'Jade', 'Plum', 'Copper'],
+  ja: ['テーマ', 'ページタイトル', 'ページの説明', '藍色', '翡翠色', '梅紫', '赤銅色'],
+  ko: ['테마', '페이지 제목', '페이지 설명', '남색', '옥색', '자두색', '구리색'],
+};
 const schema = z.object({
   slug: z.string(),
   brand: z.string(),
+  theme: z.enum(['indigo', 'jade', 'plum', 'copper']).default('indigo'),
+  seoTitle: z.string().default(''),
+  seoDescription: z.string().default(''),
   announcement: z.string(),
   version: z.int(),
   domains: z.array(z.string()),
@@ -122,6 +142,7 @@ const schema = z.object({
       description: z.string(),
       version: z.int(),
       category: z.string(),
+      tags: z.array(z.string()),
       memberBps: z.number(),
       family: z.string(),
       variant: z.string(),
@@ -136,6 +157,8 @@ type Info = Props & { lang: string };
 export function Sites({ session, t, lang }: Info) {
   const [familyLabel, variantLabel, priorityLabel, featuredLabel, instructions, invalid] =
     display[lang] ?? display.en;
+  const [theme, title, description, ...colors] = branding[lang] ?? branding.en;
+  const [categoryHint, tagsLabel] = taxonomies[lang] ?? taxonomies.en;
   const w = words[lang] ?? words.en;
   const client = useQueryClient();
   const site = useQuery({
@@ -173,6 +196,9 @@ export function Sites({ session, t, lang }: Info) {
               update.mutate({
                 type: 'brand',
                 brand: f.get('brand'),
+                theme: f.get('theme'),
+                seoTitle: f.get('seoTitle'),
+                seoDescription: f.get('seoDescription'),
                 announcement: f.get('announcement'),
                 version: data.version,
               });
@@ -181,6 +207,29 @@ export function Sites({ session, t, lang }: Info) {
             <label>
               {w.site}
               <input name="brand" maxLength={80} placeholder={data.slug} defaultValue={data.brand} />
+            </label>
+            <label>
+              {theme}
+              <select name="theme" defaultValue={data.theme}>
+                {['indigo', 'jade', 'plum', 'copper'].map((color, index) => (
+                  <option key={color} value={color}>
+                    {colors[index]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {title}
+              <input
+                name="seoTitle"
+                maxLength={80}
+                placeholder={data.brand || data.slug}
+                defaultValue={data.seoTitle}
+              />
+            </label>
+            <label>
+              {description}
+              <textarea name="seoDescription" maxLength={200} defaultValue={data.seoDescription} />
             </label>
             <label>
               {w.notice}
@@ -231,6 +280,10 @@ export function Sites({ session, t, lang }: Info) {
                     version: o.version,
                     sku: o.sku,
                     category: f.get('category'),
+                    tags: String(f.get('tags'))
+                      .split(/[,，]/u)
+                      .map((s) => s.trim())
+                      .filter(Boolean),
                     description: f.get('description'),
                     memberBps: Math.round(Number(f.get('member')) * 100),
                     published: f.has('published'),
@@ -252,6 +305,11 @@ export function Sites({ session, t, lang }: Info) {
                 <label>
                   {w.category}
                   <input name="category" maxLength={50} defaultValue={o.category} />
+                </label>
+                <small>{categoryHint}</small>
+                <label>
+                  {tagsLabel}
+                  <input name="tags" defaultValue={o.tags.join(', ')} maxLength={310} />
                 </label>
                 <small>{instructions}</small>
                 <div className="inline">
@@ -400,6 +458,7 @@ const report = z.object({
       restricted: z.boolean(),
       groupOpen: z.boolean(),
       invalidCards: z.boolean(),
+      belowCost: z.boolean(),
       invalidRule: z.boolean(),
     })
   ),
@@ -427,7 +486,7 @@ function Batch({ session, t, lang, offers }: Info & { offers: z.infer<typeof sch
   });
   const bySku = new Map(offers.map((o) => [o.sku, o]));
   const found = offers.filter((o) =>
-    [o.sku, o.category, o.title, o.family, o.variant].some((field) =>
+    [o.sku, o.category, o.title, o.family, o.variant, ...o.tags].some((field) =>
       field.toLowerCase().includes(filter.trim().toLowerCase())
     )
   );
@@ -526,6 +585,7 @@ function Batch({ session, t, lang, offers }: Info & { offers: z.infer<typeof sch
                 {!r.available && ` · ${t.SOLD_OUT}`}
                 {r.restricted && ` · ${t.pricingTitle}`}
                 {r.groupOpen && ` · ${group}`}
+                {r.belowCost && <strong> · {t.BELOW_COST}</strong>}
                 {(r.invalidCards || r.invalidRule) && <strong> · {anomaly}</strong>}
               </p>
             ))}

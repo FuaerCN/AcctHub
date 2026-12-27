@@ -3,14 +3,23 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
+import { verifyKeyRing } from '../../packages/store/keyring.ts';
 import { createApp } from './app.ts';
+import { networkPolicy } from './network.ts';
 
 if (!process.env.DATABASE_URL) throw new Error('缺少 DATABASE_URL');
+const allowed = networkPolicy();
 const client = postgres(process.env.DATABASE_URL, {
   connect_timeout: 5,
   connection: { statement_timeout: 15000, idle_in_transaction_session_timeout: 30000 },
 });
 const db = drizzle(client);
+try {
+  await verifyKeyRing(db);
+} catch {
+  await client.end();
+  throw new Error('无法确认库存密钥版本，请核对密钥环和数据库迁移');
+}
 const app = createApp(db);
 app.get('/readyz', async (c) => {
   c.header('Cache-Control', 'no-store');
@@ -26,7 +35,10 @@ app.get('/readyz', async (c) => {
 });
 app.use('/*', serveStatic({ root: './apps/web/dist' }));
 const server = serve({
-  fetch: app.fetch,
+  fetch: (request, env) =>
+    allowed(request, env.incoming.socket.remoteAddress)
+      ? app.fetch(request, env)
+      : Response.json({ code: 'FORBIDDEN' }, { status: 403, headers: { 'Cache-Control': 'no-store' } }),
   hostname: process.env.HOST ?? '127.0.0.1',
   port: Number(process.env.PORT ?? 3100),
 });

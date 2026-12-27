@@ -8,10 +8,10 @@ import { api, issue } from './shop';
 
 const words = {
   'zh-CN': [
-    'USDT 人工核对',
+    'USDT 充值与核对',
     '整数金额',
     '生成报价',
-    '按报价精确转账，含四位尾数。核对网络、收款地址和合约。仅人工核验后入账。',
+    '按报价精确转账，含四位尾数。核对网络、收款地址和合约后再付款，并提交交易哈希。',
     '地址',
     '合约',
     '确认数',
@@ -29,10 +29,10 @@ const words = {
     '已过期，请勿转账。已付款仍可提交哈希。',
   ],
   'zh-TW': [
-    'USDT 人工核對',
+    'USDT 充值與核對',
     '整數金額',
     '產生報價',
-    '按報價精確轉帳，含四位尾數。核對網路、地址和合約。僅人工確認後入帳。',
+    '請確認網路、地址及合約，按報價精確轉帳至小數四位，並提交交易雜湊。',
     '地址',
     '合約',
     '確認數',
@@ -50,10 +50,10 @@ const words = {
     '已過期，請勿轉帳。已付款仍可提交雜湊。',
   ],
   en: [
-    'USDT · manual review',
+    'USDT deposits',
     'Whole units',
     'Get quote',
-    'Send the exact four-decimal amount. Check network, address and contract. Credit requires manual review.',
+    'Check the network, address and contract. Send the exact four-decimal amount and submit the transaction hash.',
     'Address',
     'Contract',
     'Confirmations',
@@ -71,10 +71,10 @@ const words = {
     'Expired. Do not send. Submit a hash only if already paid.',
   ],
   ja: [
-    'USDT 手動確認',
+    'USDT 入金と確認',
     '整数金額',
     '見積もり',
-    '小数4桁を含む正確な金額を送金してください。ネットワーク、アドレス、契約を照合し、手動確認後に入金します。',
+    'ネットワーク、アドレス、契約を照合し、小数4桁の金額を正確に送金して取引ハッシュを提出してください。',
     'アドレス',
     '契約',
     '承認数',
@@ -92,10 +92,10 @@ const words = {
     '期限切れ。送金せず、送金済みの場合のみハッシュを送信してください。',
   ],
   ko: [
-    'USDT 수동 확인',
+    'USDT 충전 및 확인',
     '정수 금액',
     '견적 생성',
-    '소수점 넷째 자리까지 정확히 송금하세요. 네트워크, 주소 및 계약 확인 후 수동으로 충전됩니다.',
+    '네트워크, 주소 및 계약 확인 후 소수점 넷째 자리까지 정확히 송금하고 거래 해시를 제출하세요.',
     '주소',
     '계약',
     '확인 수',
@@ -113,8 +113,68 @@ const words = {
     '만료됨. 송금하지 마세요. 이미 결제한 경우에만 해시를 제출하세요.',
   ],
 };
+const more = {
+  'zh-CN': [
+    '链上自动核验',
+    '人工核验',
+    '重新查链',
+    '原路全额退款',
+    '确认付款人可接收原地址退款，且不是交易所归集地址。提交将立即冻结对应余额。',
+    '退款核验中，余额已冻结',
+    '已原路退回',
+    '未广播，冻结已解除',
+    '固定汇率',
+  ],
+  'zh-TW': [
+    '鏈上自動核驗',
+    '人工核驗',
+    '重新查鏈',
+    '原路全額退款',
+    '確認付款人能以原地址收款且並非交易所歸集地址。提交後會凍結對應餘額。',
+    '退款核驗中，餘額已凍結',
+    '已原路退回',
+    '未廣播，已解除凍結',
+    '固定匯率',
+  ],
+  en: [
+    'Automatic on-chain check',
+    'Manual review',
+    'Check chain again',
+    'Refund to sender',
+    'Confirm the sender can receive a refund at this address and it is not an exchange pool. This will freeze the corresponding balance.',
+    'Refund pending, balance held',
+    'Refunded to sender',
+    'Not broadcast, hold released',
+    'Fixed rate',
+  ],
+  ja: [
+    'オンチェーン自動確認',
+    '手動確認',
+    '再照会',
+    '送金元へ全額返金',
+    '送金元が取引所の集約口座でなく返金を受け取れることを確認してください。相当額の残高を保留します。',
+    '返金確認中・残高保留中',
+    '送金元へ返金済み',
+    '未送信・保留解除済み',
+    '固定レート',
+  ],
+  ko: [
+    '온체인 자동 확인',
+    '수동 검토',
+    '다시 조회',
+    '원래 주소로 전액 환불',
+    '원래 주소가 거래소 집금 주소가 아니며 송금인이 환불을 받을 수 있는지 확인하세요. 해당 잔액이 동결됩니다.',
+    '환불 확인 중, 잔액 동결',
+    '원래 주소로 환불 완료',
+    '미전송, 동결 해제',
+    '고정 환율',
+  ],
+};
 const schema = z.object({
-  networks: z.array(z.object({ network: z.string(), cnyRate: z.string() })),
+  custody: z.boolean(),
+  networks: z.array(
+    z.object({ network: z.string(), cnyRate: z.string(), live: z.boolean(), automatic: z.boolean() })
+  ),
   items: z.array(
     z.object({
       id: z.uuid(),
@@ -132,12 +192,19 @@ const schema = z.object({
       state: z.enum(['open', 'review', 'paid', 'rejected']),
       hash: z.string().nullable(),
       reason: z.string().nullable(),
+      automatic: z.boolean(),
+      source: z.string(),
+      payer: z.string().nullable(),
+      refund: z.enum(['unknown', 'paid', 'failed']).nullable(),
+      refundHash: z.string().nullable(),
     })
   ),
 });
 const fixed = (s: string) => `${s.slice(0, -4)}.${s.slice(-4)}`;
 
 export function Usdt({ session, t, lang }: Props & { lang: string }) {
+  const [auto, manual, check, refund, confirm, held, returned, failed, fixedRate] =
+    more[lang as keyof typeof more] ?? more.en;
   const [
     heading,
     whole,
@@ -198,7 +265,7 @@ export function Usdt({ session, t, lang }: Props & { lang: string }) {
           <select name="network" aria-label="USDT">
             {q.data.networks.map((n) => (
               <option key={n.network} value={n.network}>
-                {n.network} · ¥{n.cnyRate}
+                {n.network} · {n.live ? 'CoinGecko' : `¥${n.cnyRate}`} · {n.automatic ? auto : manual}
               </option>
             ))}
           </select>
@@ -217,6 +284,27 @@ export function Usdt({ session, t, lang }: Props & { lang: string }) {
           <strong>
             {r.network} · {fixed(r.units)} USDT → ¥{formatCny(BigInt(r.cents))}
           </strong>
+          <p>
+            {r.source === 'coingecko' ? 'CoinGecko' : fixedRate} · {r.automatic ? auto : manual}
+          </p>
+          {r.refund && (
+            <p role="status">
+              {{ unknown: held, paid: returned, failed }[r.refund]}{' '}
+              {r.refundHash && <code>{r.refundHash}</code>}
+            </p>
+          )}
+          {!r.own && q.data?.custody && r.state === 'paid' && r.payer && !r.refund && (
+            <button
+              type="button"
+              disabled={change.isPending}
+              onClick={() => {
+                if (window.confirm(`${confirm}\n${r.network} · ${fixed(r.units)} USDT\n${r.payer}`))
+                  change.mutate({ path: 'refund', data: { id: r.id } });
+              }}
+            >
+              {refund}
+            </button>
+          )}
           <p>
             {{ open, review, paid, rejected }[r.state]} · ¥{fixed(r.rate)}/USDT · {confirmations} ≥{' '}
             {r.required}
@@ -265,47 +353,57 @@ export function Usdt({ session, t, lang }: Props & { lang: string }) {
           )}
           {!r.own && r.state === 'review' && (
             <>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const f = new FormData(e.currentTarget);
-                  change.mutate({
-                    path: 'review',
-                    data: {
-                      id: r.id,
-                      action: 'confirm',
-                      amount: f.get('amount'),
-                      eventIndex: Number(f.get('index')),
-                      confirmations: Number(f.get('count')),
-                      at: new Date(`${f.get('at')}Z`).toISOString(),
-                    },
-                  });
-                }}
-              >
-                <label>
-                  USDT
-                  <input name="amount" required pattern="[0-9]+\.[0-9]{4}" />
-                </label>
-                <label>
-                  UTC
-                  <input name="at" type="datetime-local" step={1} required />
-                </label>
-                <label>
-                  {index}
-                  <input name="index" type="number" min={0} required />
-                </label>
-                <label>
-                  {confirmations}
-                  <input name="count" type="number" min={r.required} required />
-                </label>
-                <label>
-                  <input type="checkbox" required />
-                  {verified}
-                </label>
-                <button type="submit" disabled={change.isPending}>
-                  {credit}
+              {r.automatic ? (
+                <button
+                  type="button"
+                  disabled={change.isPending}
+                  onClick={() => change.mutate({ path: 'recheck', data: { id: r.id } })}
+                >
+                  {check}
                 </button>
-              </form>
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const f = new FormData(e.currentTarget);
+                    change.mutate({
+                      path: 'review',
+                      data: {
+                        id: r.id,
+                        action: 'confirm',
+                        amount: f.get('amount'),
+                        eventIndex: Number(f.get('index')),
+                        confirmations: Number(f.get('count')),
+                        at: new Date(`${f.get('at')}Z`).toISOString(),
+                      },
+                    });
+                  }}
+                >
+                  <label>
+                    USDT
+                    <input name="amount" required pattern="[0-9]+\.[0-9]{4}" />
+                  </label>
+                  <label>
+                    UTC
+                    <input name="at" type="datetime-local" step={1} required />
+                  </label>
+                  <label>
+                    {index}
+                    <input name="index" type="number" min={0} required />
+                  </label>
+                  <label>
+                    {confirmations}
+                    <input name="count" type="number" min={r.required} required />
+                  </label>
+                  <label>
+                    <input type="checkbox" required />
+                    {verified}
+                  </label>
+                  <button type="submit" disabled={change.isPending}>
+                    {credit}
+                  </button>
+                </form>
+              )}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();

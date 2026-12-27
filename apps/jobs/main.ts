@@ -3,15 +3,19 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { dispatchRestock } from '../../packages/content/index.ts';
 import { runSentinel } from '../../packages/finance/sentinel.ts';
+import { pullStatements } from '../../packages/finance/statements.ts';
 import { expireGroups } from '../../packages/group/index.ts';
 import { dispatchHooks } from '../../packages/hooks/index.ts';
 import { schedule } from '../../packages/jobs/schedule.ts';
 import { dueTenants, processNext } from '../../packages/jobs/timeline.ts';
+import { queueAlerts } from '../../packages/mail/alerts.ts';
 import { drainMail } from '../../packages/mail/index.ts';
 import { gateways } from '../../packages/payments/index.ts';
 import { recoverTopups } from '../../packages/payments/recover.ts';
+import { channelGateways, recoverChannelReturns } from '../../packages/returns/channels.ts';
 import { recoverReturns } from '../../packages/returns/index.ts';
 import { dispatchExpiry } from '../../packages/seats/index.ts';
+import { pollUsdt } from '../../packages/usdt/poll.ts';
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error('缺少 DATABASE_URL');
@@ -19,7 +23,12 @@ const client = postgres(url, { max: 6, connect_timeout: 5, connection: { stateme
 const db = drizzle(client);
 const controller = new AbortController();
 const providers = gateways();
+const channels = channelGateways();
 const loops = [
+  schedule('statements', 3600000, controller.signal, () => pullStatements(db)),
+  schedule('usdt', 30000, controller.signal, () => pollUsdt(db)),
+  schedule('alerts', 30000, controller.signal, () => queueAlerts(db)),
+  schedule('channel-returns', 60000, controller.signal, () => recoverChannelReturns(db, channels)),
   schedule('expiry', 60000, controller.signal, () => dispatchExpiry(db)),
   schedule('hooks', 5000, controller.signal, () => dispatchHooks(db)),
   schedule('restock', 15000, controller.signal, () => dispatchRestock(db)),

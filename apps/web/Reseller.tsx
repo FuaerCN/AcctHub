@@ -65,6 +65,15 @@ const texts: Record<string, Copy> = {
     retry: '중복 구매를 막기 위해 시간 초과 시 같은 요청 ID를 사용하세요.',
   },
 };
+const batch: Record<string, string> = {
+  'zh-CN':
+    '余额按人民币分返回。每批最多 20 份，整批付款并领取，失败全部回滚。按批次请求号查单可核对每份交付结果。',
+  'zh-TW':
+    '餘額以人民幣分回傳。每批最多 20 份，整批付款並領取，失敗全部回滾。按批次請求編號查詢每份交付結果。',
+  en: 'Balances are in CNY cents. Up to 20 units per batch. Payment and delivery succeed or roll back together. Look up the batch request ID for each delivery.',
+  ja: '残高は人民元の分単位です。一括購入は最大20件で、支払いと受領は全件一括で確定または取消となります。リクエストIDで各納品を確認できます。',
+  ko: '잔액은 위안화의 펀 단위입니다. 한 번에 최대 20개까지 결제와 수령이 함께 처리되며 실패하면 모두 취소됩니다. 요청 ID로 항목별 결과를 확인하세요.',
+};
 export function Reseller({ session, t, lang }: Props & { lang: string }) {
   const w = texts[lang] ?? texts.en;
   const client = useQueryClient();
@@ -145,10 +154,11 @@ export function Reseller({ session, t, lang }: Props & { lang: string }) {
       <Notice result={revoke} t={t} />
       <pre style={{ overflowX: 'auto' }}>
         {
-          'GET  /api/reseller/v1/products\nPOST /api/reseller/v1/orders\nGET  /api/reseller/v1/orders/:requestId'
+          'GET  /api/reseller/v1/balance\nGET  /api/reseller/v1/products\nPOST /api/reseller/v1/orders\nGET  /api/reseller/v1/orders/:requestId\nPOST /api/reseller/v1/batches\nGET  /api/reseller/v1/batches/:requestId'
         }
       </pre>
       <small>{w.retry}</small>
+      <p>{batch[lang] ?? batch.en}</p>
     </article>
   );
 }

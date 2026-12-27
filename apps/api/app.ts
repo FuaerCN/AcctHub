@@ -28,9 +28,12 @@ import { installPromotions } from './promotions.ts';
 import { installReferrals } from './referrals.ts';
 import { installKeys, installReseller } from './reseller.ts';
 import { installReturns } from './returns.ts';
+import { installRotation } from './rotation.ts';
 import { installSeats } from './seats.ts';
 import { installPublicSites, installSites } from './sites.ts';
+import { installStatements } from './statements.ts';
 import { installSupport } from './support.ts';
+import { installTiers } from './tiers.ts';
 import { installUpstream } from './upstream.ts';
 import { installUsdt } from './usdt.ts';
 export function createApp(db: PostgresJsDatabase) {
@@ -45,9 +48,10 @@ export function createApp(db: PostgresJsDatabase) {
   installPublicContent(app, db);
   installFx(app);
   installIdentity(app, db);
-  installSeats(app, db);
-  installFulfillment(app, db);
   installAudit(app, db);
+  installSeats(app, db);
+  installRotation(app, db);
+  installFulfillment(app, db);
   installOperations(app, db);
   installHooks(app, db);
   installContent(app, db);
@@ -72,6 +76,8 @@ export function createApp(db: PostgresJsDatabase) {
       ? c.json({ ok: true })
       : c.json({ code: 'NOT_FOUND' }, 404);
   });
+  installStatements(app, db);
+  installTiers(app, db);
   installFinance(app, db);
   installSupport(app, db);
   installBundles(app, db);

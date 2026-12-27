@@ -2,6 +2,8 @@ import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { balance, post } from '../ledger/index.ts';
 
+import { creditReward, refundSplit } from './credits.ts';
+
 type Db = PostgresJsDatabase;
 export class FinanceConflict extends Error {}
 
@@ -37,8 +39,8 @@ export async function offset(tx: Db, tenant: string, buyer: string, source: stri
 export function reverse(db: Db, actor: { tenant: string; buyer: string }, orderId: string, reason: string) {
   const { tenant, buyer } = actor;
   return db.transaction(async (tx) => {
-    const [order] = await tx.execute<{ buyer: string; price: string }>(sql`
-     SELECT buyer,price::text FROM purchases WHERE tenant=${tenant} AND id=${orderId}
+    const [order] = await tx.execute<{ buyer: string; price: string; promo: string }>(sql`
+     SELECT buyer,price::text,promo_cents::text AS promo FROM purchases WHERE tenant=${tenant} AND id=${orderId}
       AND state='claimed' FOR UPDATE`);
     if (!order) return false;
     if (order.buyer === buyer) throw new FinanceConflict();
@@ -48,7 +50,8 @@ export function reverse(db: Db, actor: { tenant: string; buyer: string }, orderI
       if (prior.actor !== buyer || prior.reason !== reason) throw new FinanceConflict();
       return true;
     }
-    await post(tx, tenant, `reversal:${orderId}`, 'sales', `wallet:${order.buyer}`, BigInt(order.price));
+    await refundSplit(tx, tenant, order.buyer, orderId, BigInt(order.price), BigInt(order.promo), true);
+    await creditReward(tx, tenant, orderId, true);
     await tx.execute(sql`INSERT INTO order_reversals(tenant,order_id,actor,reason)
      VALUES(${tenant},${orderId},${buyer},${reason})`);
     const rows = await tx.execute<{ beneficiary: string; cents: string }>(sql`
@@ -66,7 +69,7 @@ export function reverse(db: Db, actor: { tenant: string; buyer: string }, orderI
 
 export async function reversals(db: Db, tenant: string, orderId: string | null) {
   return db.execute(sql`
-   SELECT p.id,p.title,p.price::text,a.email,r.reason,p.finished_at AS at
+   SELECT p.id,p.title,(p.price-p.promo_cents)::text AS price,p.promo_cents::text AS "promoCents",a.email,r.reason,p.finished_at AS at
    FROM purchases p JOIN accounts a ON a.tenant=p.tenant AND a.buyer=p.buyer
    LEFT JOIN order_reversals r ON r.tenant=p.tenant AND r.order_id=p.id
    WHERE p.tenant=${tenant} AND p.state='claimed' AND (${orderId}::uuid IS NULL OR p.id=${orderId})

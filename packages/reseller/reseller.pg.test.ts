@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
@@ -27,7 +27,6 @@ function request(path: string, token: string, method = 'GET', data?: unknown) {
   });
 }
 it('代理密钥最小权限，余额支付、并发重放与领取原子提交，不能跨渠道查询', async () => {
-  vi.stubEnv('STORE_CARD_KEY', randomBytes(32).toString('hex'));
   const tenant = randomUUID(),
     buyer = randomUUID(),
     member = randomUUID(),

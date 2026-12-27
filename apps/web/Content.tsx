@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { z } from 'zod';
 import { Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
@@ -80,6 +80,62 @@ const copy: Record<
     add: '새 글',
   },
 };
+const editing: Record<string, [string, string, string, string]> = {
+  'zh-CN': ['实时预览', '弹出公告（仅显示最新一条）', '关闭此版本', '标题 · 列表 · 粗体 · 代码'],
+  'zh-TW': ['即時預覽', '彈出公告（僅顯示最新一則）', '關閉此版本', '標題 · 清單 · 粗體 · 程式碼'],
+  en: [
+    'Live preview',
+    'Pop up this notice (latest only)',
+    'Dismiss this version',
+    'Heading · List · Bold · Code',
+  ],
+  ja: ['プレビュー', 'ポップアップ表示（最新のみ）', 'この版を閉じる', '見出し · リスト · 太字 · コード'],
+  ko: ['실시간 미리보기', '팝업으로 표시 (최신 공지만)', '이 버전 닫기', '제목 · 목록 · 굵게 · 코드'],
+};
+// 仅解析封闭的文本标记，HTML、链接和图片均按文字输出。
+function inline(source: string) {
+  const nodes: ReactNode[] = [];
+  let start = 0;
+  for (const match of source.matchAll(/\*\*([^*]+)\*\*|`([^`]+)`/g)) {
+    nodes.push(
+      source.slice(start, match.index),
+      match[1] ? (
+        <strong style={{ display: 'inline', fontSize: 'inherit', letterSpacing: 'normal' }} key={match.index}>
+          {match[1]}
+        </strong>
+      ) : (
+        <code
+          style={{ display: 'inline', fontSize: 'inherit', color: 'inherit', background: '#8594ad30' }}
+          key={match.index}
+        >
+          {match[2]}
+        </code>
+      )
+    );
+    start = match.index + match[0].length;
+  }
+  nodes.push(source.slice(start));
+  return nodes;
+}
+function Markdown({ value }: { value: string }) {
+  const nodes: ReactNode[] = [];
+  const lines = value.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith('- ')) {
+      const list: ReactNode[] = [];
+      while (lines[i]?.startsWith('- ')) {
+        list.push(<li key={i}>{inline(lines[i].slice(2))}</li>);
+        i++;
+      }
+      nodes.push(<ul key={i - 1}>{list}</ul>);
+      i--;
+    } else if (line.startsWith('# ')) nodes.push(<h3 key={i}>{inline(line.slice(2))}</h3>);
+    else if (line.startsWith('## ')) nodes.push(<h4 key={i}>{inline(line.slice(3))}</h4>);
+    else nodes.push(<div key={i}>{line ? inline(line) : <br />}</div>);
+  }
+  return <div style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', lineHeight: 1.65 }}>{nodes}</div>;
+}
 const item = z.object({
   id: z.uuid(),
   version: z.number(),
@@ -87,11 +143,57 @@ const item = z.object({
   title: z.string(),
   body: z.string(),
   published: z.boolean(),
+  popup: z.boolean(),
 });
 const list = z.array(item);
 const ok = z.object({ ok: z.literal(true) });
 type Article = z.infer<typeof item>;
 type Local = Props & { lang: string };
+function Popup({ entry, slug }: { entry: Article; slug: string }) {
+  const key = `accthub.notice.${slug}.${entry.id}`;
+  const version = String(entry.version);
+  const [closed, setClosed] = useState(() => {
+    try {
+      return localStorage.getItem(key) === version;
+    } catch {
+      return false;
+    }
+  });
+  if (closed) return null;
+  const dismiss = () => {
+    setClosed(true);
+    try {
+      localStorage.setItem(key, version);
+    } catch {
+      /* 禁用存储时，本次仍可关闭。 */
+    }
+  };
+  return (
+    <dialog
+      open
+      aria-label={entry.title}
+      style={{
+        position: 'relative',
+        color: '#1a253f',
+        margin: '16px auto',
+        width: '100%',
+        overflowWrap: 'anywhere',
+        borderTop: '4px solid var(--blue)',
+        boxShadow: '0 12px 32px #14215317',
+      }}
+    >
+      <div className="between" style={{ flexWrap: 'wrap' }}>
+        <h2>{entry.title}</h2>
+        <button className="plain" type="button" onClick={dismiss}>
+          {(editing[document.documentElement.lang] ?? editing.en)[2]}
+        </button>
+      </div>
+      <div style={{ maxHeight: '28vh', overflow: 'auto' }}>
+        <Markdown value={entry.body} />
+      </div>
+    </dialog>
+  );
+}
 export function Articles({ slug }: { slug: string }) {
   const w = copy[document.documentElement.lang] ?? copy.en;
   const { data } = useQuery({
@@ -100,24 +202,33 @@ export function Articles({ slug }: { slug: string }) {
     queryFn: ({ signal }) => api(list, '', `/shops/${slug}/articles`, { signal }),
   });
   if (!data?.length) return null;
-  return (['notice', 'help'] as const).map((kind) => {
-    const group = data.filter((i) => i.kind === kind);
-    return group.length ? (
-      <section key={kind} style={{ overflowWrap: 'anywhere' }}>
-        <h2>{w[kind]}</h2>
-        {group.map((entry) => (
-          <details key={entry.id}>
-            <summary>{entry.title}</summary>
-            <p style={{ whiteSpace: 'pre-wrap' }}>{entry.body}</p>
-          </details>
-        ))}
-      </section>
-    ) : null;
-  });
+  const popup = data.find((a) => a.popup && a.kind === 'notice');
+  return (
+    <>
+      {popup && <Popup key={`${slug}:${popup.id}:${popup.version}`} entry={popup} slug={slug} />}
+      {(['notice', 'help'] as const).map((kind) => {
+        const group = data.filter((i) => i.kind === kind);
+        return group.length ? (
+          <section key={kind} style={{ overflowWrap: 'anywhere' }}>
+            <h2>{w[kind]}</h2>
+            {group.map((entry) => (
+              <details key={entry.id}>
+                <summary style={{ color: 'inherit' }}>{entry.title}</summary>
+                <Markdown value={entry.body} />
+              </details>
+            ))}
+          </section>
+        ) : null;
+      })}
+    </>
+  );
 }
 function Editor({ session, t, lang, entry }: Local & { entry?: Article }) {
   const w = copy[lang] ?? copy.en;
   const client = useQueryClient();
+  const [preview, popup, , hint] = editing[lang] ?? editing.en;
+  const [body, setBody] = useState(entry?.body ?? '');
+  const [notice, setNotice] = useState(entry?.kind !== 'help');
   const [id, setId] = useState(() => entry?.id ?? crypto.randomUUID());
   const save = useMutation({
     mutationFn: (data: FormData) =>
@@ -130,10 +241,15 @@ function Editor({ session, t, lang, entry }: Local & { entry?: Article }) {
           version: entry?.version ?? 0,
           ...Object.fromEntries(data),
           published: data.has('published'),
+          popup: data.has('popup'),
         })
       ),
     onSuccess: async () => {
-      if (!entry) setId(crypto.randomUUID());
+      if (!entry) {
+        setId(crypto.randomUUID());
+        setNotice(true);
+        setBody('');
+      }
       await client.invalidateQueries({ queryKey: ['articles'] });
     },
   });
@@ -149,7 +265,12 @@ function Editor({ session, t, lang, entry }: Local & { entry?: Article }) {
           save.mutate(new FormData(e.currentTarget));
         }}
       >
-        <select name="kind" aria-label={w.manage} defaultValue={entry?.kind ?? 'notice'}>
+        <select
+          name="kind"
+          onChange={(e) => setNotice(e.currentTarget.value === 'notice')}
+          aria-label={w.manage}
+          defaultValue={entry?.kind ?? 'notice'}
+        >
           <option value="notice">{w.notice}</option>
           <option value="help">{w.help}</option>
         </select>
@@ -159,8 +280,31 @@ function Editor({ session, t, lang, entry }: Local & { entry?: Article }) {
         </label>
         <label>
           {w.body}
-          <textarea name="body" rows={6} required maxLength={8000} defaultValue={entry?.body} />
+          <textarea
+            name="body"
+            rows={6}
+            required
+            maxLength={8000}
+            value={body}
+            onChange={(e) => setBody(e.currentTarget.value)}
+          />{' '}
+          <small>
+            {hint}
+            <br /># … · - … · **…** · `…`
+          </small>
         </label>
+        {body && (
+          <section>
+            <h3>{preview}</h3>
+            <Markdown value={body} />
+          </section>
+        )}
+        {notice && (
+          <label>
+            <input type="checkbox" name="popup" defaultChecked={entry?.popup} />
+            {popup}
+          </label>
+        )}
         <label>
           <input type="checkbox" name="published" defaultChecked={entry?.published} />
           {w.live}

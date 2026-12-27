@@ -3,8 +3,17 @@ x-runtime: &runtime
   image: ${STORE_IMAGE:-accthub-pg:local}
   environment: &env
     DATABASE_URL: postgres://accthub_runtime:${STORE_RUNTIME_PASSWORD:?请配置随机运行密码}@db:5432/accthub
+    USDT_NETWORKS: ${USDT_NETWORKS:-[]}
+    USDT_CUSTODY_ORIGIN: ${USDT_CUSTODY_ORIGIN:-}
+    USDT_CUSTODY_TOKEN: ${USDT_CUSTODY_TOKEN:-}
+    ALIPAY_MERCHANTS: ${ALIPAY_MERCHANTS:-[]}
+    EPAY_MERCHANTS: ${EPAY_MERCHANTS:-[]}
     STRIPE_MERCHANTS: ${STRIPE_MERCHANTS:-[]}
     STORE_MAIL_KEY: ${STORE_MAIL_KEY:-}
+    MAIL_GATEWAY_URL: ${MAIL_GATEWAY_URL:-}
+    MAIL_GATEWAY_TOKEN: ${MAIL_GATEWAY_TOKEN:-}
+    STORE_ALERT_LANG: ${STORE_ALERT_LANG:-zh-CN}
+    MAIL_BRANDS: ${MAIL_BRANDS:-}
     MAIL_FROM: ${MAIL_FROM:-}
     RESEND_API_KEY: ${RESEND_API_KEY:-}
     STORE_ORIGIN: ${STORE_ORIGIN:-}
@@ -40,21 +49,18 @@ services:
     <<: *runtime
     environment:
       <<: *env
-      USDT_NETWORKS: ${USDT_NETWORKS:-[]}
-      OIDC_ISSUER: ${OIDC_ISSUER:-}
-      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
-      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
-      OIDC_ORIGIN: ${OIDC_ORIGIN:-}
+      OIDC_PROVIDERS: ${OIDC_PROVIDERS:-[]}
       FX_SOURCE_URL: ${FX_SOURCE_URL:-}
       FX_MAX_AGE_SECONDS: ${FX_MAX_AGE_SECONDS:-86400}
       LOCALE_AI: ${LOCALE_AI:-}
+      STORE_DENY_CIDRS: ${STORE_DENY_CIDRS:-}
       SITE_HOSTS: ${SITE_HOSTS:-}
       STORE_MFA_KEY: ${STORE_MFA_KEY:-}
-      ALIPAY_MERCHANTS: ${ALIPAY_MERCHANTS:-[]}
-      EPAY_MERCHANTS: ${EPAY_MERCHANTS:-[]}
       UPSTREAM_ROUTES: ${UPSTREAM_ROUTES:-[]}
       UPSTREAM_SOURCES: ${UPSTREAM_SOURCES:-[]}
-      STORE_CARD_KEY: ${STORE_CARD_KEY:?请配置六十四位十六进制卡密存储密钥}
+      STORE_CARD_KEYS: ${STORE_CARD_KEYS:-}
+      STORE_CARD_KEYS_FILE: ${STORE_CARD_KEYS_FILE:-}
+      COINGECKO_DEMO_KEY: ${COINGECKO_DEMO_KEY:-}
     healthcheck:
       test:
         [
@@ -73,6 +79,7 @@ services:
     <<: *runtime
     environment:
       <<: *env
+      STATEMENT_FEEDS: ${STATEMENT_FEEDS:-[]}
       STORE_HOOKS: ${STORE_HOOKS:-[]}
     command: ["node", "apps/jobs/main.ts"]
 volumes:

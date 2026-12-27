@@ -40,7 +40,6 @@ it('模拟上游采购响应丢失，按原号并发查单只入库一次，密�
     origin = 'https://vendor.invalid',
     key = `ah_${randomBytes(32).toString('hex')}`;
   vi.stubEnv('UPSTREAM_SOURCES', JSON.stringify([{ tenant, id: source, origin, key }]));
-  vi.stubEnv('STORE_CARD_KEY', randomBytes(32).toString('hex'));
   await db.execute(sql`INSERT INTO tenants(tenant,slug) VALUES (${tenant},${tenant})`);
   await db.execute(sql`INSERT INTO accounts(tenant,buyer,email,role,password_hash)
  VALUES (${tenant},${buyer},'a@ex.org','admin','-'),(${tenant},${member},'m@ex.org','member','-')`);
@@ -114,6 +113,7 @@ it('模拟上游采购响应丢失，按原号并发查单只入库一次，密�
   vi.stubGlobal(
     'fetch',
     vi.fn(async (path: string, init: RequestInit) => {
+      if (path.endsWith('/balance')) return Response.json({ currency: 'CNY', cents: '300' });
       if (path.endsWith('/products'))
         return Response.json({
           products: [{ ...product, available: path.startsWith(backup) || firstAvailable ? 1 : 0 }],
@@ -161,7 +161,6 @@ it('日额度并发预占，跨日未决保留，明确失败释放，管理员�
     key = `ah_${randomBytes(32).toString('hex')}`;
   vi.stubEnv('UPSTREAM_SOURCES', JSON.stringify([{ tenant, id: source, origin, key }]));
   vi.stubEnv('UPSTREAM_ROUTES', '[]');
-  vi.stubEnv('STORE_CARD_KEY', randomBytes(32).toString('hex'));
   await db.execute(sql`insert into offers(tenant,sku,title,price,cost,available,kind) values
  (${tenant},${a},'A',100,30,0,'card'),(${tenant},${b},'B',100,30,0,'card')`);
   // 昨日已入库不再占用，昨日未决仍占用十分钱。

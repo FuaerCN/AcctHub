@@ -5,22 +5,29 @@ import { z } from 'zod';
 
 type Db = PostgresJsDatabase;
 type Subject = { tenant: string; buyer: string };
-type Kind = 'registered' | 'changed' | 'reset' | 'restock' | 'expiry';
+type Kind = 'registered' | 'changed' | 'reset' | 'restock' | 'expiry' | 'alert';
 function config() {
   const key = process.env.STORE_MAIL_KEY,
     from = process.env.MAIL_FROM,
-    api = process.env.RESEND_API_KEY;
+    gateway = process.env.MAIL_GATEWAY_URL,
+    api = gateway ? process.env.MAIL_GATEWAY_TOKEN : process.env.RESEND_API_KEY;
+  if (
+    gateway &&
+    (!URL.canParse(gateway) ||
+      new URL(gateway).protocol !== 'https:' ||
+      new URL(gateway).username ||
+      new URL(gateway).password)
+  )
+    return null;
   if (
     !key ||
     !/^[0-9a-f]{64}$/i.test(key) ||
-    [process.env.STORE_MFA_KEY, process.env.STORE_CARD_KEY].some(
-      (k) => k?.toLowerCase() === key.toLowerCase()
-    ) ||
+    process.env.STORE_MFA_KEY?.toLowerCase() === key.toLowerCase() ||
     !from ||
     !api
   )
     return null;
-  return { key: Buffer.from(key, 'hex'), from, api };
+  return { key: Buffer.from(key, 'hex'), from, api, url: gateway || 'https://api.resend.com/emails' };
 }
 export function enabled() {
   return !!config();
@@ -28,6 +35,7 @@ export function enabled() {
 
 const text = {
   'zh-CN': {
+    alert: '运营提醒，请登录核对。finance 表示财务异常，paused 表示暂停，resumed 表示恢复。',
     expiry: '您的合租席位即将到期。以下为商品、订单和到期时间（UTC）。',
     restock: '您订阅的商品已补货，库存以店铺当前显示为准。',
     guest: '游客登录码，15 分钟内有效，请勿转发。',
@@ -36,6 +44,7 @@ const text = {
     reset: '请在15分钟内输入以下一次性找回码。如非本人操作，请忽略。',
   },
   'zh-TW': {
+    alert: '營運提醒，請登入核對。finance 為財務異常，paused 為暫停，resumed 為恢復。',
     expiry: '您的合租席位即將到期。以下為商品、訂單與到期時間（UTC）。',
     restock: '您訂閱的商品已補貨，庫存以商店目前顯示為準。',
     guest: '訪客登入碼，15 分鐘內有效，請勿轉發。',
@@ -44,6 +53,7 @@ const text = {
     reset: '請在15分鐘內輸入以下一次性重設碼。如非本人操作，請忽略。',
   },
   en: {
+    alert: 'Sign in to review this finance discrepancy or trading status change.',
     expiry: 'Your shared seat expires soon. Item, order and expiry time (UTC) follow.',
     restock: 'Your item is back in stock. Check the store for current availability.',
     guest: 'Guest sign-in code. Expires in 15 minutes. Do not share it.',
@@ -52,6 +62,7 @@ const text = {
     reset: 'Enter this one-time reset code within 15 minutes. Ignore if not requested.',
   },
   ja: {
+    alert: '照合異常または取引状態の変更です。ログインして確認してください。',
     expiry: '共有席の期限が近づいています。商品、注文番号、有効期限（UTC）をご確認ください。',
     restock: 'ご希望の商品が再入荷しました。最新の在庫は店舗でご確認ください。',
     guest: 'ゲストログインコード。有効期限は15分です。共有しないでください。',
@@ -60,6 +71,7 @@ const text = {
     reset: '15分以内に再設定コードを入力してください。心当たりがない場合は無視してください。',
   },
   ko: {
+    alert: '정산 오류 또는 거래 상태 변경입니다. 로그인하여 확인하세요.',
     expiry: '공유 좌석 이용 기간이 곧 만료됩니다. 상품, 주문 번호 및 만료 시각(UTC)을 확인하세요.',
     restock: '신청하신 상품이 재입고되었습니다. 현재 재고는 매장에서 확인하세요.',
     guest: '게스트 로그인 코드입니다. 15분간 유효하며 공유하지 마세요.',
@@ -111,11 +123,27 @@ async function enqueue(
     iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', cfg.key, iv);
   cipher.setAAD(Buffer.from(`${id}:${tenant}:${buyer}`));
+  const branding = z
+    .record(
+      z.string(),
+      z.strictObject({
+        sender: z.email().optional(),
+        subject: z
+          .string()
+          .trim()
+          .min(1)
+          .max(80)
+          .regex(/^[^\r\n]+$/)
+          .optional(),
+        footer: z.string().max(400).optional(),
+      })
+    )
+    .parse(JSON.parse(process.env.MAIL_BRANDS || '{}'))[account.slug];
   const data = JSON.stringify({
-    from: cfg.from,
+    from: branding?.sender ?? cfg.from,
     to: [account.email],
-    subject: `AcctHub · ${account.slug}`,
-    text: `${message[kind]}\n${code}`,
+    subject: branding?.subject ?? `AcctHub · ${account.slug}`,
+    text: [message[kind], code, branding?.footer].filter((v) => v !== undefined).join('\n'),
   });
   const sealed = Buffer.concat([
     iv,
@@ -132,11 +160,11 @@ export async function cancelReset(db: Db, { tenant, buyer }: Subject) {
     sql`UPDATE mail_outbox SET sealed=NULL,status='dead' WHERE tenant=${tenant} AND buyer=${buyer} AND kind='reset' AND status IN ('ready','leased')`
   );
 }
-export async function drainMail(db: Db) {
+export async function drainMail(db: Db, tenant?: string) {
   const cfg = config();
   if (!cfg) return;
   await db.execute(
-    sql`UPDATE mail_outbox SET status='dead',sealed=NULL WHERE status IN ('ready','leased') AND (expires_at<=now() OR (attempts>=6 AND due_at<=now()))`
+    sql`UPDATE mail_outbox SET status='dead',sealed=NULL WHERE (${tenant ?? null}::uuid IS NULL OR tenant=${tenant ?? null}) AND status IN ('ready','leased') AND (expires_at<=now() OR (attempts>=6 AND due_at<=now()))`
   );
   const rows = await db.execute<{
     tenant: string;
@@ -146,7 +174,7 @@ export async function drainMail(db: Db) {
     attempts: number;
   }>(sql`
  UPDATE mail_outbox SET status='leased',attempts=attempts+1,due_at=clock_timestamp()+interval '90 seconds'
- WHERE id IN (SELECT id FROM mail_outbox WHERE status IN ('ready','leased') AND due_at<=now() AND expires_at>now() AND attempts<6
+ WHERE id IN (SELECT id FROM mail_outbox WHERE (${tenant ?? null}::uuid IS NULL OR tenant=${tenant ?? null}) AND status IN ('ready','leased') AND due_at<=now() AND expires_at>now() AND attempts<6
  ORDER BY due_at,id LIMIT 4 FOR UPDATE SKIP LOCKED) RETURNING id,tenant,buyer,sealed,attempts`);
   await Promise.all(
     rows.map(async (row) => {
@@ -157,7 +185,7 @@ export async function drainMail(db: Db) {
         cipher.setAAD(Buffer.from(`${row.id}:${row.tenant}:${row.buyer}`));
         cipher.setAuthTag(raw.subarray(-16));
         const body = Buffer.concat([cipher.update(raw.subarray(12, -16)), cipher.final()]).toString('utf8');
-        const response = await fetch('https://api.resend.com/emails', {
+        const response = await fetch(cfg.url, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${cfg.api}`,

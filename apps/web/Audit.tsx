@@ -1,6 +1,7 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { z } from 'zod';
+import { Export } from './Export';
 import type { Props } from './fields';
 import { api, issue } from './shop';
 
@@ -121,6 +122,23 @@ export function Audit({ session, t, lang }: Props & { lang: string }) {
   const [head, categories, names] = (labels[lang as keyof typeof labels] ?? labels.en).map((s) =>
     s.split('|')
   );
+  const extra: Record<string, string[]> = {
+    'zh-CN': ['读取', '申请导出', '轮换密钥', '履约限制', '采购额度', '等级设置', '代理升级', '消费金比例'],
+    'zh-TW': ['讀取', '申請匯出', '輪替金鑰', '交付限制', '採購額度', '等級設定', '代理升級', '消費金比例'],
+    en: [
+      'Read',
+      'Export request',
+      'Key rotation',
+      'Delivery limits',
+      'Budget',
+      'Tier settings',
+      'Upgrade',
+      'Credit rate',
+    ],
+    ja: ['閲覧', '出力申請', '鍵更新', '配布制限', '仕入予算', 'ランク設定', '昇格', '還元率'],
+    ko: ['조회', '내보내기 요청', '키 교체', '발급 한도', '구매 예산', '등급 설정', '승급', '적립률'],
+  };
+  const extraNames = extra[lang] ?? extra.en;
   const [title, start, end, find, more, save, empty, note, ...headers] = head;
   const [from, setFrom] = useState(() => date(Date.now() - 29 * 86400000)),
     [until, setUntil] = useState(() => date(Date.now()));
@@ -152,7 +170,11 @@ export function Audit({ session, t, lang }: Props & { lang: string }) {
       p.items.map((r) => [
         r.at,
         categories[groups.indexOf(r.category)] ?? r.category,
-        names[actions.indexOf(r.action)] ?? r.action,
+        names[actions.indexOf(r.action)] ??
+          extraNames[
+            ['read', 'export', 'rotate', 'limit', 'budget', 'tier', 'upgrade', 'creditRate'].indexOf(r.action)
+          ] ??
+          r.action,
         r.actor ?? '',
         r.target ?? '',
         r.ref,
@@ -203,13 +225,15 @@ export function Audit({ session, t, lang }: Props & { lang: string }) {
         <p>{empty}</p>
       ) : (
         <>
-          <button
-            type="button"
+          <Export
+            session={session}
+            t={t}
+            area="audit"
+            count={rows.length}
+            label={`${save} CSV (${rows.length})`}
             disabled={query.isFetching}
-            onClick={() => download(`audit-${from}-${until}.csv`, [header, ...rows])}
-          >
-            {save} CSV ({rows.length})
-          </button>
+            save={() => download(`audit-${from}-${until}.csv`, [header, ...rows])}
+          />
           <div style={{ overflow: 'auto', maxHeight: '28rem' }}>
             <table style={{ borderSpacing: '1em 0.5em', whiteSpace: 'nowrap' }}>
               <thead>

@@ -2,6 +2,8 @@ import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
 import { post } from '../ledger/index.ts';
+import { validTron } from './chain.ts';
+import { marketRate } from './rate.ts';
 
 type Db = PostgresJsDatabase;
 type Actor = { tenant: string; buyer: string; role?: string };
@@ -13,13 +15,19 @@ const chain = z
     contract: z.string(),
     confirmations: z.number().int().positive().max(100000),
     cnyRate: z.string().regex(/^[1-9]\d?\.\d{4}$/),
+    rpc: z.url({ protocol: /^https$/ }).optional(),
   })
   .refine((c) => {
     const address = c.network === 'TRC20' ? /^T[1-9A-HJ-NP-Za-km-z]{33}$/ : /^0x(?!0{40}$)[0-9a-f]{40}$/i;
     return (
       address.test(c.address) &&
       address.test(c.contract) &&
-      c.address.toLowerCase() !== c.contract.toLowerCase()
+      (c.network !== 'TRC20' || (validTron(c.address) && validTron(c.contract))) &&
+      c.address.toLowerCase() !== c.contract.toLowerCase() &&
+      (!c.rpc ||
+        (!new URL(c.rpc).username &&
+          !new URL(c.rpc).password &&
+          (c.network !== 'TRC20' || new URL(c.rpc).origin === c.rpc)))
     );
   });
 export function networks(raw = process.env.USDT_NETWORKS) {
@@ -53,14 +61,17 @@ export const decision = z.discriminatedUnion('action', [
   }),
 ]);
 export class Invalid extends Error {}
-const cols = sql`id,network,address,contract,required,units::text,rate::text,cents::text,created_at AS created,expires_at AS expires,state,hash,reason`;
+export type Chain = ReturnType<typeof networks>[number];
+const cols = sql`id,network,address,contract,required,units::text,rate::text,cents::text,created_at AS created,expires_at AS expires,state,hash,reason,automatic,payer,source,
+ (SELECT r.state FROM usdt_returns r WHERE r.topup=usdt_topups.id) AS "refund",
+ (SELECT r.hash FROM usdt_returns r WHERE r.topup=usdt_topups.id) AS "refundHash"`;
 export async function history(db: Db, { tenant, buyer, role }: Actor) {
   return db.execute(sql`SELECT ${cols},buyer=${buyer} AS own,
     (SELECT a.email FROM accounts a WHERE a.tenant=usdt_topups.tenant AND a.buyer=usdt_topups.buyer) AS email
     FROM usdt_topups WHERE tenant=${tenant} AND
-  (buyer=${buyer} OR (${role === 'admin'} AND state='review')) ORDER BY (state='review') DESC,created_at DESC LIMIT 100`);
+  (buyer=${buyer} OR (${role === 'admin'} AND (state='review' OR (state='paid' AND automatic)))) ORDER BY (state='review') DESC,created_at DESC LIMIT 100`);
 }
-export function quote(
+export async function quote(
   db: Db,
   { tenant, buyer }: Actor,
   input: z.infer<typeof quoteInput>,
@@ -69,7 +80,16 @@ export function quote(
   const n = config.find((c) => c.network === input.network);
   if (!n) throw new Invalid();
   const address = n.network === 'TRC20' ? n.address : n.address.toLowerCase();
-  const rate = n.cnyRate.replace('.', '');
+  const [existing] = await db.execute<{ network: string; units: string }>(
+    sql`SELECT network,units::text FROM usdt_topups WHERE tenant=${tenant} AND buyer=${buyer} AND request_id=${input.requestId}`
+  );
+  if (existing) {
+    if (existing.network !== n.network || BigInt(existing.units) / 10000n !== BigInt(input.whole))
+      throw new Invalid();
+    return;
+  }
+  const rate = await marketRate(n.cnyRate);
+  if (!rate) throw new Invalid();
   return db.transaction(async (tx) => {
     // 尾数在同一收款地址的有效时段内跨租户唯一，核验时同时校对区块时间。
     await tx.execute(
@@ -92,14 +112,20 @@ export function quote(
      AND units=${base.toString()}::bigint+i AND expires_at>date_trunc('second',transaction_timestamp()))
    ORDER BY i LIMIT 1`);
     if (!candidate) throw new Invalid();
-    const cents = (BigInt(candidate.units) * BigInt(rate) + 500000n) / 1000000n;
-    await tx.execute(sql`INSERT INTO usdt_topups(tenant,buyer,request_id,network,address,contract,required,units,rate,cents)
-   VALUES(${tenant},${buyer},${input.requestId},${n.network},${address},${n.contract},${n.confirmations},${candidate.units},${rate},${cents.toString()})`);
+    const cents = (BigInt(candidate.units) * BigInt(rate.value) + 500000n) / 1000000n;
+    await tx.execute(sql`INSERT INTO usdt_topups(tenant,buyer,request_id,network,address,contract,required,units,rate,cents,automatic,source)
+   VALUES(${tenant},${buyer},${input.requestId},${n.network},${address},${n.contract},${n.confirmations},${candidate.units},${rate.value},${cents.toString()},${!!n.rpc},${rate.source})`);
   });
 }
 export async function proof(db: Db, a: Actor, input: z.infer<typeof proofInput>) {
   const rows = await db.execute(sql`UPDATE usdt_topups SET state='review',hash=${input.hash}
   WHERE tenant=${a.tenant} AND buyer=${a.buyer} AND id=${input.id} AND (state='open' OR (state='review' AND hash=${input.hash})) RETURNING id`);
+  if (!rows.length) throw new Invalid();
+}
+export async function recheck(db: Db, a: Actor, id: string) {
+  if (a.role !== 'admin') throw new Invalid();
+  const rows = await db.execute(sql`UPDATE usdt_topups SET next_check=clock_timestamp(),checks=0
+ WHERE tenant=${a.tenant} AND id=${id} AND state='review' AND automatic RETURNING id`);
   if (!rows.length) throw new Invalid();
 }
 
@@ -135,7 +161,7 @@ export function review(db: Db, a: Actor, input: z.infer<typeof decision>) {
     const saved =
       await tx.execute(sql`UPDATE usdt_topups SET state='paid',reviewer=${a.buyer},reviewed_at=now(),event_index=${input.eventIndex},
      confirmations=${input.confirmations},transferred_at=${input.at}
-   WHERE id=${input.id} AND required<=${input.confirmations}
+   WHERE id=${input.id} AND NOT automatic AND required<=${input.confirmations}
      AND ${input.at}::timestamptz>=date_trunc('second',created_at) AND ${input.at}::timestamptz<expires_at
      AND ${input.at}::timestamptz<=clock_timestamp() RETURNING id`);
     if (!saved.length) throw new Invalid();

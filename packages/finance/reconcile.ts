@@ -8,15 +8,17 @@ export async function checkPurchases(db: PostgresJsDatabase, tenant: string) {
  WITH expected AS (
  SELECT x.kind || ':' || p.id::text AS event,x.debit,x.credit,x.cents
  FROM purchases p CROSS JOIN LATERAL (VALUES
- ('reserve','wallet:' || p.buyer::text,'unearned',p.price,true),
+ ('reserve','wallet:' || p.buyer::text,'unearned',p.price-p.promo_cents,true),
+ ('promo_spend','promo:'||p.buyer::text,'unearned',p.promo_cents,p.promo_cents>0),
  ('sale','unearned','sales',p.price,p.state='claimed'),
  ('cost','cost_of_sales','inventory',p.cost,p.state='claimed' AND p.cost>0),
- ('refund','unearned','wallet:' || p.buyer::text,p.price,p.state='refunded')
+ ('refund','unearned','wallet:' || p.buyer::text,p.price-p.promo_cents,p.state='refunded'),
+ ('promo_refund','unearned','promo:'||p.buyer::text,p.promo_cents,p.state='refunded' AND p.promo_cents>0)
  ) AS x(kind,debit,credit,cents,required)
  WHERE p.tenant=${tenant} AND x.required
  ), actual AS (
  SELECT event,debit,credit,cents FROM ledger_entries
- WHERE tenant=${tenant} AND split_part(event,':',1) IN ('reserve','sale','cost','refund')
+ WHERE tenant=${tenant} AND split_part(event,':',1) IN ('reserve','sale','cost','refund','promo_spend','promo_refund')
  )
  SELECT event,expected.cents::text AS expected,actual.cents::text AS actual
  FROM expected FULL JOIN actual USING (event)
@@ -58,6 +60,23 @@ async function checkFinance(db: PostgresJsDatabase, tenant: string) {
       ('return_release','stripe_refund_pending','wallet:'||r.buyer,r.state='failed')
     ) x(kind,debit,credit,required) WHERE r.tenant=${tenant} AND x.required
     UNION ALL
+    SELECT r.provider||'_'||x.kind||':'||r.topup,x.debit,x.credit,r.cents
+    FROM (
+      SELECT provider,topup,buyer,cents,state='succeeded' AS paid,state='failed' AS failed FROM channel_returns WHERE tenant=${tenant}
+      UNION ALL SELECT 'usdt',topup,buyer,cents,state='paid',state='failed' FROM usdt_returns WHERE tenant=${tenant}
+    ) r CROSS JOIN LATERAL (VALUES
+      ('hold','wallet:'||r.buyer,r.provider||'_refund_pending',true),
+      ('paid',r.provider||'_refund_pending',r.provider||'_clearance',r.paid),
+      ('release',r.provider||'_refund_pending','wallet:'||r.buyer,r.failed)
+    ) x(kind,debit,credit,required) WHERE x.required
+    UNION ALL
+    SELECT 'tier_fee:'||u.request_id,'wallet:'||u.buyer,'tier_income',c.cents
+    FROM tier_upgrades u JOIN tier_configs c USING(tenant,level,version) WHERE u.tenant=${tenant}
+    UNION ALL
+    SELECT 'tier_reward:'||u.request_id,'commission','wallet:'||u.parent,c.cents*c.bps/10000
+    FROM tier_upgrades u JOIN tier_configs c USING(tenant,level,version)
+    WHERE u.tenant=${tenant} AND u.parent IS NOT NULL AND c.cents*c.bps>=10000
+    UNION ALL
     SELECT 'alipay:'||id,'alipay_clearance','wallet:'||buyer,cents
     FROM alipay_topups WHERE tenant=${tenant} AND state='paid'
     UNION ALL
@@ -70,7 +89,19 @@ async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     SELECT 'epay:'||id,'epay_clearance','wallet:'||buyer,cents
     FROM epay_topups WHERE tenant=${tenant} AND state='paid'
     UNION ALL
-    SELECT 'reversal:'||r.order_id,'sales','wallet:'||p.buyer,p.price
+    SELECT 'promo_reverse:'||r.order_id,'sales','promo:'||p.buyer,p.promo_cents
+    FROM order_reversals r JOIN purchases p ON p.tenant=r.tenant AND p.id=r.order_id
+    WHERE r.tenant=${tenant} AND p.state='claimed' AND p.promo_cents>0
+    UNION ALL
+    SELECT x.kind||':'||p.id,x.debit,x.credit,floor((p.price-p.cost)::numeric*c.bps/10000)::bigint
+    FROM credit_plans a JOIN credit_rates c USING(tenant,version)
+    JOIN purchases p ON a.tenant=p.tenant AND a.order_id=p.id
+    LEFT JOIN order_reversals r ON r.tenant=p.tenant AND r.order_id=p.id
+    CROSS JOIN LATERAL (VALUES ('promo_reward','promo_expense','promo:'||a.inviter,true),
+      ('promo_revoke','promo:'||a.inviter,'promo_expense',r.order_id IS NOT NULL)) x(kind,debit,credit,required)
+    WHERE a.tenant=${tenant} AND p.state='claimed' AND x.required
+    UNION ALL
+    SELECT 'reversal:'||r.order_id,'sales','wallet:'||p.buyer,p.price-p.promo_cents
     FROM order_reversals r JOIN purchases p ON p.tenant=r.tenant AND p.id=r.order_id
     WHERE r.tenant=${tenant} AND p.state='claimed'
     UNION ALL
@@ -94,16 +125,25 @@ async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     ) stock WHERE delta<>0
   ), actual AS (
     SELECT event,debit,credit,cents FROM ledger_entries WHERE tenant=${tenant}
-    AND split_part(event,':',1) IN ('commission','withdraw','reject','paid','voucher','warranty','topup','reversal','clawback','offset','upstream','restock','stock','alipay','epay','usdt','return_hold','return_paid','return_release','adjust')
+    AND split_part(event,':',1) IN ('commission','withdraw','reject','paid','voucher','warranty','topup','reversal','clawback','offset','upstream','restock','stock','alipay','epay','usdt','return_hold','return_paid','return_release','adjust','tier_fee','tier_reward','promo_reward','promo_revoke','promo_reverse','alipay_hold','alipay_paid','alipay_release','epay_hold','epay_paid','epay_release','usdt_hold','usdt_paid','usdt_release')
   )
   SELECT event FROM expected FULL JOIN actual USING(event)
   WHERE (expected.debit,expected.credit,expected.cents)
     IS DISTINCT FROM (actual.debit,actual.credit,actual.cents)
   UNION ALL
+  SELECT 'promo_invalid:'||a.order_id FROM credit_plans a JOIN credit_rates c USING(tenant,version)
+    JOIN purchases p ON a.tenant=p.tenant AND a.order_id=p.id
+    WHERE a.tenant=${tenant} AND (a.cents<>floor((p.price-p.cost)::numeric*c.bps/10000) OR p.promo_cents<>0
+    OR EXISTS(SELECT 1 FROM commission_plan cp WHERE cp.tenant=p.tenant AND cp.purchase=p.id)
+    OR NOT EXISTS(SELECT 1 FROM referrals f WHERE f.tenant=p.tenant AND f.buyer=p.buyer AND f.inviter=a.inviter AND f.bps=0))
+  UNION ALL
   SELECT 'overpaid:'||order_id FROM commission_debts WHERE tenant=${tenant} AND remaining<0
   UNION ALL
-  SELECT 'return_unresolved:'||topup FROM stripe_returns WHERE tenant=${tenant}
-    AND resolved_at IS NULL AND created_at<now()-interval '24 hours'`);
+  SELECT 'return_unresolved:'||topup FROM (
+    SELECT topup,created_at,resolved_at FROM stripe_returns WHERE tenant=${tenant}
+    UNION ALL SELECT topup,created_at,resolved_at FROM channel_returns WHERE tenant=${tenant}
+    UNION ALL SELECT topup,created_at,resolved_at FROM usdt_returns WHERE tenant=${tenant}
+    ) unresolved WHERE resolved_at IS NULL AND created_at<now()-interval '24 hours'`);
 }
 
 /** 三组检查必须在调用方的同一可重复读事务里执行。只保留有限诊断样本。 */

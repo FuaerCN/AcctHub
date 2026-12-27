@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { afterAll, expect, it } from 'vitest';
@@ -79,4 +80,14 @@ it('优惠码限额原子占用、错误价格回滚、退款归还与历史查�
   expect((await admin(`orders/${id}/refund`, {})).ok).toBe(true);
   expect((await buy()).ok).toBe(true);
   expect(await (await admin('store')).json()).toMatchObject({ balance: '2300' });
+});
+
+it('普通零售阻止低于成本建品，失败不产生库存或凭证', async () => {
+  const { tenant, buyer } = await createTenant(db, randomUUID(), 'admin@test.local', randomUUID());
+  const admin = api(await issueSession(db, tenant, buyer));
+  const result = await admin('offers', { title: '亏损单', price: '99', cost: '100', available: 1 });
+  expect(result.status).toBe(409);
+  expect(await result.json()).toEqual({ code: 'BELOW_COST' });
+  expect(await db.execute(sql`select sku from offers where tenant=${tenant}`)).toHaveLength(0);
+  expect(await reconcile(db, tenant)).toHaveLength(0);
 });

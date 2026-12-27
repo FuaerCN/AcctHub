@@ -19,6 +19,7 @@ const sale = z.object({
   remaining: z.number().nullable(),
   bought: z.boolean(),
   tiers: z.array(z.object({ quantity: z.number(), price: z.string() })).nullable(),
+  premiums: z.record(z.string(), z.object({ label: z.string(), extra: z.string() })),
   choices: z.array(z.string()).nullable(),
 });
 const active = z.object({ items: z.array(sale) });
@@ -27,6 +28,16 @@ type Page = Props & { lang: string };
 const manage = z.object({
   offers: z.array(z.object({ sku: z.uuid(), title: z.string(), version: z.number() })),
 });
+function premiums(input: string) {
+  const values: Record<string, { label: string; extra: string }> = {};
+  for (const line of input.trim().split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const [id, amount, ...label] = line.trim().split(/\s+/);
+    if (!/^[1-9]\d*$/.test(id) || values[id] || !label.length) throw new Error('INVALID');
+    values[id] = { label: label.join(' '), extra: String(parseCny(amount)) };
+  }
+  return values;
+}
 function tiers(input: string) {
   try {
     return input
@@ -54,16 +65,18 @@ function Setup({ session, t, rows }: Props & { rows: Sale[] }) {
       const sku = form.get('sku');
       const version = list.data?.offers.find((row) => row.sku === sku)?.version;
       const options =
-        mode === 'bulk'
-          ? { tiers: tiers(String(form.get('tiers'))) }
-          : mode === 'flash'
-            ? {
-                starts: new Date(String(form.get('starts'))).toISOString(),
-                ends: new Date(String(form.get('ends'))).toISOString(),
-                quota: Number(form.get('quota')),
-                price: amount(form, 'price'),
-              }
-            : {};
+        mode === 'pick'
+          ? { premiums: premiums(String(form.get('premiums'))) }
+          : mode === 'bulk'
+            ? { tiers: tiers(String(form.get('tiers'))) }
+            : mode === 'flash'
+              ? {
+                  starts: new Date(String(form.get('starts'))).toISOString(),
+                  ends: new Date(String(form.get('ends'))).toISOString(),
+                  quota: Number(form.get('quota')),
+                  price: amount(form, 'price'),
+                }
+              : {};
       return api(
         z.object({ pass: z.string().optional() }),
         session,
@@ -131,6 +144,12 @@ function Setup({ session, t, rows }: Props & { rows: Sale[] }) {
             </div>
           </>
         )}
+        {mode === 'pick' && (
+          <label>
+            {t.premiums}
+            <textarea name="premiums" rows={3} placeholder="123 2.50 VIP" />
+          </label>
+        )}
         {mode === 'bulk' && (
           <label>
             {t.tiers}
@@ -179,7 +198,7 @@ function Offer({ session, t, lang, row, pass }: Page & { row: Sale; pass?: strin
     return () => clearTimeout(timer);
   }, [row.starts, row.ends, now]);
   const unit = row.flashPrice ?? row.tiers?.filter((r) => quantity >= r.quantity).at(-1)?.price ?? row.price;
-  const total = BigInt(unit) * BigInt(quantity);
+  const total = BigInt(unit) * BigInt(quantity) + BigInt(row.premiums[selection]?.extra ?? '0');
   const purchase = useMutation({
     mutationFn: (input: Input) =>
       api(
@@ -262,7 +281,8 @@ function Offer({ session, t, lang, row, pass }: Page & { row: Sale; pass?: strin
             <option value="">{t.pick}</option>
             {row.choices.map((n) => (
               <option key={n} value={n}>
-                #{n}
+                #{n}{' '}
+                {row.premiums[n] && `${row.premiums[n].label} +¥${formatCny(BigInt(row.premiums[n].extra))}`}
               </option>
             ))}
           </select>

@@ -8,6 +8,15 @@
 - `SITE_HOSTS` 沿用 API 的 JSON 映射。仅加入已核验归属的完整小写 DNS 名称。国际化域名先转为 ASCII。禁止通配符和 IP。域名配置有误时，生成器报错退出。
 - 每个正式域名的 A 记录及已配置的 AAAA 记录都应指向入口。确保 TCP 80 和 443 可达并允许 Caddy 向证书机构发起请求。启用 OIDC 时另按[身份配置](../packages/oidc/README.md)登记回调主域。
 
+## 可选的 IP 拒绝规则
+
+只在 API 部署环境设置 `STORE_DENY_CIDRS`。可混用逗号分隔的单个 IPv4、IPv6 地址及对应 CIDR，例如 `192.0.2.9,198.51.100.0/24,2001:db8:1::/48`。空值关闭规则。配置在启动时解析，非法条目会阻止启动，修改后需重建 API 容器。命中规则时返回 HTTP 403。
+
+- 直连 Node 时保持 `STORE_EDGE_PROXY_IP` 未设置，按 TCP 连接的对端地址判定，忽略客户端提供的来源头。经过 NAT 后只能识别到达 Node 的对端，请先确认实际网络拓扑。
+- 叠加入口时，专网 `STORE_EDGE_SUBNET` 默认 `172.30.248.0/28`，Caddy 使用固定的 `STORE_EDGE_PROXY_IP`（默认 `172.30.248.2`），API 使用 `STORE_EDGE_API_IP`（默认 `172.30.248.3`）。更换专网时同步指定网段内两个不同且未占用的地址，避免与宿主机、VPN 和其他容器网络重叠。专网允许 Caddy 访问证书机构。
+- Caddy 会用连接对端 [remote_host](https://caddyserver.com/docs/caddyfile/concepts#placeholders) [覆盖上游请求头](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#headers) `X-AcctHub-Client-IP`。Node 仅在 TCP 对端与指定 Caddy 地址完全匹配时使用该单一地址，不解析转发链。启用规则后，代理来源缺失或格式不正确均拒绝请求。若前面还有负载均衡器或 CDN，此时识别到的是该设备地址，终端地址策略应部署在最外层可信入口。
+- GET `/readyz`、Stripe 与支付宝 POST 回调、易支付 GET 通知和返回页继续走原有处理流程。渠道验签和业务核对仍由对应模块执行。
+
 ## 离线核对
 
 以下 PowerShell 示例只使用保留域名。最后一条命令需要预先缓存 Caddy 镜像，禁止自动拉取、联网或监听公网端口。
