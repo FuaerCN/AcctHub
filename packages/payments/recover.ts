@@ -11,7 +11,7 @@ export async function recoverTopups(db: Db, provider: Gateway) {
     attempts: number;
     session_id: string | null;
   }>(sql`
- with due as (select id from topups where live=${provider.live} and state in ('pending','unknown')
+ with due as (select id from topups where tenant=${provider.tenant} and merchant=${provider.merchant} and live=${provider.live} and state in ('pending','unknown')
  and not review_needed and next_check<=clock_timestamp() order by next_check,id limit 8 for update skip locked)
  update topups t set next_check=clock_timestamp()+interval '2 minutes',attempts=attempts+1
  from due where t.id=due.id returning t.id,t.tenant,t.buyer,t.attempts,t.session_id`);

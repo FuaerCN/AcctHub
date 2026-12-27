@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 type Db = PostgresJsDatabase;
 type Subject = { tenant: string; buyer: string };
-type Kind = 'registered' | 'changed' | 'reset';
+type Kind = 'registered' | 'changed' | 'reset' | 'restock';
 function config() {
   const key = process.env.STORE_MAIL_KEY,
     from = process.env.MAIL_FROM,
@@ -28,30 +28,35 @@ export function enabled() {
 
 const text = {
   'zh-CN': {
+    restock: '您订阅的商品已补货，库存以店铺当前显示为准。',
     guest: '游客登录码，15 分钟内有效，请勿转发。',
     registered: '账号已注册',
     changed: '账号密码已修改，所有会话已退出。',
     reset: '请在15分钟内输入以下一次性找回码。如非本人操作，请忽略。',
   },
   'zh-TW': {
+    restock: '您訂閱的商品已補貨，庫存以商店目前顯示為準。',
     guest: '訪客登入碼，15 分鐘內有效，請勿轉發。',
     registered: '帳號已註冊',
     changed: '密碼已修改，所有裝置已登出。',
     reset: '請在15分鐘內輸入以下一次性重設碼。如非本人操作，請忽略。',
   },
   en: {
+    restock: 'Your item is back in stock. Check the store for current availability.',
     guest: 'Guest sign-in code. Expires in 15 minutes. Do not share it.',
     registered: 'Account registered',
     changed: 'Password changed. All sessions signed out.',
     reset: 'Enter this one-time reset code within 15 minutes. Ignore if not requested.',
   },
   ja: {
+    restock: 'ご希望の商品が再入荷しました。最新の在庫は店舗でご確認ください。',
     guest: 'ゲストログインコード。有効期限は15分です。共有しないでください。',
     registered: 'アカウント登録完了',
     changed: 'パスワード変更済み。全端末からログアウトしました。',
     reset: '15分以内に再設定コードを入力してください。心当たりがない場合は無視してください。',
   },
   ko: {
+    restock: '신청하신 상품이 재입고되었습니다. 현재 재고는 매장에서 확인하세요.',
     guest: '게스트 로그인 코드입니다. 15분간 유효하며 공유하지 마세요.',
     registered: '계정 등록 완료',
     changed: '비밀번호가 변경되고 모든 세션이 종료되었습니다.',
@@ -60,11 +65,12 @@ const text = {
 };
 export async function notify(db: Db, { tenant, buyer }: Subject, kind: Kind, code = '', lang = 'zh-CN') {
   const cfg = config();
-  if (!cfg) return;
+  if (!cfg) return false;
   const [account] = await db.execute<{ email: string; slug: string }>(
     sql`SELECT email,slug FROM accounts JOIN tenants USING(tenant) WHERE tenant=${tenant} AND buyer=${buyer}`
   );
   await enqueue(db, tenant, buyer, account, kind, code, lang, cfg);
+  return true;
 }
 export async function sendGuestCode(
   db: Db,

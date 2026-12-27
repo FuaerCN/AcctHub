@@ -1,12 +1,13 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
+import { dispatchRestock } from '../../packages/content/index.ts';
 import { runSentinel } from '../../packages/finance/sentinel.ts';
 import { expireGroups } from '../../packages/group/index.ts';
 import { schedule } from '../../packages/jobs/schedule.ts';
 import { dueTenants, processNext } from '../../packages/jobs/timeline.ts';
 import { drainMail } from '../../packages/mail/index.ts';
-import { gateway } from '../../packages/payments/index.ts';
+import { gateways } from '../../packages/payments/index.ts';
 import { recoverTopups } from '../../packages/payments/recover.ts';
 import { recoverReturns } from '../../packages/returns/index.ts';
 
@@ -15,8 +16,9 @@ if (!url) throw new Error('缺少 DATABASE_URL');
 const client = postgres(url, { max: 6, connect_timeout: 5, connection: { statement_timeout: 15000 } });
 const db = drizzle(client);
 const controller = new AbortController();
-const provider = gateway();
+const providers = gateways();
 const loops = [
+  schedule('restock', 15000, controller.signal, () => dispatchRestock(db)),
   schedule('mail', 5000, controller.signal, () => drainMail(db)),
   schedule('groups', 15000, controller.signal, () => expireGroups(db)),
   schedule('finance', 900000, controller.signal, async () => {
@@ -24,9 +26,10 @@ const loops = [
     if (status.alerts) console.error(JSON.stringify({ task: 'finance', ...status }));
   }),
 ];
-if (provider)
+for (const provider of providers) {
   loops.push(schedule('stripe-returns', 60000, controller.signal, () => recoverReturns(db, provider)));
-if (provider) loops.push(schedule('topup', 30000, controller.signal, () => recoverTopups(db, provider)));
+  loops.push(schedule('topup', 30000, controller.signal, () => recoverTopups(db, provider)));
+}
 let stopping = false;
 function stop() {
   stopping = true;

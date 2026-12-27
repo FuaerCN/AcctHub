@@ -2,7 +2,15 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import type { Actor } from '../../packages/store/index.ts';
-import { overview, products, purchase, recover, sources } from '../../packages/upstream/index.ts';
+import {
+  overview,
+  products,
+  purchase,
+  recover,
+  routes,
+  sourceOne,
+  sources,
+} from '../../packages/upstream/index.ts';
 
 const request = z.strictObject({
   requestId: z.uuid().toLowerCase(),
@@ -18,13 +26,24 @@ export function installUpstream(app: Hono<{ Variables: { actor: Actor } }>, db: 
   });
   app.get('/api/upstream', async (c) => {
     const { tenant } = c.get('actor');
-    return c.json({ sources: sources(tenant).map((s) => s.id), ...(await overview(db, tenant)) });
+    return c.json({
+      routes: routes(tenant),
+      sources: sources(tenant).map((s) => s.id),
+      ...(await overview(db, tenant)),
+    });
   });
   app.get('/api/upstream/products/:source', async (c) => {
     const source = sources(c.get('actor').tenant).find((s) => s.id === c.req.param('source'));
     if (!source) return c.json({ code: 'NOT_FOUND' }, 404);
     const data = await products(source);
     return data ? c.json(data) : c.json({ code: 'UPSTREAM' }, 502);
+  });
+  app.post('/api/upstream/route', async (c) => {
+    const cmd = request
+      .pick({ requestId: true, sku: true, cents: true })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!cmd.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await sourceOne(db, c.get('actor'), cmd.data));
   });
   app.post('/api/upstream', async (c) => {
     const parsed = request.safeParse(await c.req.json().catch(() => null));

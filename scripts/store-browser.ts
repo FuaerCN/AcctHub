@@ -30,6 +30,9 @@ try {
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const errors: string[] = [];
+    page.on('response', (r) => {
+      if (r.status() >= 500) errors.push([r.status(), new URL(r.url()).pathname].join(' '));
+    });
     page.on('pageerror', (e) => errors.push(e.message));
     page.setDefaultTimeout(6000);
     await page.goto(`http://127.0.0.1:${addr.port}/`);

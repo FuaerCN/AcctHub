@@ -7,6 +7,9 @@ import { formatCny, parseCny } from '../money/index.ts';
 type Db = PostgresJsDatabase;
 type Owner = { tenant: string; buyer: string };
 export type Merchant = {
+  tenant: string;
+  merchant: string;
+  active: boolean;
   app: string;
   seller: string;
   origin: string;
@@ -14,6 +17,7 @@ export type Merchant = {
   verify: (params: Record<string, string>) => boolean;
 };
 type Topup = Owner & {
+  merchant: string;
   id: string;
   app_id: string;
   seller_id: string;
@@ -22,7 +26,7 @@ type Topup = Owner & {
   trade_no: string | null;
   state: string;
 };
-const columns = sql`id,tenant,buyer,app_id,seller_id,cents::text,qr,trade_no,state`;
+const columns = sql`id,tenant,buyer,merchant,app_id,seller_id,cents::text,qr,trade_no,state`;
 export class InvalidReceipt extends Error {}
 export class UnknownPayment extends Error {}
 const trade = z.object({
@@ -53,14 +57,21 @@ export async function create(
   requestId: string,
   cents: string
 ) {
+  if (g.tenant !== tenant || !g.active) throw new InvalidReceipt();
   const [fresh] =
-    await db.execute<Topup>(sql`INSERT INTO alipay_topups(tenant,buyer,request_id,cents,app_id,seller_id)
-   VALUES(${tenant},${buyer},${requestId},${cents},${g.app},${g.seller})
+    await db.execute<Topup>(sql`INSERT INTO alipay_topups(tenant,buyer,merchant,request_id,cents,app_id,seller_id)
+   VALUES(${tenant},${buyer},${g.merchant},${requestId},${cents},${g.app},${g.seller})
    ON CONFLICT(tenant,buyer,request_id) DO NOTHING RETURNING ${columns}`);
   if (!fresh) {
     const [prior] = await db.execute<Topup>(sql`SELECT ${columns} FROM alipay_topups
        WHERE tenant=${tenant} AND buyer=${buyer} AND request_id=${requestId}`);
-    if (!prior || prior.cents !== cents || prior.app_id !== g.app || prior.seller_id !== g.seller)
+    if (
+      !prior ||
+      prior.merchant !== g.merchant ||
+      prior.cents !== cents ||
+      prior.app_id !== g.app ||
+      prior.seller_id !== g.seller
+    )
       throw new InvalidReceipt();
     return result(prior);
   }
@@ -70,7 +81,7 @@ export async function create(
     seller_id: g.seller,
     subject: 'AcctHub 钱包充值',
     timeout_express: '15m',
-    notify_url: `${g.origin}/api/webhooks/alipay`,
+    notify_url: `${g.origin}/api/webhooks/alipay/${g.merchant}`,
   });
   const parsed = qr.safeParse(raw);
   if (!parsed.success || parsed.data.out_trade_no !== fresh.id) throw new InvalidReceipt();
@@ -92,7 +103,7 @@ async function confirm(db: Db, g: Merchant, raw: unknown, expected?: string) {
   return db.transaction(async (tx) => {
     const [row] =
       await tx.execute<Topup>(sql`SELECT ${columns} FROM alipay_topups WHERE id=${data.out_trade_no}
-     AND app_id=${g.app} AND seller_id=${g.seller} FOR UPDATE`);
+     AND tenant=${g.tenant} AND merchant=${g.merchant} AND app_id=${g.app} AND seller_id=${g.seller} FOR UPDATE`);
     if (
       !row ||
       BigInt(row.cents) !== parseCny(data.total_amount) ||
@@ -132,11 +143,19 @@ export async function notify(db: Db, g: Merchant, fields: Record<string, string>
     throw new InvalidReceipt();
   return confirm(db, g, fields);
 }
-export async function check(db: Db, g: Merchant, actor: Owner, id: string) {
+export async function check(db: Db, all: Merchant[], actor: Owner, id: string) {
   const [row] =
     await db.execute<Topup>(sql`SELECT ${columns} FROM alipay_topups WHERE id=${id} AND tenant=${actor.tenant}
-   AND buyer=${actor.buyer} AND app_id=${g.app} AND seller_id=${g.seller}`);
+   AND buyer=${actor.buyer} `);
   if (!row) return null;
+  const g = all.find(
+    (m) =>
+      m.tenant === actor.tenant &&
+      m.merchant === row.merchant &&
+      m.app === row.app_id &&
+      m.seller === row.seller_id
+  );
+  if (!g) return null;
   if (row.state === 'paid' || row.state === 'closed') return result(row);
   const raw = await g.call('query', { out_trade_no: id });
   return confirm(db, g, raw, id);

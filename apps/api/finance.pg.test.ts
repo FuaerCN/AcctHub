@@ -31,7 +31,7 @@ async function user(tenant: string, email: string, role: string) {
       withdrawals: Array<{ id: string; state: string }>;
       report?: unknown;
     }>;
-  return { email, buyer, send, read };
+  return { email, buyer, send, read, headers };
 }
 
 it('下单时确定分润，领取后结算。提现可驳回或核对打款，重放不重记', async () => {
@@ -110,4 +110,35 @@ it('钱包按时间和事件翻页，同一瞬间入账及翻页期间新增记�
   expect(seen).not.toContain('new');
   expect((await walletPage(db, actor)).lines[0].delta).toBe('-1');
   expect((await walletPage(db, { tenant, buyer: randomUUID() }, seen[0])).lines).toEqual([]);
+});
+
+it('会员调整幂等、越额扣减回滚、冻结恢复后旧会话仍失效', async () => {
+  const tenant = randomUUID();
+  await db.execute(sql`insert into tenants(tenant,slug) values(${tenant},${tenant})`);
+  const a = await user(tenant, 'owner@example.org', 'admin'),
+    b = await user(tenant, 'member@example.org', 'member');
+  const cmd = {
+    email: b.email,
+    requestId: randomUUID(),
+    version: 0,
+    action: 'credit',
+    cents: '500',
+    reason: '补发',
+  };
+  const path = 'finance/members';
+  expect((await b.send(path, cmd)).status).toBe(403);
+  const results = await Promise.all([a.send(path, cmd), a.send(path, cmd)]);
+  expect(results.map((r) => r.status)).toEqual([200, 200]);
+  expect((await b.read()).wallet).toBe('500');
+  expect(
+    (await a.send(path, { ...cmd, action: 'debit', version: 1, cents: '501', requestId: randomUUID() }))
+      .status
+  ).toBe(409);
+  for (const [i, action] of ['freeze', 'resume'].entries()) {
+    expect(
+      (await a.send(path, { ...cmd, action, cents: '0', version: i + 1, requestId: randomUUID() })).status
+    ).toBe(200);
+    expect((await app.request('/api/auth/me', { headers: b.headers })).status).toBe(401);
+  }
+  expect(await a.read()).toMatchObject({ report: { issues: 0 } });
 });

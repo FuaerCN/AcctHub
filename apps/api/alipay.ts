@@ -1,7 +1,7 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
-import { merchant } from '../../packages/alipay/gateway.ts';
+import { merchants } from '../../packages/alipay/gateway.ts';
 import {
   check,
   create,
@@ -35,8 +35,9 @@ async function attempt(action: () => Promise<object | null>) {
     throw err;
   }
 }
-export function installAlipayWebhook(app: App, db: Db, g: Merchant | undefined = merchant()) {
-  app.post('/api/webhooks/alipay', async (c) => {
+export function installAlipayWebhook(app: App, db: Db, all: Merchant[] = merchants()) {
+  app.post('/api/webhooks/alipay/:merchant', async (c) => {
+    const g = all.find((entry) => entry.merchant === c.req.param('merchant'));
     if (!g) return c.notFound();
     if (
       c.req.header('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded'
@@ -49,11 +50,17 @@ export function installAlipayWebhook(app: App, db: Db, g: Merchant | undefined =
     return response.ok ? c.text('success') : c.text('failure', 400);
   });
 }
-export function installAlipay(app: App, db: Db, g: Merchant | undefined = merchant()) {
-  app.get('/api/alipay', async (c) => c.json({ enabled: !!g, items: await list(db, c.get('actor')) }));
+export function installAlipay(app: App, db: Db, all: Merchant[] = merchants()) {
+  app.get('/api/alipay', async (c) =>
+    c.json({
+      enabled: all.some((entry) => entry.tenant === c.get('actor').tenant && entry.active),
+      items: await list(db, c.get('actor')),
+    })
+  );
   app.post('/api/alipay', async (c) => {
-    if (!g) return c.notFound();
     const actor = c.get('actor');
+    const g = all.find((entry) => entry.tenant === actor.tenant && entry.active);
+    if (!g) return c.notFound();
     const data = input.safeParse(await c.req.json().catch(() => null));
     if (!data.success) return c.json({ code: 'INVALID' }, 400);
     if (!(await allowance(db, `alipay:${actor.tenant}:${actor.buyer}`, 12)))
@@ -61,12 +68,11 @@ export function installAlipay(app: App, db: Db, g: Merchant | undefined = mercha
     return attempt(() => create(db, g, actor, data.data.requestId, data.data.cents));
   });
   app.post('/api/alipay/:id/check', async (c) => {
-    if (!g) return c.notFound();
     const actor = c.get('actor');
     const id = uuid.safeParse(c.req.param('id'));
     if (!id.success) return c.json({ code: 'INVALID' }, 400);
     if (!(await allowance(db, `alipay-check:${actor.tenant}:${actor.buyer}`, 30)))
       return c.json({ code: 'RATE_LIMITED' }, 429);
-    return attempt(() => check(db, g, actor, id.data));
+    return attempt(() => check(db, all, actor, id.data));
   });
 }

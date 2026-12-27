@@ -69,6 +69,21 @@ it('代理密钥最小权限，余额支付、并发重放与领取原子提交�
   const admin = randomUUID();
   await db.execute(sql`INSERT INTO accounts(tenant,buyer,email,role,password_hash)
     VALUES (${tenant},${admin},'admin@ex.org','admin','-')`);
+  const adminToken = await issueSession(db, tenant, admin);
+  const discount = { email: 'a@ex.org', version: 0, bps: 5000 };
+  expect((await request('/finance/rates', agentToken, 'POST', discount)).status).toBe(403);
+  expect((await request('/finance/rates', adminToken, 'POST', discount)).status).toBe(200);
+  expect((await request('/finance/rates', adminToken, 'POST', discount)).status).toBe(409);
+  expect(await (await request(products, key)).json()).toMatchObject({ products: [{ price: '65' }] });
+  expect(await (await request(orders, key, 'POST', cmd)).json()).toMatchObject({ order: { price: '100' } });
+  const extra = randomUUID();
+  await db.execute(
+    sql`insert into offers(tenant,sku,title,price,cost,available) values(${tenant},${extra},'许可',101,30,1)`
+  );
+  const purchase = { sku: extra, requestId: randomUUID(), expectedCents: '66' };
+  expect(await (await request(orders, key, 'POST', purchase)).json()).toMatchObject({
+    order: { price: '66' },
+  });
   await reverse(db, { tenant, buyer: admin }, data.order.id, '售后冲正');
   for (const result of [
     await request(`${orders}/${cmd.requestId}`, key),

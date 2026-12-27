@@ -17,7 +17,7 @@ export async function issueKey(db: Db, actor: Actor) {
   const [row] = await db.execute<{ id: string }>(sql`
  INSERT INTO reseller_keys(tenant,buyer,digest)
  SELECT tenant,buyer,${digest(key)} FROM accounts
- WHERE tenant=${actor.tenant} AND buyer=${actor.buyer} AND role='agent'
+ WHERE tenant=${actor.tenant} AND buyer=${actor.buyer} AND role='agent' AND not suspended
  ON CONFLICT (tenant,buyer) WHERE revoked_at IS NULL DO NOTHING RETURNING id`);
   if (!row) throw new Conflict('CONFLICT');
   return { id: row.id, key };
@@ -34,13 +34,13 @@ export async function withAgent<T>(db: Db, key: string, run: (tx: Db, actor: Act
   return db.transaction(async (tx) => {
     const [actor] = await tx.execute<Actor>(sql`
  SELECT tenant,buyer,role FROM reseller_keys JOIN accounts USING(tenant,buyer)
- WHERE digest=${digest(key)} AND revoked_at IS NULL AND role='agent' FOR SHARE`);
+ WHERE digest=${digest(key)} AND revoked_at IS NULL AND role='agent' AND not suspended FOR SHARE`);
     return actor ? run(tx, actor) : null;
   });
 }
 export async function products(db: Db, actor: Actor) {
-  return db.execute(sql`SELECT sku,title,kind,price::text,available,warranty_days AS "warrantyDays"
- FROM offers WHERE published AND NOT restricted AND tenant=${actor.tenant} ORDER BY title,sku`);
+  return db.execute(sql`SELECT sku,title,kind,resale_price(tenant,${actor.buyer},price,cost)::text as price,available,warranty_days AS "warrantyDays"
+ FROM offers WHERE cost<=price and published AND NOT restricted AND tenant=${actor.tenant} ORDER BY title,sku`);
 }
 
 async function delivery(tx: Db, actor: Actor, order: Purchase, requestId: string) {

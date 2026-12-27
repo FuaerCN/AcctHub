@@ -2,17 +2,18 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { uuid } from '../../packages/contracts/store.ts';
-import { gateway } from '../../packages/payments/index.ts';
+import { gateways, PaymentConflict, PaymentUnknown } from '../../packages/payments/index.ts';
 import { check, list, ReturnConflict, start } from '../../packages/returns/index.ts';
 import type { Actor } from '../../packages/store/index.ts';
 
 export function installReturns(
   app: Hono<{ Variables: { actor: Actor } }>,
   db: PostgresJsDatabase,
-  g = gateway()
+  providers = gateways()
 ) {
   app.get('/api/returns', async (c) => {
     const actor = c.get('actor');
+    const g = providers.find((item) => item.tenant === actor.tenant);
     if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
     const id = uuid.optional().safeParse(c.req.query('id'));
     if (!id.success) return c.json({ code: 'INVALID' }, 400);
@@ -20,6 +21,7 @@ export function installReturns(
   });
   app.post('/api/returns/:id/:action', async (c) => {
     const actor = c.get('actor');
+    const g = providers.find((item) => item.tenant === actor.tenant);
     if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
     if (!g) return c.notFound();
     const id = uuid.safeParse(c.req.param('id'));
@@ -33,7 +35,9 @@ export function installReturns(
       if (!input.success) return c.json({ code: 'INVALID' }, 400);
       return c.json({ state: await start(db, g, actor, id.data, input.data.reason) });
     } catch (err) {
-      if (err instanceof ReturnConflict) return c.json({ code: 'CONFLICT' }, 409);
+      if (err instanceof PaymentUnknown) return c.json({ code: 'UNKNOWN' }, 503);
+      if (err instanceof ReturnConflict || err instanceof PaymentConflict)
+        return c.json({ code: 'CONFLICT' }, 409);
       if (
         err instanceof Error &&
         err.cause instanceof Error &&

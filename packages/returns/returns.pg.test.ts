@@ -19,17 +19,28 @@ afterAll(() => client.end());
 
 async function fixture() {
   const stripe = new Stripe(`sk_test_${randomBytes(24).toString('hex')}`);
-  const g = { stripe, secret: 'synthetic', live: false, origin: 'https://shop.example.org' };
-  const tenant = randomUUID(),
-    buyer = randomUUID(),
+  const merchant = `acct_${randomBytes(12).toString('hex')}`;
+  vi.spyOn(stripe.accounts, 'retrieve').mockResolvedValue({ id: merchant } as Awaited<
+    ReturnType<typeof stripe.accounts.retrieve>
+  >);
+  const tenant = randomUUID();
+  const g = {
+    tenant,
+    merchant,
+    stripe,
+    secret: 'synthetic',
+    live: false,
+    origin: 'https://shop.example.org',
+  };
+  const buyer = randomUUID(),
     admin = randomUUID(),
     id = randomUUID();
   await db.execute(sql`INSERT INTO tenants(tenant,slug) VALUES(${tenant},${tenant})`);
   await db.execute(sql`INSERT INTO accounts(tenant,buyer,email,role,password_hash) VALUES
   (${tenant},${buyer},'member@test.dev','member','测试'),(${tenant},${admin},'admin@test.dev','admin','测试')`);
   const pi = `pi_${id}`;
-  await db.execute(sql`INSERT INTO topups(id,tenant,buyer,request_id,cents,live,state,payment_id,session_id,paid_at)
- VALUES(${id},${tenant},${buyer},${randomUUID()},500,false,'paid',${pi},${`cs_${id}`},now())`);
+  await db.execute(sql`INSERT INTO topups(merchant,id,tenant,buyer,request_id,cents,live,state,payment_id,session_id,paid_at)
+ VALUES(${merchant},${id},${tenant},${buyer},${randomUUID()},500,false,'paid',${pi},${`cs_${id}`},now())`);
   const wallet = `wallet:${buyer}`;
   await post(db, tenant, `topup:${id}`, 'stripe_clearance', wallet, 500n);
   const app = new Hono<{ Variables: { actor: Actor } }>();
@@ -40,7 +51,7 @@ async function fixture() {
     );
     await next();
   });
-  installReturns(app, db, g);
+  installReturns(app, db, [g]);
   const send = (action = 'start', input: object = { reason: '入账核对后退回' }) =>
     app.request(`/api/returns/${id}/${action}`, { method: 'POST', body: JSON.stringify(input) });
   const data = {
@@ -50,7 +61,7 @@ async function fixture() {
     currency: 'cny',
     payment_intent: pi,
     status: 'succeeded',
-    metadata: { tenant, buyer, topup: id },
+    metadata: { merchant, tenant, buyer, topup: id },
   };
   type Receipt = Awaited<ReturnType<typeof stripe.refunds.retrieve>>;
   type Page = Awaited<ReturnType<typeof stripe.refunds.list>>;
@@ -108,6 +119,12 @@ it('未知结果仅复核，金额不符不放款，后台查到明确失败才�
   expect(await balance(db, f.tenant, f.wallet)).toBe(0n);
   f.list.mockResolvedValueOnce(f.page([f.receipt({ amount: 501 })]));
   expect((await f.send('check')).status).toBe(409);
+  f.list.mockResolvedValueOnce(
+    f.page([f.receipt({ metadata: { ...f.data.metadata, merchant: 'acct_wrong' } })])
+  );
+  expect((await f.send('check')).status).toBe(409);
+  await db.execute(sql`UPDATE stripe_returns SET next_check=now() WHERE topup=${f.id}`);
+  expect(await recoverReturns(db, { ...f.g, merchant: 'acct_wrong' })).toBe(0);
   f.list.mockResolvedValueOnce(f.page([f.receipt({ status: 'pending' })]));
   expect(await (await f.send('check')).json()).toEqual({ state: 'pending' });
   await db.execute(sql`UPDATE stripe_returns SET next_check=now() WHERE topup=${f.id}`);

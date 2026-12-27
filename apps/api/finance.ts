@@ -3,6 +3,7 @@ import type { Hono } from 'hono';
 import { z } from 'zod';
 import { uuid } from '../../packages/contracts/store.ts';
 import { FinanceConflict, relate, requestWithdrawal, review } from '../../packages/finance/index.ts';
+import { memberHistory, operate, operation, setRate } from '../../packages/finance/members.ts';
 import { finance, walletPage } from '../../packages/finance/read.ts';
 import { period, reports } from '../../packages/finance/reports.ts';
 import { reversals, reverse } from '../../packages/finance/reversals.ts';
@@ -41,6 +42,29 @@ async function change(run: () => Promise<boolean> | Promise<void>) {
 }
 
 export function installFinance(app: Hono<{ Variables: { actor: Actor } }>, db: PostgresJsDatabase) {
+  app.post('/api/finance/rates', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const body = z
+      .strictObject({ email, bps: z.int().min(0).max(10000), version: z.int().nonnegative() })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ code: 'INVALID' }, 400);
+    return change(() => setRate(db, actor, body.data));
+  });
+  app.post('/api/finance/members', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const input = operation.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    return change(() => operate(db, actor, input.data));
+  });
+  app.get('/api/finance/members', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const input = email.safeParse(c.req.query('email'));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await memberHistory(db, actor.tenant, input.data));
+  });
   app.get('/api/finance/wallet', async (c) => {
     const before = z.string().min(1).max(512).optional().safeParse(c.req.query('before'));
     if (!before.success) return c.json({ code: 'INVALID' }, 400);

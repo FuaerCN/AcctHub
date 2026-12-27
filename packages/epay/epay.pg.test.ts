@@ -8,7 +8,7 @@ import { installEpay, installEpayWebhook } from '../../apps/api/epay.ts';
 import { inspect } from '../finance/reconcile.ts';
 import { balance } from '../ledger/index.ts';
 import type { Actor } from '../store/index.ts';
-import { gateway } from './index.ts';
+import { gateways } from './index.ts';
 
 if (!process.env.ACCT_TEST_URL) throw new Error('请使用隔离测试库');
 const client = postgres(process.env.ACCT_TEST_URL);
@@ -28,7 +28,11 @@ function canonical(fields: Record<string, string | number>) {
   );
 }
 it('易支付 V2 订单隔离，同步回跳不入账，异步通知和主动查单只入账一次', async () => {
-  expect(gateway({})).toBeUndefined();
+  const noTransport = vi.fn(async () => {
+    throw new Error('不应调用网关');
+  });
+  vi.stubGlobal('fetch', noTransport);
+  expect(gateways({})).toEqual([]);
   const keys = () =>
     generateKeyPairSync('rsa', {
       modulusLength: 2048,
@@ -37,27 +41,35 @@ it('易支付 V2 订单隔离，同步回跳不入账，异步通知和主动查
     });
   const platform = keys(),
     shop = keys();
-  const g = gateway({
-    EPAY_PRIVATE_KEY: shop.privateKey,
-    EPAY_PUBLIC_KEY: platform.publicKey,
-    EPAY_PID: '1001',
-    EPAY_ORIGIN: 'https://pay.example.org',
-    STORE_ORIGIN: 'https://store.example.org',
-  });
-  if (!g) throw new Error('模拟配置无效');
   const tenant = randomUUID(),
-    buyer = randomUUID();
+    buyer = randomUUID(),
+    other = randomUUID();
+  const config = {
+    tenant,
+    merchant: `shop-${tenant}`,
+    store: 'https://store.example.org',
+    privateKey: shop.privateKey,
+    publicKey: platform.publicKey,
+    pid: '1001',
+    origin: 'https://pay.example.org',
+  };
+  const secondShop = { ...config, tenant: other, merchant: `shop-${other}`, pid: '1002' };
+  const load = (entries: object[]) => gateways({ EPAY_MERCHANTS: JSON.stringify(entries) });
+  expect(() => load([config, { ...secondShop, tenant }])).toThrow();
+  expect(() => load([config, { ...secondShop, merchant: config.merchant }])).toThrow();
+  const all = load([config, secondShop]);
+  const [g] = all;
   await db.execute(sql`INSERT INTO tenants(tenant,slug) VALUES (${tenant},${tenant})`);
   await db.execute(
     sql`INSERT INTO accounts(tenant,buyer,email,role,password_hash) VALUES(${tenant},${buyer},'buyer@example.org','member','测试')`
   );
   const app = new Hono<{ Variables: { actor: Actor } }>();
-  installEpayWebhook(app, db, g);
+  installEpayWebhook(app, db, all);
   app.use('/api/*', async (c, next) => {
-    c.set('actor', { tenant, buyer });
+    c.set('actor', { tenant: c.req.header('x-test-tenant') ?? tenant, buyer });
     await next();
   });
-  installEpay(app, db, g);
+  installEpay(app, db, all);
   const requestId = randomUUID();
   const send = (cents = '501') =>
     app.request('/api/epay', {
@@ -70,6 +82,8 @@ it('易支付 V2 订单隔离，同步回跳不入账，异步通知和主动查
     true
   );
   const id = fields.out_trade_no;
+  expect(fields.notify_url).toBe(`${g.store}/api/webhooks/epay/${g.merchant}`);
+  expect(fields.return_url).toBe(`${fields.notify_url}/return`);
   expect(await (await send()).json()).toMatchObject({ fields: { out_trade_no: id } });
   expect((await send('502')).status).toBe(409);
   const incoming = {
@@ -83,16 +97,38 @@ it('易支付 V2 订单隔离，同步回跳不入账，异步通知和主动查
   };
   const signature = (data: Record<string, string | number>) =>
     sign('RSA-SHA256', canonical(data), platform.privateKey).toString('base64');
-  const notify = (fields: Record<string, string> = {}) => {
+  const notify = (fields: Record<string, string> = {}, route = g.merchant) => {
     const data = { ...incoming, trade_status: 'TRADE_SUCCESS', ...fields };
     return app.request(
-      `/api/webhooks/epay?${new URLSearchParams({ ...data, sign_type: 'RSA', sign: signature(data) })}`
+      `/api/webhooks/epay/${route}?${new URLSearchParams({ ...data, sign_type: 'RSA', sign: signature(data) })}`
     );
   };
-  expect((await app.request(`/api/webhooks/epay/return?out_trade_no=${id}`)).status).toBe(303);
+  expect((await app.request(`/api/webhooks/epay/${g.merchant}/return?out_trade_no=${id}`)).status).toBe(303);
   for (const field of ['pid', 'type', 'param', 'money', 'trade_status', 'timestamp'])
     expect((await notify({ [field]: 'invalid' })).status).toBe(400);
+  expect((await notify({ pid: secondShop.pid }, secondShop.merchant)).status).toBe(400);
+  expect(
+    await (await app.request('/api/epay', { headers: { 'x-test-tenant': randomUUID() } })).json()
+  ).toEqual({ enabled: false, items: [] });
+  expect(
+    (await app.request(`/api/epay/${id}/check`, { method: 'POST', headers: { 'x-test-tenant': other } }))
+      .status
+  ).toBe(404);
   expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(0n);
+  all[0] = { ...g, pid: '1003' };
+  expect((await app.request(`/api/epay/${id}/check`, { method: 'POST' })).status).toBe(404);
+  expect(
+    (
+      await app.request('/api/epay', {
+        method: 'POST',
+        body: JSON.stringify({ requestId: randomUUID(), cents: '501', channel: 'wxpay' }),
+      })
+    ).status
+  ).toBe(409);
+  expect(noTransport).not.toHaveBeenCalled();
+  all[0] = { ...g, active: false };
+  all.push({ ...g, merchant: randomUUID(), pid: '1003' });
+  expect((await send()).status).toBe(409);
   const result = { ...incoming, pid: 1001, code: 0, status: 1 };
   let deliver!: (value: Response) => void;
   const transfer = new Promise<Response>((resolve) => {

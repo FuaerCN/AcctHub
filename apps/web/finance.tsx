@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { formatCny } from '../../packages/money';
 import { ok, type Person } from './auth';
 import { Amount, amount, Notice, type Props, post } from './fields';
+import { Member } from './Member';
+import { Rate } from './Rate';
 import { Reports } from './Reports';
 import { Returns } from './Returns';
 import { Reversal } from './Reversal';
@@ -12,6 +14,9 @@ import { api, issue } from './shop';
 const cents = z.string().regex(/^-?\d+$/);
 const account = z.object({
   guest: z.boolean(),
+  suspended: z.boolean(),
+  rate: z.number(),
+  version: z.number(),
   email: z.string(),
   parent: z.string().nullable(),
   bps: z.number(),
@@ -75,7 +80,22 @@ function Relation({ session, t, user, agents }: Props & { user: User; agents: Us
       <summary>
         {user.email} · {t[user.role]} · {user.bps / 100}%
       </summary>
-      {user.role === 'member' && !user.guest && <Promote t={t} session={session} email={user.email} />}
+      {user.role !== 'admin' && (
+        <Member
+          key={user.version}
+          t={t}
+          session={session}
+          email={user.email}
+          suspended={user.suspended}
+          version={user.version}
+        />
+      )}
+      {user.role === 'agent' && !user.suspended && (
+        <Rate t={t} session={session} version={user.version} email={user.email} rate={user.rate} />
+      )}
+      {user.role === 'member' && !user.suspended && !user.guest && (
+        <Promote t={t} session={session} email={user.email} />
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();

@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { z } from 'zod';
 import { formatCny } from '../../packages/money';
 import { Access, Account, ok, usePerson } from './auth';
+import { Articles, ManageContent, StockAlert } from './Content';
 import { post } from './fields';
 import { Group } from './Group';
 import initial from './i18n/zh-CN';
@@ -22,6 +23,7 @@ const Reseller = React.lazy(() => import('./Reseller').then((m) => ({ default: m
 const Support = React.lazy(() => import('./Support').then((m) => ({ default: m.Support })));
 const Upstream = React.lazy(() => import('./Upstream').then((m) => ({ default: m.Upstream })));
 const Sites = React.lazy(() => import('./Sites').then((m) => ({ default: m.Sites })));
+const Branches = React.lazy(() => import('./Branches').then((m) => ({ default: m.Branches })));
 const Trading = React.lazy(() => import('./Trading').then((m) => ({ default: m.Trading })));
 const Referral = React.lazy(() => import('./Referral').then((m) => ({ default: m.Referral })));
 const languages = { 'zh-CN': '简体中文', 'zh-TW': '繁體中文', en: 'English', ja: '日本語', ko: '한국어' };
@@ -199,6 +201,7 @@ function Shell({ t, lang, setLang, session, changed, enter }: SessionProps) {
                 <Manage session={session} t={t} />
                 <main>
                   <Sites t={t} session={session} lang={lang} />
+                  <ManageContent t={t} session={session} lang={lang} />
                   <Pricing t={t} session={session} admin lang={lang} />
                   <Group t={t} session={session} admin lang={lang} />
                   <Upstream t={t} session={session} lang={lang} />
@@ -213,6 +216,7 @@ function Shell({ t, lang, setLang, session, changed, enter }: SessionProps) {
             {tab === 'support' && <Support user={user} t={t} session={session} lang={lang} />}
             {tab === 'account' && (
               <main>
+                {user.role !== 'member' && <Branches t={t} session={session} lang={lang} user={user} />}
                 <Referral t={t} session={session} lang={lang} user={user} />
               </main>
             )}
@@ -357,6 +361,7 @@ function Shop({
               <Group t={t} session={session} admin={false} lang={lang} />
             </>
           )}
+          <Articles slug={slug} />
           <h2>{t.offers}</h2>
           <FilterOffers items={data.offers} t={t}>
             {(items) => (
@@ -382,6 +387,7 @@ function Shop({
                         {item.available ? t.buy : t.SOLD_OUT}
                       </button>
                     </div>
+                    {!item.available && <StockAlert t={t} session={session} lang={lang} sku={item.sku} />}
                   </article>
                 ))}
               </section>

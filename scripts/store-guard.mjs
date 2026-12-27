@@ -29,11 +29,15 @@ const rules = {
   'packages/oidc': ['packages/identity'],
   'packages/locales': [],
   'packages/returns': ['packages/ledger', 'packages/payments'],
+  'packages/branches': ['packages/identity'],
+  'packages/content': ['packages/mail'],
   'packages/mail': [],
   'packages/referrals': ['packages/finance', 'packages/store'],
   'packages/epay': ['packages/ledger', 'packages/money'],
   'packages/pricing': ['packages/store'],
   'apps/api': [
+    'packages/branches',
+    'packages/content',
     'packages/oidc',
     'packages/locales',
     'packages/returns',
@@ -57,6 +61,7 @@ const rules = {
     'packages/contracts',
   ],
   'apps/jobs': [
+    'packages/content',
     'packages/returns',
     'packages/mail',
     'packages/jobs',

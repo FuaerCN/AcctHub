@@ -18,15 +18,17 @@ Remove-Item Env:ACCT_ADMIN_PASSWORD
 
 ## 可选集成
 
-对外服务需配置 HTTPS 反向代理，保留原始 Host 并限制允许的域名。SITE_HOSTS 为小写域名到店铺标识的 JSON 对象，例如 `{"shop.example.org":"main"}`。未映射的主站可选择店铺。STORE_ORIGIN 为收银台返回的 HTTPS 站点源。以下收银台配置由整个实例共用，多商户独立收款不能使用这套配置代替。
+对外服务需配置 HTTPS 反向代理，保留原始 Host 并限制允许的域名。SITE_HOSTS 为小写域名到店铺标识的 JSON 对象，例如 `{"shop.example.org":"main"}`。未映射的主站可选择店铺。可选用 [Caddy 证书自动管理](./postgres-edge.md)。支付渠道配置为按店铺独立的 JSON 数组，每项都必须包含 tenant（建店命令输出的租户 UUID）和 merchant（渠道内唯一的稳定商户标识）。不得把已用标识重新分配给其他商户。以下回调中的 :merchant 替换为对应的标识。
 
-| 渠道      | 配置                                                                   | 接收通知                  |
-| --------- | ---------------------------------------------------------------------- | ------------------------- |
-| Stripe    | STRIPE_SECRET_KEY、STRIPE_WEBHOOK_SECRET                               | POST /api/webhooks/stripe |
-| 支付宝    | ALIPAY_APP_ID、ALIPAY_SELLER_ID、ALIPAY_PRIVATE_KEY、ALIPAY_PUBLIC_KEY | POST /api/webhooks/alipay |
-| 易支付 V2 | EPAY_ORIGIN、EPAY_PID、EPAY_PRIVATE_KEY、EPAY_PUBLIC_KEY               | GET /api/webhooks/epay    |
+| 渠道配置         | 其余字段                                                            | 接收通知                            |
+| ---------------- | ------------------------------------------------------------------- | ----------------------------------- |
+| STRIPE_MERCHANTS | secretKey、webhookSecret、origin，merchant 使用 acct_ 开头的账户 ID | POST /api/webhooks/stripe/:merchant |
+| ALIPAY_MERCHANTS | app、seller、privateKey、publicKey、store、active                   | POST /api/webhooks/alipay/:merchant |
+| EPAY_MERCHANTS   | pid、origin、privateKey、publicKey、store、active                   | GET /api/webhooks/epay/:merchant    |
 
-UPSTREAM_SOURCES 是上游数组，每项包含本地 tenant UUID、来源 id、HTTPS origin 和上游分销 key。响应丢失时先核对原采购，不要直接切换供应商重复下单。
+store 和 Stripe 的 origin 均为对应商店的 HTTPS 源，易支付 origin 为网关 HTTPS 源，均不带尾斜杠。迁移前若存在没有商户归属的历史渠道订单，不得猜测归属。独立商户配置不包含银行侧自动分账。
+
+UPSTREAM_SOURCES 是上游数组，每项包含本地 tenant UUID、来源 id、HTTPS origin 和上游分销 key。通过 [优先采购规则](../packages/upstream/README.md) 可在下单前自动择源。响应丢失时先核对原采购，不要直接切换供应商重复下单。
 
 邮件功能需设置 RESEND_API_KEY、MAIL_FROM 和独立的 64 位十六进制 STORE_MAIL_KEY。注册通知、找回码与改密通知由任务进程投递。启用两步验证的账号找回时仍需验证器或恢复码。邀请链接在个人中心生成，会员邀请仅统计来源。管理员可按基点设置代理邀请的毛利分成，为零时不创建新分佣关系。
 
@@ -42,6 +44,12 @@ GET /readyz 检查数据库连接、运行角色和关键账本权限，返回 5
 
 Stripe 已到账充值支持整笔原路退款。管理员填写原因，系统先冻结等额钱包余额，余额不足时不发送退款请求。未知结果只查单，超过 24 小时由巡检提示。核对失败终态后解冻，未查到渠道记录的款项仍需人工核实。报表分列充值总额和原路退款。
 
+管理员在财务页展开会员可停用或恢复账号、撤销会话和分销密钥、按原因增加或扣减余额。调整事件独立过账并参与对账，不计为销售。停用后旧会话不再恢复。
+
+代理可以用独立密码开设一家子店，最多 32 层。主站 STORE_ORIGIN 必须是未绑定单店的 HTTPS 源才能从绑定域名跨店登录。分店自行管理库存、顾客、商户配置和账套。上级可在财务页按代理设置分销接口的毛利让利比例，零售价减去向下取整的让利金额，最低一分。成本超过售价的商品不进入分销目录。普通零售价格不受此配置影响。
+
+公告和帮助文章支持草稿、发布和撤下。开启邮件后，已登录顾客可以登记缺货通知。到货任务会在库存恢复时将通知写入邮件队列。
+
 ## 验收
 
 使用项目固定的 Node、pnpm 和 Docker，安装锁定依赖和 Playwright Chromium 后运行 `pnpm run test:pg`。脚本启动临时数据库，连续执行两轮迁移，运行 PostgreSQL 集成测试，再以受限账号运行浏览器流程，最后移除临时容器。支付、上游与通知测试使用模拟外部服务。另执行 `pnpm run check` 检查仓库级约束。
@@ -50,4 +58,4 @@ Stripe 已到账充值支持整笔原路退款。管理员填写原因，系统�
 
 新版已覆盖多租户注册、两步验证、站点展示、商品及库存、阶梯价与限时价、口令与选号、组合与拼团、优惠券、充值和兑换、订单、领取、退款、质保、代理佣金与提现、分销接口、上游采购、财务报表与对账。金额以人民币分记账，业务退款与支付渠道原路退款分开处理。
 
-旧系统仍有未替换的业务，包括独立商户收款与分润、其他渠道原路退款、上游自动切换和域名证书自动开通。切换前还需核对业务覆盖、真实渠道联调、备份恢复及未结订单处置。当前没有生产切换或历史资金导入脚本。
+旧系统仍有未替换的业务，包括渠道侧自动分账、非 Stripe 渠道原路退款、履约回调与批量运营工具。切换前还需核对业务覆盖、真实渠道联调、备份恢复及未结订单处置。当前没有生产切换或历史资金导入脚本。

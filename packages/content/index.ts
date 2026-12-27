@@ -1,0 +1,77 @@
+import { sql } from 'drizzle-orm';
+import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
+import { z } from 'zod';
+import { enabled, notify } from '../mail/index.ts';
+
+type Actor = { tenant: string; buyer: string };
+export const article = z.strictObject({
+  id: z.uuid(),
+  version: z.int().min(0).max(2147483646),
+  kind: z.enum(['notice', 'help']),
+  title: z.string().trim().min(1).max(120),
+  body: z.string().trim().min(1).max(8000),
+  published: z.boolean(),
+});
+export async function articles(db: Db, scope: { slug: string } | { tenant: string }) {
+  // 先取每篇的末版，再检查发布状态，避免下架后露出旧稿。
+  const admin = 'tenant' in scope;
+  return db.execute(sql`
+ SELECT id,kind,title,body,version,published FROM (
+ SELECT DISTINCT ON (id) id,kind,title,body,version,published,changed_at
+ FROM shop_articles WHERE tenant=${admin ? scope.tenant : sql`(SELECT tenant FROM tenants WHERE slug=${scope.slug})`}
+ ORDER BY id,version DESC) latest
+ WHERE published OR ${admin} ORDER BY changed_at DESC,id`);
+}
+export async function save(db: Db, a: Actor, input: z.infer<typeof article>) {
+  const rows =
+    await db.execute(sql`INSERT INTO shop_articles(tenant,id,version,actor,kind,title,body,published)
+ SELECT ${a.tenant},${input.id},${input.version + 1},${a.buyer},${input.kind},${input.title},${input.body},${input.published}
+ WHERE ${input.version}::int=0 OR EXISTS (
+ SELECT 1 FROM shop_articles WHERE tenant=${a.tenant} AND id=${input.id} AND version=${input.version})
+ ON CONFLICT DO NOTHING RETURNING version`);
+  return rows.length === 1;
+}
+export const preference = z.strictObject({
+  sku: z.uuid(),
+  subscribe: z.boolean(),
+  lang: z.enum(['zh-CN', 'zh-TW', 'en', 'ja', 'ko']),
+});
+export async function alerts(db: Db, a: Actor) {
+  const rows = await db.execute<{
+    sku: string;
+  }>(sql`SELECT sku FROM restock_alerts JOIN offers USING(tenant,sku)
+ WHERE tenant=${a.tenant} AND buyer=${a.buyer} AND published AND NOT restricted`);
+  return { enabled: enabled(), items: rows.map((r) => r.sku) };
+}
+export async function subscribe(db: Db, a: Actor, input: z.infer<typeof preference>) {
+  if (!input.subscribe) {
+    await db.execute(
+      sql`DELETE FROM restock_alerts WHERE tenant=${a.tenant} AND buyer=${a.buyer} AND sku=${input.sku}`
+    );
+    return true;
+  }
+  if (!enabled()) return false;
+  const rows = await db.execute(sql`INSERT INTO restock_alerts(tenant,buyer,sku,lang)
+ SELECT tenant,${a.buyer},sku,${input.lang} FROM offers WHERE tenant=${a.tenant}
+ AND sku=${input.sku} AND published AND NOT restricted AND available=0 FOR SHARE
+ ON CONFLICT (tenant,buyer,sku) DO UPDATE SET lang=excluded.lang RETURNING sku`);
+  return rows.length === 1;
+}
+export async function dispatchRestock(db: Db) {
+  if (!enabled()) return;
+  await db.transaction(async (tx) => {
+    const pending = await tx.execute<Actor & { sku: string; lang: string; title: string }>(sql`
+ SELECT r.tenant,r.buyer,r.sku,r.lang,o.title FROM restock_alerts r
+ JOIN offers o USING(tenant,sku) JOIN accounts a USING(tenant,buyer) JOIN tenants t USING(tenant)
+ WHERE NOT a.suspended AND NOT t.paused AND o.available>0 AND o.published AND NOT o.restricted
+ ORDER BY r.created_at,r.tenant,r.buyer,r.sku LIMIT 8
+ FOR UPDATE OF r SKIP LOCKED FOR SHARE OF o SKIP LOCKED`);
+    // 同一事务写入加密邮件并消费登记，外部投递重试沿用队列的幂等键。
+    for (const row of pending) {
+      if (await notify(tx, row, 'restock', row.title, row.lang))
+        await tx.execute(
+          sql`DELETE FROM restock_alerts WHERE tenant=${row.tenant} AND buyer=${row.buyer} AND sku=${row.sku}`
+        );
+    }
+  });
+}

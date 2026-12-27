@@ -1,0 +1,35 @@
+services:
+  api:
+    ports: !reset []
+  edge-config:
+    image: node:24.19.0-bookworm-slim
+    command: ["node", "/store-edge.mjs", "/edge/Caddyfile"]
+    network_mode: none
+    read_only: true
+    environment:
+      STORE_ORIGIN: ${STORE_ORIGIN:?请配置主站 HTTPS 源}
+      SITE_HOSTS: ${SITE_HOSTS:-}
+    volumes:
+      - ./scripts/store-edge.mjs:/store-edge.mjs:ro
+      - edge_config:/edge
+  edge:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: ["caddy", "run", "--config", "/edge/Caddyfile", "--adapter", "caddyfile"]
+    depends_on:
+      api:
+        condition: service_healthy
+      edge-config:
+        condition: service_completed_successfully
+        restart: true
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - edge_config:/edge:ro
+      - edge_data:/data
+      - edge_state:/config
+volumes:
+  edge_config:
+  edge_data:
+  edge_state:

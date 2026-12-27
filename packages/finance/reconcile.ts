@@ -61,6 +61,10 @@ async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     SELECT 'alipay:'||id,'alipay_clearance','wallet:'||buyer,cents
     FROM alipay_topups WHERE tenant=${tenant} AND state='paid'
     UNION ALL
+    SELECT 'adjust:'||request_id,case when action='credit' then 'wallet_adjustments' else 'wallet:'||buyer end,
+      case when action='credit' then 'wallet:'||buyer else 'wallet_adjustments' end,cents
+    FROM member_actions WHERE tenant=${tenant} AND action IN ('credit','debit')
+    UNION ALL
     SELECT 'usdt:'||id,'usdt_clearance','wallet:'||buyer,cents FROM usdt_topups WHERE tenant=${tenant} AND state='paid'
     UNION ALL
     SELECT 'epay:'||id,'epay_clearance','wallet:'||buyer,cents
@@ -90,7 +94,7 @@ async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     ) stock WHERE delta<>0
   ), actual AS (
     SELECT event,debit,credit,cents FROM ledger_entries WHERE tenant=${tenant}
-    AND split_part(event,':',1) IN ('commission','withdraw','reject','paid','voucher','warranty','topup','reversal','clawback','offset','upstream','restock','stock','alipay','epay','usdt','return_hold','return_paid','return_release')
+    AND split_part(event,':',1) IN ('commission','withdraw','reject','paid','voucher','warranty','topup','reversal','clawback','offset','upstream','restock','stock','alipay','epay','usdt','return_hold','return_paid','return_release','adjust')
   )
   SELECT event FROM expected FULL JOIN actual USING(event)
   WHERE (expected.debit,expected.credit,expected.cents)

@@ -111,7 +111,7 @@ export async function complete(db: Db, p: Provider, ticket: string, bound: strin
    SELECT t.tenant,a.buyer,t.slug FROM oidc_flows f JOIN tenants t USING(slug)
    JOIN oidc_links l ON l.tenant=t.tenant AND l.issuer=f.issuer AND l.subject=f.subject
    JOIN accounts a ON a.tenant=l.tenant AND a.buyer=l.buyer
-   WHERE f.digest=${digest(ticket)} AND f.expires_at>now() AND f.issuer=${p.issuer} AND f.client_id=${p.id}
+   WHERE not a.suspended AND f.digest=${digest(ticket)} AND f.expires_at>now() AND f.issuer=${p.issuer} AND f.client_id=${p.id}
    FOR UPDATE OF f,a,l`);
     if (!user || (bound && bound !== user.slug)) return null;
     const factor = await authorize(tx, user, code);

@@ -7,12 +7,13 @@ import {
   check,
   confirm,
   type Gateway,
-  gateway,
+  gateways,
   history,
   PaymentConflict,
   PaymentUnknown,
   parseSession,
   start,
+  verifyAccount,
 } from '../../packages/payments/index.ts';
 import type { Actor } from '../../packages/store/index.ts';
 
@@ -42,8 +43,9 @@ async function attempt(action: () => Promise<object | null>) {
     throw err;
   }
 }
-export function installWebhook(app: App, db: Db, g: Gateway | undefined = gateway()) {
-  app.post('/api/webhooks/stripe', async (c) => {
+export function installWebhook(app: App, db: Db, providers: readonly Gateway[] = gateways()) {
+  app.post('/api/webhooks/stripe/:merchant', async (c) => {
+    const g = providers.find((item) => item.merchant === c.req.param('merchant'));
     if (!g) return c.notFound();
     const signature = c.req.header('stripe-signature');
     if (!signature) return c.json({ code: 'INVALID' }, 400);
@@ -69,16 +71,42 @@ export function installWebhook(app: App, db: Db, g: Gateway | undefined = gatewa
       return c.json({ ok: true });
     return attempt(async () => {
       const session = parseSession(event.data.object);
-      await confirm(db, g, session, session.client_reference_id);
+      if (
+        session.livemode !== g.live ||
+        session.metadata.tenant !== g.tenant ||
+        session.metadata.merchant !== g.merchant
+      )
+        throw new PaymentConflict();
+      await verifyAccount(g);
+      const actual = parseSession(
+        await g.stripe.checkout.sessions.retrieve(session.id).catch(() => {
+          throw new PaymentUnknown();
+        })
+      );
+      if (
+        actual.id !== session.id ||
+        actual.amount_total !== session.amount_total ||
+        actual.metadata.buyer !== session.metadata.buyer ||
+        session.metadata.topup !== session.client_reference_id ||
+        (session.payment_status === 'paid' && session.payment_intent !== actual.payment_intent)
+      )
+        throw new PaymentConflict();
+      await confirm(db, g, actual, session.client_reference_id);
       return { ok: true };
     });
   });
 }
-export function installPayments(app: App, db: Db, g: Gateway | undefined = gateway()) {
-  app.get('/api/topups', async (c) => c.json({ enabled: !!g, items: await history(db, c.get('actor')) }));
+export function installPayments(app: App, db: Db, providers: readonly Gateway[] = gateways()) {
+  app.get('/api/topups', async (c) =>
+    c.json({
+      enabled: providers.some((item) => item.tenant === c.get('actor').tenant),
+      items: await history(db, c.get('actor')),
+    })
+  );
   app.post('/api/topups', async (c) => {
-    if (!g) return c.notFound();
     const actor = c.get('actor');
+    const g = providers.find((item) => item.tenant === actor.tenant);
+    if (!g) return c.notFound();
     const data = input.safeParse(await c.req.json().catch(() => null));
     if (!data.success) return c.json({ code: 'INVALID' }, 400);
     if (!(await allowance(db, `topup:${actor.tenant}:${actor.buyer}`, 12)))
@@ -86,8 +114,9 @@ export function installPayments(app: App, db: Db, g: Gateway | undefined = gatew
     return attempt(() => start(db, g, actor, data.data.requestId, data.data.cents));
   });
   app.post('/api/topups/:id/check', async (c) => {
-    if (!g) return c.notFound();
     const actor = c.get('actor');
+    const g = providers.find((item) => item.tenant === actor.tenant);
+    if (!g) return c.notFound();
     const id = uuid.safeParse(c.req.param('id'));
     if (!id.success) return c.json({ code: 'INVALID' }, 400);
     if (!(await allowance(db, `topup-check:${actor.tenant}:${actor.buyer}`, 30)))

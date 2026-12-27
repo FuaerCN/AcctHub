@@ -74,7 +74,7 @@ export async function buy(
       cost: string;
       available: number;
     }>(
-      sql`select warranty_days,kind,title,price::text,cost::text,available from offers where published and restricted=${Boolean(pricing)} and tenant=${tenant} and sku=${input.sku} for update`
+      sql`select warranty_days,kind,title,(case when ${channel === 'reseller'} then resale_price(tenant,${buyer},price,cost) else price end)::text as price,cost::text,available from offers where (not ${channel === 'reseller'} or cost<=price) and published and restricted=${Boolean(pricing)} and tenant=${tenant} and sku=${input.sku} for update`
     );
     if (!item?.available) throw new Conflict('SOLD_OUT');
     if (

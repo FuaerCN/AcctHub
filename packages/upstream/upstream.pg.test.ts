@@ -86,4 +86,54 @@ it('模拟上游采购响应丢失，按原号并发查单只入库一次，密�
   expect(text).not.toContain(key);
   expect(text).not.toContain(code);
   expect(text).toContain(remoteRequest);
+  const backup = 'https://backup.invalid';
+  vi.stubEnv(
+    'UPSTREAM_SOURCES',
+    JSON.stringify([
+      { tenant, id: source, origin, key },
+      { tenant, id: 'backup', origin: backup, key },
+    ])
+  );
+  vi.stubEnv(
+    'UPSTREAM_ROUTES',
+    JSON.stringify([
+      {
+        tenant,
+        sku,
+        choices: [
+          { source, remoteSku },
+          { source: 'backup', remoteSku },
+        ],
+      },
+    ])
+  );
+  const target: string[] = [];
+  let firstAvailable = false;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path: string, init: RequestInit) => {
+      if (path.endsWith('/products'))
+        return Response.json({
+          products: [{ ...product, available: path.startsWith(backup) || firstAvailable ? 1 : 0 }],
+        });
+      if (init.method === 'POST') {
+        target.push(path);
+        remoteRequest = JSON.parse(String(init.body)).requestId;
+        throw new Error('采购响应丢失');
+      }
+      if (path.startsWith(backup) && path.endsWith(remoteRequest))
+        return Response.json({
+          requestId: remoteRequest,
+          order: { ...order, id: remoteRequest },
+          delivery: remoteRequest,
+        });
+      return Response.json({}, { status: 404 });
+    })
+  );
+  const routed = { sku, requestId: randomUUID(), cents: '30' };
+  expect(await (await request(token, '/route', routed)).json()).toMatchObject({ state: 'unknown' });
+  firstAvailable = true;
+  expect(await (await request(token, '/route', routed)).json()).toMatchObject({ state: 'imported' });
+  expect(target).toEqual([`${backup}/api/reseller/v1/orders`]);
+  expect(await balance(db, tenant, 'upstream_wallet')).toBe(60n);
 });

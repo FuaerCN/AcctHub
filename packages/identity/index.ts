@@ -34,7 +34,7 @@ async function hash(password: string) {
   const salt = random();
   return ['s1', salt, (await derive(password, salt)).toString('hex')].join(':');
 }
-async function verify(password: string, stored?: string) {
+export async function verify(password: string, stored?: string) {
   const [version, salt, hex] = (stored ?? '').split(':');
   const actual = await derive(password, salt || random());
   const expected = Buffer.from(hex ?? '', 'hex');
@@ -64,7 +64,7 @@ export async function issueSession(db: Db, tenant: string, buyer: string) {
 export async function session(db: Db, token: string): Promise<SignedIn | undefined> {
   const [actor] = await db.execute<SignedIn>(sql`
  SELECT tenant,buyer,role,email,slug,password_hash='guest' as guest,sessions.id AS session_id FROM sessions JOIN accounts USING(tenant,buyer)
- JOIN tenants USING(tenant) WHERE digest=${digest(token)} AND expires_at>clock_timestamp()`);
+ JOIN tenants USING(tenant) WHERE not suspended AND digest=${digest(token)} AND expires_at>clock_timestamp()`);
   return actor;
 }
 export async function logout(db: Db, token: string) {
@@ -121,7 +121,7 @@ export async function authenticate(
   return db.transaction(async (tx) => {
     // 口令校验期间若发生改密，旧校验结果不能签发新会话。
     const rows = await tx.execute(sql`SELECT 1 FROM accounts WHERE tenant=${account.tenant}
-   AND buyer=${account.buyer} AND password_hash=${account.password_hash} FOR UPDATE`);
+   AND buyer=${account.buyer} AND not suspended AND password_hash=${account.password_hash} FOR UPDATE`);
     if (!rows.length) return null;
     const factor = await authorize(tx, account, input.code);
     if (factor === 'required') return { factorRequired: true };

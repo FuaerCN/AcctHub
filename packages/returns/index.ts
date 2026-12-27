@@ -2,10 +2,11 @@ import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
 import { post } from '../ledger/index.ts';
-import type { Gateway } from '../payments/index.ts';
+import { type Gateway, verifyAccount } from '../payments/index.ts';
 
 type Actor = { tenant: string; buyer: string };
 type Row = {
+  merchant: string;
   tenant: string;
   buyer: string;
   topup: string;
@@ -14,7 +15,7 @@ type Row = {
   refund_id: string | null;
   state: string;
 };
-const columns = sql`tenant,buyer,topup,cents::text,payment_id,refund_id,state`;
+const columns = sql`merchant,tenant,buyer,topup,cents::text,payment_id,refund_id,state`;
 export class ReturnConflict extends Error {}
 const receipt = z.object({
   id: z.string().startsWith('re_'),
@@ -22,7 +23,7 @@ const receipt = z.object({
   amount: z.number().int().positive(),
   currency: z.literal('cny'),
   payment_intent: z.string().startsWith('pi_'),
-  metadata: z.object({ tenant: z.uuid(), buyer: z.uuid(), topup: z.uuid() }),
+  metadata: z.object({ merchant: z.string(), tenant: z.uuid(), buyer: z.uuid(), topup: z.uuid() }),
   status: z.enum(['succeeded', 'failed', 'canceled', 'pending', 'requires_action']),
 });
 
@@ -30,15 +31,15 @@ async function reserve(db: Db, g: Gateway, a: Actor, id: string, reason: string)
   return db.transaction(async (tx) => {
     const [paid] = await tx.execute<{ buyer: string; cents: string; payment_id: string }>(sql`
      SELECT buyer,cents::text,payment_id FROM topups WHERE tenant=${a.tenant} AND id=${id}
-       AND live=${g.live} AND state='paid' FOR UPDATE`);
+       AND merchant=${g.merchant} AND live=${g.live} AND state='paid' FOR UPDATE`);
     if (!paid || paid.buyer === a.buyer) throw new ReturnConflict();
     const wallet = `wallet:${paid.buyer}`;
     const [entry] = await tx.execute(sql`SELECT 1 FROM ledger_entries WHERE tenant=${a.tenant}
      AND event=${`topup:${id}`} AND debit='stripe_clearance' AND credit=${wallet} AND cents=${paid.cents}`);
     if (!entry) throw new ReturnConflict();
     const [row] =
-      await tx.execute<Row>(sql`INSERT INTO stripe_returns(tenant,buyer,topup,payment_id,actor,cents,live,reason)
-     VALUES(${a.tenant},${paid.buyer},${id},${paid.payment_id},${a.buyer},${paid.cents},${g.live},${reason})
+      await tx.execute<Row>(sql`INSERT INTO stripe_returns(merchant,tenant,buyer,topup,payment_id,actor,cents,live,reason)
+     VALUES(${g.merchant},${a.tenant},${paid.buyer},${id},${paid.payment_id},${a.buyer},${paid.cents},${g.live},${reason})
      ON CONFLICT(topup) DO NOTHING RETURNING ${columns}`);
     if (!row) return null;
     await post(tx, a.tenant, `return_hold:${id}`, wallet, 'stripe_refund_pending', BigInt(paid.cents));
@@ -54,6 +55,7 @@ async function verifyAndPost(db: Db, row: Row, value: unknown) {
   if (
     r.payment_intent !== row.payment_id ||
     String(r.amount) !== row.cents ||
+    r.metadata.merchant !== row.merchant ||
     r.metadata.tenant !== row.tenant ||
     r.metadata.buyer !== row.buyer ||
     r.metadata.topup !== row.topup
@@ -87,6 +89,7 @@ async function verifyAndPost(db: Db, row: Row, value: unknown) {
 
 async function verifyRemote(db: Db, g: Gateway, row: Row) {
   if (row.state === 'succeeded' || row.state === 'failed') return row.state;
+  await verifyAccount(g);
   let found: unknown;
   try {
     if (row.refund_id) {
@@ -106,6 +109,8 @@ async function verifyRemote(db: Db, g: Gateway, row: Row) {
 }
 
 export async function start(db: Db, g: Gateway, a: Actor, id: string, reason: string) {
+  if (a.tenant !== g.tenant) throw new ReturnConflict();
+  await verifyAccount(g);
   const row = await reserve(db, g, a, id, reason);
   if (!row) return check(db, g, a.tenant, id);
   // 仅认领成功的调用可以发送一次。进程中断、渠道无响应、身份不符均保留待核对款。
@@ -114,7 +119,7 @@ export async function start(db: Db, g: Gateway, a: Actor, id: string, reason: st
       {
         payment_intent: row.payment_id,
         amount: Number(row.cents),
-        metadata: { tenant: row.tenant, buyer: row.buyer, topup: id },
+        metadata: { merchant: g.merchant, tenant: row.tenant, buyer: row.buyer, topup: id },
       },
       { idempotencyKey: `accthub-return-${id}`, maxNetworkRetries: 0 }
     );
@@ -125,14 +130,15 @@ export async function start(db: Db, g: Gateway, a: Actor, id: string, reason: st
   return verifyRemote(db, g, row);
 }
 export async function check(db: Db, g: Gateway, tenant: string, id: string) {
+  if (tenant !== g.tenant) throw new ReturnConflict();
   const [row] = await db.execute<Row>(sql`SELECT ${columns} FROM stripe_returns WHERE tenant=${tenant}
-   AND topup=${id} AND live=${g.live}`);
+   AND topup=${id} AND merchant=${g.merchant} AND live=${g.live}`);
   if (!row) throw new ReturnConflict();
   return verifyRemote(db, g, row);
 }
 export async function recoverReturns(db: Db, g: Gateway) {
   const rows = await db.execute<{ tenant: string; topup: string }>(sql`
-   WITH due AS (SELECT topup FROM stripe_returns WHERE live=${g.live} AND resolved_at IS NULL AND next_check<=clock_timestamp()
+   WITH due AS (SELECT topup FROM stripe_returns WHERE tenant=${g.tenant} AND merchant=${g.merchant} AND live=${g.live} AND resolved_at IS NULL AND next_check<=clock_timestamp()
      ORDER BY next_check,topup LIMIT 8 FOR UPDATE SKIP LOCKED)
    UPDATE stripe_returns r SET attempts=attempts+1,next_check=clock_timestamp()+interval '2 minutes'*least(15,attempts+1)
      FROM due WHERE r.topup=due.topup RETURNING r.tenant,r.topup`);
@@ -142,9 +148,10 @@ export async function recoverReturns(db: Db, g: Gateway) {
 }
 
 export async function list(db: Db, g: Gateway, tenant: string, id: string | null) {
+  if (tenant !== g.tenant) throw new ReturnConflict();
   return db.execute(sql`SELECT t.id,t.cents::text,a.email,t.paid_at AS at,coalesce(r.state,'available') AS state,
    r.reason,r.refund_id AS receipt FROM topups t JOIN accounts a ON a.tenant=t.tenant AND a.buyer=t.buyer
-   LEFT JOIN stripe_returns r ON r.topup=t.id WHERE t.tenant=${tenant} AND t.state='paid' AND t.live=${g.live}
+   LEFT JOIN stripe_returns r ON r.topup=t.id WHERE t.tenant=${tenant} AND t.state='paid' AND t.merchant=${g.merchant} AND t.live=${g.live}
    AND (${id}::uuid IS NULL OR t.id=${id})
    ORDER BY (r.resolved_at IS NULL AND r.topup IS NOT NULL) DESC,t.paid_at DESC,t.id LIMIT 50`);
 }

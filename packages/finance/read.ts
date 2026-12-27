@@ -28,7 +28,7 @@ export function finance(db: Db, actor: { tenant: string; buyer: string; role?: s
       };
       if (!admin) return data;
       const accounts = await tx.execute(sql`
-      SELECT a.email,a.role,a.password_hash='guest' as guest,p.email AS parent,coalesce(r.bps,0) AS bps FROM accounts a
+      SELECT a.email,a.role,coalesce((select bps from reseller_rates where tenant=a.tenant and buyer=a.buyer order by version desc limit 1),0) as rate,a.suspended,a.action_version as version,a.password_hash='guest' as guest,p.email AS parent,coalesce(r.bps,0) AS bps FROM accounts a
       LEFT JOIN agent_relations r USING(tenant,buyer)
       LEFT JOIN accounts p ON p.tenant=a.tenant AND p.buyer=r.parent
       WHERE a.tenant=${tenant} ORDER BY a.email`);

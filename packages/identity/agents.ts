@@ -7,7 +7,7 @@ export function grantAgent(
 ) {
   return db.transaction(async (tx) => {
     const [member] = await tx.execute<{ buyer: string }>(
-      sql`update accounts set role='agent' where tenant=${tenant} and email=${email} and password_hash<>'guest' and role in ('member','agent') returning buyer`
+      sql`update accounts set role='agent' where tenant=${tenant} and email=${email} and not suspended and password_hash<>'guest' and role in ('member','agent') returning buyer`
     );
     if (!member) return false;
     await tx.execute(

@@ -6,6 +6,7 @@ import { type Props, post } from './fields';
 import { api, issue } from './shop';
 
 type Words = {
+  auto: string;
   title: string;
   none: string;
   source: string;
@@ -21,6 +22,7 @@ type Words = {
 };
 const labels: Record<string, Words> = {
   'zh-CN': {
+    auto: '按优先级选择有货的同价来源',
     title: '上游采购',
     none: '未配置上游。',
     source: '选择采购源',
@@ -35,6 +37,7 @@ const labels: Record<string, Words> = {
     match: '仅可入库到成本相同的卡密商品。',
   },
   'zh-TW': {
+    auto: '按優先順序選擇有貨的同價來源',
     title: '上游採購',
     none: '未設定上游。',
     source: '選擇來源',
@@ -49,6 +52,7 @@ const labels: Record<string, Words> = {
     match: '僅可入庫到成本相同的卡密商品。',
   },
   en: {
+    auto: 'First available supplier at matching cost',
     title: 'Supplier purchases',
     none: 'No supplier configured.',
     source: 'Supplier',
@@ -63,6 +67,7 @@ const labels: Record<string, Words> = {
     match: 'Select a local card product with the same unit cost.',
   },
   ja: {
+    auto: '同額で在庫のある仕入先を優先順で選択',
     title: '仕入れ',
     none: '仕入先が未設定です。',
     source: '仕入先',
@@ -77,6 +82,7 @@ const labels: Record<string, Words> = {
     match: '原価が同じカード商品を選択してください。',
   },
   ko: {
+    auto: '동일 가격 및 재고가 있는 공급처 우선순위 선택',
     title: '공급처 구매',
     none: '공급처가 없습니다.',
     source: '공급처',
@@ -94,6 +100,7 @@ const labels: Record<string, Words> = {
 const state = z.enum(['unknown', 'imported', 'rejected', 'review']);
 const result = z.object({ requestId: z.uuid(), state });
 const overview = z.object({
+  routes: z.array(z.object({ sku: z.uuid(), choices: z.array(z.object({ source: z.string() })) })),
   sources: z.array(z.string()),
   local: z.array(z.object({ sku: z.uuid(), title: z.string(), cost: z.string() })),
   orders: z.array(
@@ -126,10 +133,10 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
     queryFn: ({ signal }) => api(products, session, `/upstream/products/${source}`, { signal }),
   });
   const action = useMutation({
-    mutationFn: (cmd: Cmd | string) =>
+    mutationFn: (cmd: Cmd | Pick<Cmd, 'requestId' | 'sku' | 'cents'> | string) =>
       typeof cmd === 'string'
         ? api(result, session, `/upstream/${cmd}/recover`, { method: 'POST' })
-        : api(result, session, '/upstream', post(cmd)),
+        : api(result, session, 'source' in cmd ? '/upstream' : '/upstream/route', post(cmd)),
     onSettled: async () => {
       await Promise.all(
         ['upstream', 'manage', 'store', 'finance'].map((key) => client.invalidateQueries({ queryKey: [key] }))
@@ -154,6 +161,32 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
           <p>{w.none}</p>
         ) : (
           <>
+            {data.routes.map(({ sku, choices }) => {
+              const item = data.local.find((i) => i.sku === sku);
+              if (!item) return null;
+              const label = [item.title, money(item.cost), choices.map((c) => c.source).join(' → ')].join(
+                ' · '
+              );
+              const held = data.orders.some(
+                (o) => o.sku === sku && (o.state === 'unknown' || o.state === 'review')
+              );
+              return (
+                <article key={sku}>
+                  <strong>{w.auto}</strong>
+                  <p>{label}</p>
+                  <button
+                    type="button"
+                    disabled={action.isPending || held || !!list.error}
+                    onClick={() => {
+                      if (window.confirm([w.ask, label].join('\n')))
+                        action.mutate({ sku, cents: item.cost, requestId: crypto.randomUUID() });
+                    }}
+                  >
+                    {w.buy}
+                  </button>
+                </article>
+              );
+            })}
             <label>
               {w.source}
               <select

@@ -6,7 +6,7 @@ import {
   confirm,
   create,
   type Gateway,
-  gateway,
+  gateways,
   InvalidReceipt,
   list,
   request,
@@ -34,8 +34,9 @@ async function attempt(action: () => Promise<object | null>) {
     throw err;
   }
 }
-export function installEpayWebhook(app: App, db: Db, g: Gateway | undefined = gateway()) {
-  app.get('/api/webhooks/epay', async (c) => {
+export function installEpayWebhook(app: App, db: Db, all: Gateway[] = gateways()) {
+  app.get('/api/webhooks/epay/:merchant', async (c) => {
+    const g = all.find((entry) => entry.merchant === c.req.param('merchant'));
     if (!g) return c.notFound();
     const params = new URL(c.req.url).searchParams;
     const fields = Object.fromEntries(params);
@@ -43,19 +44,25 @@ export function installEpayWebhook(app: App, db: Db, g: Gateway | undefined = ga
     const response = await attempt(() => confirm(db, g, fields));
     return response.ok ? c.text('success') : c.text('failure', 400);
   });
-  app.get('/api/webhooks/epay/return', (c) => {
-    if (!g) return c.notFound();
+  app.get('/api/webhooks/epay/:merchant/return', (c) => {
+    if (!all.some((entry) => entry.merchant === c.req.param('merchant'))) return c.notFound();
     // 浏览器回跳不确认资金。仅将订单号带回商城，随后由登录用户主动查单。
     const id = uuid.safeParse(c.req.query('out_trade_no'));
     c.header('Referrer-Policy', 'no-referrer');
     return c.redirect(id.success ? `/?epay=${id.data}` : '/', 303);
   });
 }
-export function installEpay(app: App, db: Db, g: Gateway | undefined = gateway()) {
-  app.get('/api/epay', async (c) => c.json({ enabled: !!g, items: await list(db, c.get('actor')) }));
+export function installEpay(app: App, db: Db, all: Gateway[] = gateways()) {
+  app.get('/api/epay', async (c) =>
+    c.json({
+      enabled: all.some((entry) => entry.tenant === c.get('actor').tenant && entry.active),
+      items: await list(db, c.get('actor')),
+    })
+  );
   app.post('/api/epay', async (c) => {
-    if (!g) return c.notFound();
     const actor = c.get('actor');
+    const g = all.find((entry) => entry.tenant === actor.tenant && entry.active);
+    if (!g) return c.notFound();
     const data = request.safeParse(await c.req.json().catch(() => null));
     if (!data.success) return c.json({ code: 'INVALID' }, 400);
     if (!(await allowance(db, `epay:${actor.tenant}:${actor.buyer}`, 12)))
@@ -63,12 +70,11 @@ export function installEpay(app: App, db: Db, g: Gateway | undefined = gateway()
     return attempt(() => create(db, g, actor, data.data));
   });
   app.post('/api/epay/:id/check', async (c) => {
-    if (!g) return c.notFound();
     const actor = c.get('actor');
     const id = uuid.safeParse(c.req.param('id'));
     if (!id.success) return c.json({ code: 'INVALID' }, 400);
     if (!(await allowance(db, `epay-check:${actor.tenant}:${actor.buyer}`, 30)))
       return c.json({ code: 'RATE_LIMITED' }, 429);
-    return attempt(() => check(db, g, actor, id.data));
+    return attempt(() => check(db, all, actor, id.data));
   });
 }

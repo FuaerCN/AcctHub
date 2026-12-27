@@ -3,6 +3,7 @@ import { type ReactNode, useState } from 'react';
 import { z } from 'zod';
 import { catalog, type Offer } from '../../packages/contracts/store.ts';
 import { formatCny } from '../../packages/money';
+import { Articles } from './Content';
 import type { Text } from './fields';
 import { api } from './shop';
 
@@ -91,6 +92,7 @@ export function PublicShop({ slug, t }: { slug: string; t: Text }) {
       {data.announcement && (
         <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{data.announcement}</p>
       )}
+      <Articles slug={slug} />
       <h2>{t.offers}</h2>
       <FilterOffers items={data.offers} t={t}>
         {(items) =>

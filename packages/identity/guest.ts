@@ -35,7 +35,7 @@ export function enterGuest(db: Db, { slug, email, code }: Guest & { code: string
     const [account] = await tx.execute<{
       buyer: string;
     }>(sql`select buyer from accounts where tenant=${tenant} and email=${email}
-    and password_hash='guest' and role='member' for update`);
+    and not suspended and password_hash='guest' and role='member' for update`);
     if (!account) return null;
     const factors = await tx.execute(
       sql`select 1 from account_factors where tenant=${tenant} and buyer=${account.buyer} and pending_session is null`

@@ -1,0 +1,36 @@
+# 可选的 HTTPS 域名入口
+
+在 [PostgreSQL 商城](postgres-store.md) 的 Compose 部署上叠加 `compose.edge.yaml`。使用支持 `!reset` 的 Docker Compose。叠加后 API 的宿主机端口映射取消，只有 Caddy 发布 TCP 80 和 443。独立的 Node 容器离线生成配置，Caddy 只读挂载配置，在 API 就绪后才启动。
+
+## 部署前
+
+- `STORE_ORIGIN` 指定主站 HTTPS 源，不带端口、路径或尾斜杠。未映射到店铺的主站允许选择店铺。
+- `SITE_HOSTS` 沿用 API 的 JSON 映射。仅加入已核验归属的完整小写 DNS 名称。国际化域名先转为 ASCII。禁止通配符和 IP。域名配置有误时，生成器报错退出。
+- 每个正式域名的 A 记录及已配置的 AAAA 记录都应指向入口。确保 TCP 80 和 443 可达并允许 Caddy 向证书机构发起请求。启用 OIDC 时另按[身份配置](../packages/oidc/README.md)登记回调主域。
+
+## 离线核对
+
+以下 PowerShell 示例只使用保留域名。最后一条命令需要预先缓存 Caddy 镜像，禁止自动拉取、联网或监听公网端口。
+
+```powershell
+node --test scripts/store-edge.test.mjs
+$env:STORE_ORIGIN = 'https://main.invalid'
+$env:SITE_HOSTS = '{"shop.invalid":"main"}'
+node scripts/store-edge.mjs
+node scripts/store-edge.mjs | docker run --rm -i --network none --pull never caddy:2-alpine caddy adapt --config - --adapter caddyfile
+```
+
+## 正式启用和更新
+
+在单独的部署终端中设置正式配置。先检查合并结果，再启动。启动将开放公网端口并自动申请、续期证书。
+
+```powershell
+$stack = @('-f', 'compose.postgres.yaml', '-f', 'compose.edge.yaml')
+docker compose @stack config --quiet
+docker compose @stack up -d --build
+docker compose @stack logs edge-config edge
+```
+
+更新或移除域名时，先执行 `docker compose @stack stop edge`，再应用新配置并重新执行上述检查与启动命令。期间入口会短暂不可用。这样可避免旧代理和新租户映射并存。仅重启 Caddy 不会重新生成白名单。未知 Host 返回 421 或在 TLS 握手阶段被拒绝。
+
+保留 `edge_data` 中的证书、私钥及证书机构账户资料，限制卷与备份访问权限。`edge_config` 存放生成的 Caddyfile，`edge_state` 存放 Caddy 配置状态。切勿使用 `down -v` 更新部署，它还会删除商城数据库卷。
