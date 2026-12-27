@@ -130,7 +130,12 @@ export default {
     'Set a price at or above cost and below retail. Allow 2–50 buyers with enough stock and end within 30 days.',
   closed: 'Unavailable',
   UNAVAILABLE: 'Code unavailable. Check eligibility.',
-  STALE: 'Product changed. Select it again to edit.',
+  stopTrading: 'Pause trading',
+  resumeTrading: 'Resume trading',
+  tradeReason: 'Reason',
+  PAUSED:
+    'Pausing stops new orders, procurement, withdrawal requests and approvals. Existing orders can still be claimed or refunded if eligible.',
+  STALE: 'Data changed. Refresh and try again.',
   DUPLICATE: 'Code already exists.',
   draft: 'Save as unlisted draft (required for private offers)',
   pricingTitle: 'Special offers',

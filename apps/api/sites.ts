@@ -1,6 +1,7 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { changes, edit, mappedSlug, settings, slugSchema, storefront } from '../../packages/sites/index.ts';
+import { changeTrading, pauseCommand, trading } from '../../packages/sites/pause.ts';
 import type { Actor } from '../../packages/store/index.ts';
 
 type App = Hono<{ Variables: { actor: Actor } }>;
@@ -20,6 +21,18 @@ export function installPublicSites(app: App, db: PostgresJsDatabase) {
   });
 }
 export function installSites(app: App, db: PostgresJsDatabase) {
+  app.get('/api/manage/trading', async (c) => {
+    const a = c.get('actor');
+    if (a.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    return c.json(await trading(db, a.tenant));
+  });
+  app.post('/api/manage/trading', async (c) => {
+    const a = c.get('actor');
+    if (a.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const input = pauseCommand.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    return (await changeTrading(db, a, input.data)) ? c.json({ ok: true }) : c.json({ code: 'STALE' }, 409);
+  });
   app.get('/api/manage/site', async (c) => {
     const actor = c.get('actor');
     if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);

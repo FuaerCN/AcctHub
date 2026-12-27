@@ -70,6 +70,16 @@ try {
     expect(csv).toContain('12.90');
     await download.delete();
     await page.click('#nav-manage');
+    await page.getByText('暂停交易', { exact: true }).first().click();
+    await page.fill('input[name=reason]', '维护');
+    await page.getByRole('button', { name: '暂停交易', exact: true }).click();
+    await expect(page.getByRole('button', { name: '恢复交易', exact: true })).toBeVisible();
+    await page.click('#nav-store');
+    await expect(page.getByRole('button', { name: '购买', exact: true })).toBeDisabled();
+    await page.click('#nav-manage');
+    await page.fill('input[name=reason]', '维护结束');
+    await page.getByRole('button', { name: '恢复交易', exact: true }).click();
+    await expect(page.getByText('暂停交易', { exact: true }).first()).toBeVisible();
     await page.fill('#voucher-form [name=cents]', '6.50');
     await page.click('#voucher-form button');
     const code = await page.locator('#voucher-code').textContent();

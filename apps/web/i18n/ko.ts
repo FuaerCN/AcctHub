@@ -128,7 +128,12 @@ export default {
   groupRules: '원가 이상 판매가 미만으로 설정하세요. 재고 범위 내 2~50명, 30일 이내입니다.',
   closed: '참여 불가',
   UNAVAILABLE: '코드를 사용할 수 없습니다. 조건을 확인하세요.',
-  STALE: '상품이 변경되었습니다. 다시 선택해 수정하세요.',
+  stopTrading: '거래 중지',
+  resumeTrading: '거래 재개',
+  tradeReason: '변경 사유',
+  PAUSED:
+    '중지 중에는 신규 주문, 매입, 출금 신청 및 승인이 제한됩니다. 기존 주문은 수령 및 조건부 환불이 가능합니다.',
+  STALE: '내용이 변경되었습니다. 새로 고침하세요.',
   DUPLICATE: '이미 등록된 코드입니다.',
   draft: '비공개 초안으로 저장 (비밀 상품 필수)',
   pricingTitle: '특별 상품',

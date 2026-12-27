@@ -10,6 +10,7 @@ type Visible = Offer & { description?: string; category?: string };
 const published = catalog.shape.offers.element.extend({ description: z.string(), category: z.string() });
 const content = z.object({
   slug: z.string(),
+  paused: z.boolean(),
   brand: z.string(),
   announcement: z.string(),
   offers: z.array(published),
@@ -80,6 +81,7 @@ export function PublicShop({ slug, t }: { slug: string; t: Text }) {
   if (error || !data) return null;
   return (
     <section aria-label={t.offers}>
+      {data.paused && <p role="alert">{t.PAUSED}</p>}
       {data.brand && <h2 style={{ overflowWrap: 'anywhere' }}>{data.brand}</h2>}
       {data.announcement && (
         <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{data.announcement}</p>

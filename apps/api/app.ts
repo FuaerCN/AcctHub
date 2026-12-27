@@ -60,6 +60,8 @@ export function createApp(db: PostgresJsDatabase) {
   app.onError((err, c) => {
     if (err instanceof Conflict) return c.json({ code: err.message }, 409);
     const cause = err.cause;
+    if (cause instanceof Error && 'constraint_name' in cause && cause.constraint_name === 'trading_paused')
+      return c.json({ code: 'PAUSED' }, 409);
     if (
       cause instanceof Error &&
       'constraint_name' in cause &&

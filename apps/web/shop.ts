@@ -36,6 +36,7 @@ const errors = [
   'CONFLICT',
   'UNAVAILABLE',
   'STALE',
+  'PAUSED',
   'DUPLICATE',
   'NOT_FOUND',
   'RATE_LIMITED',

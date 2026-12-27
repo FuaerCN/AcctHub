@@ -6,23 +6,24 @@ import { z } from 'zod';
 import { formatCny } from '../../packages/money';
 import { Access, Account, ok, usePerson } from './auth';
 import { post } from './fields';
-import { Finance } from './finance';
 import { Group } from './Group';
 import initial from './i18n/zh-CN';
 import { Card, Manage, Redeem } from './manage';
 import { History } from './orders';
 import { Pricing } from './Pricing';
 import { FilterOffers, useStorefront } from './PublicShop';
-import { Referral } from './Referral';
-import { Reseller } from './Reseller';
-import { Sites } from './Sites';
-import { Support } from './Support';
 import { type Action, api, issue, pendingOrder, useShop } from './shop';
 import { Topup } from './Topup';
-import { Upstream } from './Upstream';
 import { Usdt } from './Usdt';
 import './style.css';
 
+const Finance = React.lazy(() => import('./finance').then((m) => ({ default: m.Finance })));
+const Reseller = React.lazy(() => import('./Reseller').then((m) => ({ default: m.Reseller })));
+const Support = React.lazy(() => import('./Support').then((m) => ({ default: m.Support })));
+const Upstream = React.lazy(() => import('./Upstream').then((m) => ({ default: m.Upstream })));
+const Sites = React.lazy(() => import('./Sites').then((m) => ({ default: m.Sites })));
+const Trading = React.lazy(() => import('./Trading').then((m) => ({ default: m.Trading })));
+const Referral = React.lazy(() => import('./Referral').then((m) => ({ default: m.Referral })));
 const languages = { 'zh-CN': '简体中文', 'zh-TW': '繁體中文', en: 'English', ja: '日本語', ko: '한국어' };
 type Text = typeof initial;
 const loaders: Record<string, () => Promise<{ default: Text }>> = {
@@ -188,32 +189,37 @@ function Shell({ t, lang, setLang, session, changed, enter }: SessionProps) {
               active={tab === 'store'}
             />
           </div>
-          {tab === 'finance' && <Finance session={session} user={user} t={t} lang={lang} />}
-          {tab === 'manage' && user.role === 'admin' && (
-            <>
-              <Manage session={session} t={t} />
+          <React.Suspense fallback={<main>{t.busy}</main>}>
+            {tab === 'finance' && <Finance session={session} user={user} t={t} lang={lang} />}
+            {tab === 'manage' && user.role === 'admin' && (
+              <>
+                <main>
+                  <Trading t={t} session={session} />
+                </main>
+                <Manage session={session} t={t} />
+                <main>
+                  <Sites t={t} session={session} lang={lang} />
+                  <Pricing t={t} session={session} admin lang={lang} />
+                  <Group t={t} session={session} admin lang={lang} />
+                  <Upstream t={t} session={session} lang={lang} />
+                </main>
+              </>
+            )}
+            {tab === 'agent' && user.role === 'agent' && (
               <main>
-                <Sites t={t} session={session} lang={lang} />
-                <Pricing t={t} session={session} admin lang={lang} />
-                <Group t={t} session={session} admin lang={lang} />
-                <Upstream t={t} session={session} lang={lang} />
+                <Reseller t={t} session={session} lang={lang} />
               </main>
-            </>
-          )}
-          {tab === 'agent' && user.role === 'agent' && (
-            <main>
-              <Reseller t={t} session={session} lang={lang} />
-            </main>
-          )}
-          {tab === 'support' && <Support user={user} t={t} session={session} lang={lang} />}
-          {tab === 'account' && (
-            <main>
-              <Referral t={t} session={session} lang={lang} user={user} />
-            </main>
-          )}
-          {tab === 'account' && (
-            <Account lang={lang} user={user} session={session} t={t} changed={() => enter('', true)} />
-          )}
+            )}
+            {tab === 'support' && <Support user={user} t={t} session={session} lang={lang} />}
+            {tab === 'account' && (
+              <main>
+                <Referral t={t} session={session} lang={lang} user={user} />
+              </main>
+            )}
+            {tab === 'account' && (
+              <Account lang={lang} user={user} session={session} t={t} changed={() => enter('', true)} />
+            )}
+          </React.Suspense>
         </>
       )}
     </>
@@ -341,6 +347,7 @@ function Shop({
               {site.data?.announcement || t.marketIntro}
             </p>
           </section>
+          {site.data?.paused && <p role="alert">{t.PAUSED}</p>}
           <Redeem t={t} session={session} />
           <Topup t={t} session={session} lang={lang} />
           <Usdt t={t} session={session} lang={lang} />
@@ -369,7 +376,7 @@ function Shop({
                       <b>{price(item.price)}</b>
                       <button
                         type="button"
-                        disabled={blocked || item.available <= 0}
+                        disabled={blocked || site.data?.paused || item.available <= 0}
                         onClick={() => ask({ kind: 'buy', item, requestId: crypto.randomUUID() })}
                       >
                         {item.available ? t.buy : t.SOLD_OUT}

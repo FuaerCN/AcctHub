@@ -26,7 +26,7 @@ async function setup(stock = 1, amount = 200n) {
   const get = async () => (await app.request('/api/store', { headers })).json();
   const buy = (requestId = randomUUID(), expectedCents = '200') =>
     send('', { sku, requestId, expectedCents });
-  return { tenant, buyer, sku, send, get, buy };
+  return { tenant, buyer, sku, send, get, buy, headers };
 }
 
 it('价格变化需确认，余额不足时库存、订单和资金全部回滚', async () => {
@@ -92,4 +92,24 @@ it('预留后调整成本再退回，库存按现价重估且不篡改成交成�
   expect(await balance(db, f.tenant, 'inventory')).toBe(-20n);
   const [snapshot] = await db.execute(sql`select cost::text from purchases where id=${id}`);
   expect(snapshot.cost).toBe('75');
+});
+
+it('紧急暂停只阻断新交易，重试和存量退款不受影响，旧版本操作不能覆盖新状态', async () => {
+  const f = await setup(2, 500n);
+  const key = randomUUID();
+  const { id } = (await (await f.buy(key)).json()) as { id: string };
+  const update = (paused: boolean, version: number) =>
+    app.request('/api/manage/trading', {
+      method: 'POST',
+      headers: f.headers,
+      body: JSON.stringify({ paused, version, reason: '检查' }),
+    });
+  const results = await Promise.all([update(true, 0), update(true, 0)]);
+  expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+  expect(await (await f.buy()).json()).toEqual({ code: 'PAUSED' });
+  expect(await (await f.buy(key)).json()).toMatchObject({ id });
+  expect((await f.send(`/${id}/refund`)).status).toBe(200);
+  expect(await f.get()).toMatchObject({ balance: '500', offers: [{ available: 2 }] });
+  expect((await update(false, 1)).status).toBe(200);
+  expect((await f.buy()).status).toBe(200);
 });
