@@ -1,0 +1,14 @@
+# 独立 PostgreSQL 集群已建好 accthub 数据库。每个应用站点仅部署本地写入口。
+services:
+  db: !override
+    image: haproxy:3.2-alpine
+    restart: unless-stopped
+    read_only: true
+    volumes:
+      - ./deploy/ha/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8404/readyz"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+volumes: !reset {}

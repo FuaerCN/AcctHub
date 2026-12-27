@@ -1,0 +1,211 @@
+import { execFileSync, spawn } from 'node:child_process';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
+import {
+  appendFileSync,
+  createReadStream,
+  createWriteStream,
+  mkdtempSync,
+  openAsBlob,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+
+const env = process.env;
+function requireValue(ok, message) {
+  if (!ok) throw new Error(message);
+}
+function readSecret(name) {
+  const file = env[`${name}_FILE`],
+    text = env[name];
+  requireValue(Boolean(file) !== Boolean(text), `请为 ${name} 只配置一种来源`);
+  return file ? readFileSync(file, 'utf8').trim() : text;
+}
+
+// PG 工具只接收本次指定的数据库名，不能由归档内容指定连接参数。
+function command(program, args) {
+  const db = env.PGDATABASE,
+    user = env.PGUSER,
+    container = env.BACKUP_PG_CONTAINER;
+  requireValue(
+    [db, user].every((v) => v && /^[A-Za-z0-9_-]+$/.test(v)),
+    '请指定 PGDATABASE 和 PGUSER'
+  );
+  const flags = ['--no-password', '--username', user, '--dbname', db, ...args];
+  if (!container) return [program, flags];
+  requireValue(/^[a-zA-Z0-9][a-zA-Z0-9_.-]+$/.test(container), '数据库容器名称无效');
+  return ['docker', ['exec', '-i', container, program, ...flags]];
+}
+const childEnv = Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('BACKUP_')));
+async function pg(program, args, target) {
+  const [file, flags] = command(program, args);
+  const dump = program === 'pg_dump';
+  const proc = spawn(file, flags, {
+    env: childEnv,
+    stdio: [dump ? 'ignore' : 'pipe', dump ? 'pipe' : 'ignore', 'inherit'],
+    timeout: 3600000,
+  });
+  const exited = new Promise((resolve, reject) => {
+    proc.once('error', reject);
+    proc.once('close', (code) => (code === 0 ? resolve() : reject(new Error(`${program} 失败`))));
+  });
+  try {
+    await Promise.all([exited, dump ? pipeline(proc.stdout, ...target) : pipeline(...target, proc.stdin)]);
+  } catch {
+    proc.kill();
+    await exited.catch(() => undefined);
+    throw new Error(`${program} 失败`);
+  }
+}
+function checkFresh() {
+  const [file, flags] = command('psql', [
+    '-XAt',
+    '-v',
+    'ON_ERROR_STOP=1',
+    '-c',
+    `select
+ not exists(select from pg_class c join pg_namespace n on n.oid=c.relnamespace
+ where n.nspname !~ '^pg_' and n.nspname<>'information_schema')
+ and not exists(select from pg_namespace where nspname !~ '^pg_' and nspname not in ('information_schema','public'))
+ and exists(select from pg_roles where rolname='accthub_runtime' and not rolsuper and not rolcreatedb and not rolcreaterole and not rolinherit and not rolbypassrls and not rolreplication)`,
+  ]);
+  const result = execFileSync(file, flags, {
+    env: childEnv,
+    encoding: 'utf8',
+    timeout: 30000,
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  requireValue(result.trim() === 't', '目标库非空或缺少受限运行角色');
+}
+const maxBytes = 16 * 1024 ** 3;
+async function sha(stream, limit = maxBytes) {
+  const hash = createHash('sha256');
+  let size = 0;
+  for await (const chunk of stream) {
+    size += chunk.length;
+    requireValue(size <= limit, '归档超过大小上限');
+    hash.update(chunk);
+  }
+  return hash.digest('hex');
+}
+async function run() {
+  const [mode, requested, ...extra] = process.argv.slice(2);
+  const pushing = mode === 'push',
+    id = pushing ? randomUUID() : requested;
+  requireValue(
+    !extra.length &&
+      (pushing
+        ? !requested
+        : mode === 'restore' &&
+          /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)),
+    '用法：node scripts/backup.mjs push 或 restore <归档UUID>'
+  );
+  const endpoint = new URL(env.BACKUP_ENDPOINT);
+  requireValue(
+    env.NODE_TLS_REJECT_UNAUTHORIZED !== '0' &&
+      endpoint.protocol === 'https:' &&
+      !endpoint.username &&
+      !endpoint.password &&
+      !endpoint.search &&
+      !endpoint.hash,
+    '存储必须为独立 HTTPS 地址'
+  );
+  const token = readSecret('BACKUP_TOKEN'),
+    key = readSecret('BACKUP_KEY');
+  requireValue(
+    /^[!-~]{16,2048}$/.test(token) && /^[0-9a-f]{64}$/i.test(key) && token !== key,
+    '令牌或归档密钥无效'
+  );
+  const uri = `${endpoint.href.replace(/\/$/, '')}/${id}.pg.enc`;
+  const aad = Buffer.from(`accthub:archive:v1:${id}`);
+  const headers = { Authorization: `Bearer ${token}`, 'Accept-Encoding': 'identity' };
+  const get = async () => {
+    const response = await fetch(uri, {
+      headers,
+      redirect: 'error',
+      signal: AbortSignal.timeout(3600000),
+      cache: 'no-store',
+    });
+    requireValue(response.status === 200 && response.body, '归档读取失败');
+    return response.body;
+  };
+  const dir = mkdtempSync(join(tmpdir(), 'acct-backup-'));
+  try {
+    const encrypted = join(dir, 'archive'),
+      plain = join(dir, 'restore');
+    if (pushing) {
+      const iv = randomBytes(12),
+        cipher = createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv);
+      cipher.setAAD(aad);
+      writeFileSync(encrypted, iv, { mode: 0o600, flag: 'wx' });
+      await pg('pg_dump', ['--format=custom'], [cipher, createWriteStream(encrypted, { flags: 'a' })]);
+      appendFileSync(encrypted, cipher.getAuthTag());
+      const blob = await openAsBlob(encrypted);
+      requireValue(blob.size > 28 && blob.size <= maxBytes, '归档大小超出范围');
+      const digest = await sha(createReadStream(encrypted));
+      const upload = await fetch(uri, {
+        method: 'PUT',
+        headers: { ...headers, 'If-None-Match': '*', 'Content-Type': 'application/octet-stream' },
+        body: blob,
+        redirect: 'error',
+        signal: AbortSignal.timeout(3600000),
+      });
+      await upload.body?.cancel();
+      requireValue([200, 201, 204].includes(upload.status), '归档写入失败');
+      requireValue((await sha(await get(), blob.size)) === digest, '远端回读不一致');
+      console.log(JSON.stringify({ id, bytes: blob.size, sha256: digest }));
+      return;
+    }
+    let size = 0;
+    await pipeline(
+      await get(),
+      async function* bounded(stream) {
+        for await (const chunk of stream) {
+          size += chunk.length;
+          requireValue(size <= maxBytes, '归档超过大小上限');
+          yield chunk;
+        }
+      },
+      createWriteStream(encrypted, { flags: 'wx', mode: 0o600 })
+    );
+    requireValue(size > 28, '归档认证失败');
+    const blob = await openAsBlob(encrypted);
+    const decipher = createDecipheriv(
+      'aes-256-gcm',
+      Buffer.from(key, 'hex'),
+      Buffer.from(await blob.slice(0, 12).arrayBuffer()),
+      { authTagLength: 16 }
+    );
+    decipher.setAAD(aad);
+    decipher.setAuthTag(Buffer.from(await blob.slice(-16).arrayBuffer()));
+    // 完整验证认证标签后才允许启动还原程序。临时文件仅当前用户可读。
+    try {
+      await pipeline(
+        createReadStream(encrypted, { start: 12, end: size - 17 }),
+        decipher,
+        createWriteStream(plain, { flags: 'wx', mode: 0o600 })
+      );
+    } catch {
+      throw new Error('归档认证失败或临时空间不足');
+    }
+    checkFresh();
+    await pg('pg_restore', ['--exit-on-error', '--single-transaction'], [createReadStream(plain)]);
+    console.log(JSON.stringify({ id, restored: true }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+try {
+  await run();
+} catch (error) {
+  const reason =
+    error instanceof Error && /^[\u4e00-\u9fff]|^pg_(dump|restore) 失败/.test(error.message)
+      ? error.message
+      : '请核查连接、凭据和临时存储';
+  console.error('备份操作未完成', reason);
+  process.exitCode = 1;
+}

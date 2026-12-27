@@ -98,6 +98,7 @@ async function current(db: Db, scope: Scope, tenant: string, keys: Keys) {
   const [row] = await db.execute<{ v: number }>(sql`SELECT coalesce(
  (SELECT max(version) FROM data_rotations WHERE tenant=${tenant} AND scope=${scope}),
  (SELECT max(key_version) FROM ${table(scope)} WHERE tenant=${tenant} AND sealed IS NOT NULL),
+ (SELECT ${scope === 'mail' ? sql`mail_floor` : sql`mfa_floor`} FROM custody_releases ORDER BY revision DESC LIMIT 1),
  ${Math.min(...keys.keys())}::integer) AS v`);
   return row.v;
 }

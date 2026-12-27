@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { dispatchRestock } from '../../packages/content/index.ts';
+import { verifyAtStartup } from '../../packages/database/availability.ts';
 import { reconcilePayouts } from '../../packages/finance/payout.ts';
 import { runSentinel } from '../../packages/finance/sentinel.ts';
 import { pullStatements } from '../../packages/finance/statements.ts';
@@ -24,7 +25,9 @@ if (!url) throw new Error('缺少 DATABASE_URL');
 const client = postgres(url, { max: 6, connect_timeout: 5, connection: { statement_timeout: 15000 } });
 const db = drizzle(client);
 try {
-  await verifyDataKeys(db, 'mail');
+  await verifyAtStartup(async () => {
+    await verifyDataKeys(db, 'mail');
+  });
 } catch {
   await client.end();
   throw new Error('无法确认邮件密钥版本，请核对密钥环和数据库迁移');

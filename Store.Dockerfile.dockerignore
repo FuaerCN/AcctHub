@@ -7,9 +7,11 @@
 !packages/
 !packages/**
 !scripts/
+scripts/**
 !scripts/pg-migrate.mjs
 !scripts/reconcile.ts
 !scripts/keys.ts
+!scripts/key-custody.mjs
 **/*.test.ts
 **/dist
 **/node_modules

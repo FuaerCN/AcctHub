@@ -2,6 +2,7 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { catalog, command, uuid } from '../../packages/contracts/store.ts';
+import { unavailable } from '../../packages/database/availability.ts';
 import { grantAgent } from '../../packages/identity/agents.ts';
 import { type Actor, buy, Conflict, finish } from '../../packages/store/index.ts';
 import { snapshot } from '../../packages/store/read.ts';
@@ -99,18 +100,9 @@ export function createApp(db: PostgresJsDatabase) {
     )
       return c.json({ code: 'INSUFFICIENT' }, 409);
     // 连接中断时事务结果可能未知。让调用方保留原请求号，避免用新单重试。
-    for (const failure of [cause, err]) {
-      if (
-        failure instanceof Error &&
-        'code' in failure &&
-        typeof failure.code === 'string' &&
-        /^(?:08[A-Z0-9]{3}|25006|57P0[123]|ECONNRESET|EPIPE|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|CONNECT_TIMEOUT|CONNECTION_CLOSED|CONNECTION_ENDED|CONNECTION_DESTROYED)$/.test(
-          failure.code
-        )
-      ) {
-        c.header('Retry-After', '2');
-        return c.json({ code: 'UNAVAILABLE' }, 503);
-      }
+    if (unavailable(err)) {
+      c.header('Retry-After', '2');
+      return c.json({ code: 'UNAVAILABLE' }, 503);
     }
     console.error('交易处理异常', err.name);
     return c.json({ code: 'INTERNAL' }, 500);

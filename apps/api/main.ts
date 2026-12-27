@@ -3,6 +3,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
+import { verifyAtStartup } from '../../packages/database/availability.ts';
 import { verifyDataKeys } from '../../packages/keys/index.ts';
 import { verifyKeyRing } from '../../packages/store/keyring.ts';
 import { createApp } from './app.ts';
@@ -16,9 +17,11 @@ const client = postgres(process.env.DATABASE_URL, {
 });
 const db = drizzle(client);
 try {
-  await verifyKeyRing(db);
-  await verifyDataKeys(db, 'mfa');
-  await verifyDataKeys(db, 'mail');
+  await verifyAtStartup(async () => {
+    await verifyKeyRing(db);
+    await verifyDataKeys(db, 'mfa');
+    await verifyDataKeys(db, 'mail');
+  });
 } catch {
   await client.end();
   throw new Error('无法确认持久数据密钥版本，请核对三个密钥环和数据库迁移');

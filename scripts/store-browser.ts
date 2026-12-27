@@ -157,12 +157,17 @@ try {
       await page.reload();
       await expect(page.locator('html')).toHaveAttribute('lang', 'en');
       await page.locator('header select').selectOption('ko');
-      await page.getByRole('button', { name: '다시 시도', exact: true }).click();
+      // 确认刷新后的订单已加载，未确认原请求时不允许另行退款。
+      await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
+      await expect(page.getByRole('button', { name: '환불', exact: true })).toBeDisabled();
+      await page.getByRole('alert').getByRole('button', { name: '다시 시도', exact: true }).click();
+      await expect(page.getByRole('dialog')).toBeVisible();
       await page.getByRole('dialog').getByRole('button', { name: '다시 시도', exact: true }).click();
       await closed();
       expect(requests).toHaveLength(2);
       expect(requests[1]).toBe(requests[0]);
       await expect(page.getByRole('button', { name: '환불', exact: true })).toHaveCount(1);
+      await expect(page.getByRole('button', { name: '환불', exact: true })).toBeEnabled();
       await page.setViewportSize(desktop);
       for (const [lang, name] of [
         ['ja', '返金'],
@@ -257,7 +262,11 @@ try {
       for (const scope of ['卡密', '验证器', '邮件']) {
         const title = page.getByText(`${scope}密钥轮换`, { exact: true });
         const panel = title.locator('..');
+        await expect(title).toBeVisible();
+        // 管理页的并发请求会改变上方内容高度，等待初始布局完成后再点击。
+        await expect.poll(() => pending.size).toBe(0);
         await title.click();
+        await expect(panel).toHaveAttribute('open', '');
         await panel.getByRole('button', { name: '启用版本 2', exact: true }).click();
         await expect(panel.getByText(/当前版本 · 2/)).toBeVisible();
       }

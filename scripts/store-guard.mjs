@@ -3,6 +3,7 @@ import { dirname, relative, resolve } from 'node:path';
 import ts from 'typescript';
 
 const rules = {
+  'packages/database': [],
   'packages/keys': [],
   'packages/money': [],
   'packages/contracts': ['packages/money'],
@@ -50,6 +51,7 @@ const rules = {
   'packages/pricing': ['packages/store'],
   'packages/tiers': ['packages/ledger', 'packages/finance'],
   'apps/api': [
+    'packages/database',
     'packages/keys',
     'packages/tiers',
     'packages/fx',
@@ -82,6 +84,7 @@ const rules = {
     'packages/contracts',
   ],
   'apps/jobs': [
+    'packages/database',
     'packages/keys',
     'packages/usdt',
     'packages/seats',
@@ -109,6 +112,7 @@ const writers = {
   admin_access: ['packages/audit'],
   card_key_tags: ['packages/store'],
   card_rotations: ['packages/store'],
+  custody_releases: [],
   data_key_tags: ['packages/keys'],
   data_rotations: ['packages/keys'],
   account_factors: ['packages/identity', 'packages/keys'],

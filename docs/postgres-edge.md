@@ -49,3 +49,9 @@ docker compose @stack logs edge-config edge
 更新或移除域名时，先执行 `docker compose @stack stop edge`，再应用新配置并重新执行上述检查与启动命令。期间入口会短暂不可用。这样可避免旧代理和新租户映射并存。仅重启 Caddy 不会重新生成白名单。未知 Host 返回 421 或在 TLS 握手阶段被拒绝。
 
 保留 `edge_data` 中的证书、私钥及证书机构账户资料，限制卷与备份访问权限。`edge_config` 存放生成的 Caddyfile，`edge_state` 存放 Caddy 配置状态。切勿使用 `down -v` 更新部署，它还会删除商城数据库卷。
+
+## 隔离环境证书演练
+
+执行 `pnpm run test:acme`。测试从固定镜像摘要启动独立 [Pebble 测试签发服务](https://github.com/letsencrypt/pebble)，仅在禁用外网的网络中为示例域名分配别名。入口使用正式域名路由和反代配置，实验中单独指定 [ACME 服务、信任根及扫描周期](https://caddyserver.com/docs/caddyfile/options)。不使用跳过域名验证的参数。
+
+证书有效期设置为 90 秒。独立探针仅信任该轮测试签发的根证书，每次建立新的 TLS 连接，要求续期期间请求成功，且到期前证书序列号改变、有效期延长。仅用于验证协议与入口切换。上线仍需核对公网域名解析、端口连通性、正式签发机构的政策与配额。实验 CA 和短周期配置不进入正式入口。

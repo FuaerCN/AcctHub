@@ -17,7 +17,7 @@ export function docker(args, env = {}, input) {
     input,
     stdio: ['pipe', 'pipe', 'inherit'],
     encoding: 'utf8',
-    timeout: 300000,
+    timeout: args[0] === 'build' ? 600000 : 300000,
     maxBuffer: 8000000,
   }).trim();
 }

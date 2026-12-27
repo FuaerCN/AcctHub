@@ -2,25 +2,18 @@ import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { request } from 'node:https';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as wait } from 'node:timers/promises';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { inspect } from '../../packages/finance/reconcile.ts';
 import { issueSession } from '../../packages/identity/index.ts';
 import { balance } from '../../packages/ledger/index.ts';
-import { caddyfile } from '../store-edge.mjs';
 import { fixture } from '../store-fixture.ts';
 import { build, cleanup, docker, image, keys, network, ready, secret, start } from './docker.mjs';
+import { entrance, port, publish, until } from './ingress.mjs';
 
-const port = (id, n) =>
-  docker(['port', id, `${n}/tcp`])
-    .split(':')
-    .at(-1);
-const publish = (n) => ['-p', `127.0.0.1::${n}`];
 const password = secret(),
   runtime = secret(),
   replication = secret();
@@ -32,14 +25,6 @@ const connect = (url) => {
   clients.push(sql);
   return sql;
 };
-async function until(test, message, seconds = 30) {
-  const deadline = Date.now() + seconds * 1000;
-  while (Date.now() < deadline) {
-    if (await test()) return;
-    await wait(200);
-  }
-  throw new Error(message);
-}
 async function healthy(origin) {
   try {
     const r = await fetch(`${origin}/readyz`, { signal: AbortSignal.timeout(1600) });
@@ -74,84 +59,6 @@ async function stop(child) {
   await exited;
 }
 const dir = mkdtempSync(join(tmpdir(), 'acct-edge-'));
-async function entrance(net, host, token) {
-  const name = 'failover.test';
-  const targets = ['linux:3100'];
-  if (process.platform === 'win32' || process.platform === 'darwin')
-    targets.push(`host.docker.internal:${new URL(host).port}`);
-  targets.push('candidate:3100');
-  const file = join(dir, 'Caddyfile');
-  // 仅实验入口额外记录实际选中的节点。TLS 信任只在本次请求生效。
-  const config = caddyfile({ STORE_ORIGIN: `https://${name}`, STORE_API_NODES: JSON.stringify(targets) })
-    .replace('admin off', 'admin off\n  local_certs')
-    .replace(
-      'header_up Host',
-      'header_down X-Lab-Node {http.reverse_proxy.upstream.hostport}\n    header_up Host'
-    );
-  writeFileSync(file, config);
-  const edge = start('edge', net, 'caddy:2-alpine', [], {}, [
-    ...publish(443),
-    '-v',
-    `${file}:/etc/caddy/Caddyfile:ro`,
-  ]);
-  let ca;
-  await until(async () => {
-    try {
-      ca = docker(['exec', edge, 'cat', '/data/caddy/pki/authorities/local/root.crt']);
-      return ca.includes('BEGIN CERTIFICATE');
-    } catch {
-      return false;
-    }
-  }, '未生成本地证书');
-  const targetPort = port(edge, 443);
-  function send(path = '/readyz', body) {
-    return new Promise((resolve, reject) => {
-      const req = request(
-        {
-          host: '127.0.0.1',
-          port: targetPort,
-          servername: name,
-          ca,
-          method: body ? 'POST' : 'GET',
-          path,
-          headers: {
-            Host: name,
-            ...(body ? { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } : {}),
-          },
-          signal: AbortSignal.timeout(3500),
-        },
-        (r) => {
-          let raw = '';
-          r.setEncoding('utf8');
-          r.on('data', (part) => {
-            raw += part;
-          });
-          r.once('error', reject);
-          r.once('end', () => {
-            try {
-              resolve({
-                node: r.headers['x-lab-node'],
-                status: r.statusCode,
-                data: r.statusCode === 200 ? JSON.parse(raw) : null,
-              });
-            } catch (e) {
-              reject(e);
-            }
-          });
-        }
-      );
-      req.once('error', reject);
-      req.end(body ? JSON.stringify(body) : undefined);
-    });
-  }
-  const selected = async (node) =>
-    until(async () => {
-      const result = await send().catch(() => null);
-      return result?.data?.ready === true && result.node === node;
-    }, `固定入口未选中 ${node}`);
-  await selected(targets[0]);
-  return { send, selected, targets };
-}
 const pg = 'postgres:16-alpine';
 const data = '/var/lib/postgresql/data';
 try {
@@ -282,7 +189,11 @@ try {
   };
   const command = () => ({ requestId: randomUUID(), sku, expectedCents: '1290' });
   assert.equal((await post(promoted, '', command(), 503)).code, 'UNAVAILABLE');
-  const edge = await entrance(b, host.origin, token);
+  const targets = ['linux:3100'];
+  if (['win32', 'darwin'].includes(process.platform))
+    targets.push(`host.docker.internal:${new URL(host.origin).port}`);
+  targets.push('candidate:3100');
+  const edge = await entrance(b, dir, targets, token);
   const one = command();
   const [{ id }, again] = await Promise.all([post(host.origin, '', one), post(live, '', one)]);
   assert.equal(again.id, id);

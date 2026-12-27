@@ -11,7 +11,10 @@ import { issueSession } from '../packages/identity/index.ts';
 import { balance, post } from '../packages/ledger/index.ts';
 
 const seconds = Number(process.argv[2] ?? 180);
-assert(Number.isInteger(seconds) && seconds >= 5 && seconds <= 3600, '压测时长应为 5 至 3600 秒');
+assert(Number.isInteger(seconds) && seconds >= 5 && seconds <= 86400, '压测时长应为 5 至 86400 秒');
+// 超过一小时的耐久演练限制生成的订单总量，避免压满本机存储。
+const lanes = 6;
+const intervalMs = seconds > 3600 ? Math.ceil((seconds * 1000 * lanes) / 240000) : 0;
 const secret = () => randomBytes(32).toString('hex');
 const keys = () => JSON.stringify({ 1: secret(), 2: secret() });
 const docker = (...args: string[]) =>
@@ -70,6 +73,8 @@ await once(listener, 'close');
 const id = docker(
   'run',
   '-d',
+  '-v',
+  '/archive',
   '-p',
   `127.0.0.1:${addr.port}:5432`,
   '-e',
@@ -118,7 +123,8 @@ async function exercise(root: string, url: string) {
     await sql`insert into offers(tenant,sku,title,price,cost,available) values(${tenant},${sku},'单品',100,40,${stock})`;
     await post(db, tenant, 'seed', 'cash', wallet, initial);
     await post(db, tenant, 'goods', 'inventory', 'equity', BigInt(stock * 40));
-    const token = await issueSession(db, tenant, buyer);
+    let token = await issueSession(db, tenant, buyer);
+    let refreshedAt = Date.now();
     const nodes = await Promise.all([launch(url), launch(url)]);
     const ids = new Set<string>();
     let claimed = 0;
@@ -205,9 +211,11 @@ async function exercise(root: string, url: string) {
     const started = performance.now();
     const deadline = started + seconds * 1000;
     let sample = 0;
+    let worstMinute = 0;
     const interval = setInterval(() => {
       const slice = times.slice(sample).sort((a, b) => a - b);
       sample = times.length;
+      worstMinute = Math.max(worstMinute, Math.round(slice[Math.floor(slice.length * 0.95)] ?? 0));
       console.log(
         '压测采样',
         Math.round((performance.now() - started) / 1000),
@@ -238,6 +246,11 @@ async function exercise(root: string, url: string) {
           assert(await nodes[1 - n].ready());
           console.log('负载中已替换接口和任务进程', n + 1);
         }
+        // 生产会话有效期十二小时，演练按六小时更换合成账号的会话。
+        if (lane === 0 && Date.now() - refreshedAt >= 6 * 3600000) {
+          token = await issueSession(db, tenant, buyer);
+          refreshedAt = Date.now();
+        }
         const input = cmd();
         const [a, b] = await Promise.all([
           send(i, 'orders', input, true),
@@ -255,10 +268,11 @@ async function exercise(root: string, url: string) {
             (r.state === 'refunded' && c.code === 'ORDER_FINAL')
         );
         if (c.state === 'claimed') claimed++;
+        if (intervalMs) await wait(Math.min(intervalMs, Math.max(0, deadline - performance.now())));
       }
     }
     try {
-      await Promise.all(Array.from({ length: 6 }, (_, i) => hot(i)));
+      await Promise.all(Array.from({ length: lanes }, (_, i) => hot(i)));
     } finally {
       clearInterval(interval);
       running = false;
@@ -270,6 +284,8 @@ async function exercise(root: string, url: string) {
     console.log({
       seconds: Math.round(elapsed / 1000),
       requests: times.length,
+      worstMinute,
+      intervalMs,
       rotations,
       retries,
       rps: Math.round((times.length * 1000) / elapsed),
@@ -282,7 +298,7 @@ async function exercise(root: string, url: string) {
     await until(
       async () => (await sql`select 1 from jobs where status<>'done' limit 1`).length === 0,
       '时间线未追平',
-      120000
+      300000
     );
     for (const worker of workers) assert(children.has(worker));
     const [{ n }] = await sql`select count(*)::int n from jobs where generation>1`;
@@ -317,10 +333,18 @@ async function exercise(root: string, url: string) {
     await verify(sql);
     const restore = Date.now();
     // 冷恢复使用另一容器和空数据卷，先下线原库，禁止误读源库。
-    const dump = execFileSync('docker', ['exec', id, 'pg_dump', '-U', 'postgres', '-Fc', '-d', 'postgres'], {
-      maxBuffer: 128 * 1024 * 1024,
-      timeout: 120000,
-    });
+    const archive = docker(
+      'inspect',
+      '--format',
+      '{{range .Mounts}}{{if eq .Destination "/archive"}}{{.Name}}{{end}}{{end}}',
+      id
+    );
+    assert.match(archive, /^[a-f0-9]{64}$/);
+    execFileSync(
+      'docker',
+      ['exec', id, 'pg_dump', '-U', 'postgres', '-Fc', '-d', 'postgres', '-f', '/archive/sample.dump'],
+      { timeout: 600000 }
+    );
     await Promise.all([...children].map(kill));
     docker('stop', '-t', '5', id);
     const copy = docker(
@@ -328,6 +352,8 @@ async function exercise(root: string, url: string) {
       '-d',
       '-p',
       '127.0.0.1::5432',
+      '-v',
+      `${archive}:/archive:ro`,
       '-e',
       `POSTGRES_PASSWORD=${rootPassword}`,
       'postgres:16-alpine'
@@ -349,8 +375,18 @@ async function exercise(root: string, url: string) {
       );
       execFileSync(
         'docker',
-        ['exec', '-i', copy, 'pg_restore', '-U', 'postgres', '--exit-on-error', '-d', 'postgres'],
-        { input: dump, timeout: 120000 }
+        [
+          'exec',
+          copy,
+          'pg_restore',
+          '-U',
+          'postgres',
+          '--exit-on-error',
+          '-d',
+          'postgres',
+          '/archive/sample.dump',
+        ],
+        { timeout: 600000 }
       );
       const newRoot = new URL(root);
       newRoot.port = docker('port', copy, '5432/tcp').split(':').at(-1) ?? '';

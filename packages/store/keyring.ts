@@ -59,7 +59,7 @@ export async function status(db: Db, tenant: string, keys = ring()) {
   const [s] = await db.execute<{
     version: number;
     remaining: string;
-  }>(sql`with current_key as(select coalesce(max(version),(select max(key_version) from stock_cards where tenant=${tenant}),${Math.min(...keys.keys())}::integer) as version from card_rotations where tenant=${tenant})
+  }>(sql`with current_key as(select coalesce(max(version),(select max(key_version) from stock_cards where tenant=${tenant}),(select card_floor from custody_releases order by revision desc limit 1),${Math.min(...keys.keys())}::integer) as version from card_rotations where tenant=${tenant})
  select version,(select count(*)::text from stock_cards where tenant=${tenant} and key_version<>version) as remaining from current_key`);
   return s;
 }

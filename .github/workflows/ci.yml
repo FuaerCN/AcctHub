@@ -41,3 +41,27 @@ jobs:
         run: pnpm run test:channels
       - name: 主备复制、网络分区与切换恢复
         run: pnpm run test:failover
+
+  recovery:
+    name: 三票仲裁、双站切换、托管密钥和异地恢复
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+      - name: 仲裁与联合故障
+        run: pnpm run test:quorum
+      - name: 双站租约接管
+        run: pnpm run test:regions
+      - name: 独立证书签发与续期
+        run: pnpm run test:acme
+      - name: 密钥发布和退役
+        run: pnpm run test:custody
+      - name: 独立存储恢复
+        run: pnpm run test:archive

@@ -176,7 +176,6 @@ export default function Shop({
           {t.refresh}
         </button>
       </div>
-      {store.isPending && <p>{t.busy}</p>}
       {unknown && (
         <div role="alert" className="between">
           {t.unknown}
@@ -185,6 +184,7 @@ export default function Shop({
           </button>
         </div>
       )}
+      {store.isPending && <p>{t.busy}</p>}
       {store.error && <p role="alert">{t[issue(store.error)]}</p>}
       {action.error && !unknown && <p role="alert">{t[issue(action.error)]}</p>}
       {data && !store.error && (
