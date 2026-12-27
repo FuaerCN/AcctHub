@@ -2,13 +2,14 @@ import { createPrivateKey, createPublicKey, type KeyObject, sign, verify } from 
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
-import { post } from '../ledger/index.ts';
 import { formatCny, parseCny } from '../money/index.ts';
+import { receive } from '../store/tenders.ts';
 
 type Db = PostgresJsDatabase;
 type Owner = { tenant: string; buyer: string };
 type Params = Record<string, string>;
 type Row = Owner & {
+  request_id: string;
   merchant: string;
   id: string;
   origin: string;
@@ -117,7 +118,7 @@ export function signed(g: Gateway, fields: Params) {
   return { ...params, sign: sign('RSA-SHA256', canonical(params), g.privateKey).toString('base64') };
 }
 
-const columns = sql`id,tenant,buyer,merchant,cents::text,pid,origin,channel,state,trade_no`;
+const columns = sql`request_id,id,tenant,buyer,merchant,cents::text,pid,origin,channel,state,trade_no`;
 export async function create(db: Db, g: Gateway, { tenant, buyer }: Owner, input: z.infer<typeof request>) {
   if (g.tenant !== tenant || !g.active) throw new InvalidReceipt();
   const { requestId, cents, channel } = input;
@@ -183,7 +184,7 @@ export async function confirm(db: Db, g: Gateway, params: Params, expectedId?: s
     await tx.execute(
       sql`UPDATE epay_topups SET state='paid',trade_no=${tradeNo},paid_at=clock_timestamp() WHERE id=${id}`
     );
-    await post(tx, row.tenant, `epay:${id}`, 'epay_clearance', `wallet:${row.buyer}`, BigInt(row.cents));
+    await receive(tx, 'epay', row);
     return { state: 'paid' };
   });
 }

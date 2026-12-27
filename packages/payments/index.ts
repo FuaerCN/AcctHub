@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import Stripe from 'stripe';
 import { z } from 'zod';
-import { post } from '../ledger/index.ts';
+import { receive } from '../store/tenders.ts';
 
 type Db = PostgresJsDatabase;
 type Owner = { tenant: string; buyer: string };
@@ -64,6 +64,7 @@ export async function verifyAccount(g: Gateway) {
 export class PaymentConflict extends Error {}
 export class PaymentUnknown extends Error {}
 type Row = Owner & {
+  request_id: string;
   id: string;
   cents: string;
   state: string;
@@ -72,7 +73,7 @@ type Row = Owner & {
   payment_id: string | null;
   recent: boolean;
 };
-const columns = sql`id,tenant,buyer,cents::text,state,live,session_id,payment_id,created_at>now()-interval '1 hour' AS recent`;
+const columns = sql`request_id,id,tenant,buyer,cents::text,state,live,session_id,payment_id,created_at>now()-interval '1 hour' AS recent`;
 const shape = z.object({
   id: z.string().startsWith('cs_'),
   object: z.literal('checkout.session'),
@@ -125,7 +126,7 @@ export async function confirm(db: Db, g: Gateway, s: Session, expectedId: string
       await tx.execute(
         sql`UPDATE topups SET state='paid',review_needed=false,session_id=${s.id},payment_id=${s.payment_intent},paid_at=clock_timestamp() WHERE id=${topup}`
       );
-      await post(tx, tenant, `topup:${topup}`, 'stripe_clearance', `wallet:${buyer}`, BigInt(row.cents));
+      await receive(tx, 'stripe', row);
       return 'paid';
     }
     const state = s.status === 'expired' || row.state === 'expired' ? 'expired' : 'pending';

@@ -47,6 +47,7 @@ async function fixture(days: number) {
   return {
     tenant,
     orderId,
+    buyer,
     user: await issueSession(db, tenant, buyer),
     admin: await issueSession(db, tenant, staff),
   };
@@ -83,4 +84,33 @@ it('工单消息按租户与订单归属隔离，并发补发只扣一次，原�
   expect((await request(user, { orderId, action: 'close', revision: 4 })).status).toBe(200);
   expect((await request(other.user, { ...initial, orderId: other.orderId })).status).toBe(200);
   expect((await request(other.admin, { ...replace, orderId: other.orderId, revision: 1 })).status).toBe(403);
+});
+
+it('补偿限制实付金额、审核人和每单次数，并发审核只入账一次', async () => {
+  const { tenant, buyer, orderId, user, admin } = await fixture(7);
+  const complaint = { orderId, revision: 0, action: 'message', category: 'invalid', body: '无法激活' };
+  const grant = {
+    orderId,
+    revision: 1,
+    action: 'close',
+    decision: 'credit',
+    creditCents: '60',
+    body: '延误补偿',
+  };
+  expect((await request(user, complaint)).status).toBe(200);
+  expect((await request(user, grant)).status).toBe(403);
+  expect((await request(admin, { ...grant, creditCents: '300' })).status).toBe(409);
+  const responses = await Promise.all([request(admin, grant), request(admin, grant)]);
+  expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
+  expect((await request(user, { ...complaint, revision: 2 })).status).toBe(200);
+  expect((await request(admin, { ...grant, revision: 3 })).status).toBe(409);
+  expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(60n);
+  expect(await balance(db, tenant, 'service_cost')).toBe(-60n);
+  expect(await (await request(user)).json()).toMatchObject([
+    {
+      compensation: '60',
+      paid: '300',
+      messages: [{ category: 'invalid' }, { category: 'invalid' }, { category: 'invalid' }],
+    },
+  ]);
 });

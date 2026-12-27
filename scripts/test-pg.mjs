@@ -11,7 +11,7 @@ try {
   const isolated = Object.fromEntries(
     Object.entries(process.env).filter(
       ([key]) =>
-        !/^(?:STORE_|ACCT_|DATABASE_URL$|USDT_|PAYOUT_|COINGECKO_|EPAY_|ALIPAY_|STRIPE_|STATEMENT_|OIDC_|UPSTREAM_|MAIL_|RESEND_|SITE_HOSTS$|LOCALE_AI$|FX_)/i.test(
+        !/^(?:ASSET_FILES_DIR$|STORE_|ACCT_|DATABASE_URL$|USDT_|PAYOUT_|COINGECKO_|EPAY_|ALIPAY_|STRIPE_|STATEMENT_|OIDC_|UPSTREAM_|MAIL_|RESEND_|SITE_HOSTS$|LOCALE_AI$|FX_)/i.test(
           key
         )
     )

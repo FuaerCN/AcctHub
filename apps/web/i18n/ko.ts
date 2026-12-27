@@ -1,7 +1,7 @@
 export default {
   reviewLabel: '심사 대기 중',
   clearSearch: '검색 초기화',
-  refundWallet: '지갑 환불액',
+  refundWallet: '환불 총액(외부 결제 검토 필요)',
   afterBalance: '예상 지갑 잔액',
   orderNumber: '주문 번호',
   STORAGE: '이 탭에 작업을 저장할 수 없어 요청을 보내지 않았습니다. 브라우저 저장 설정을 확인하세요.',
@@ -146,10 +146,11 @@ export default {
   resumeTrading: '거래 재개',
   tradeReason: '변경 사유',
   shortfall: '부족한 금액',
-  fund: '충전하기',
+  fund: '재고 확보 후 충전',
   continueBuy: '구매 계속',
+  onlinePay: '온라인 결제',
   fundNote:
-    '충전은 재고를 예약하거나 자동 구매하지 않습니다. 입금 후 구매를 확정하세요. 품절 시 잔액은 유지됩니다.',
+    '가격과 재고는 15분간 유지됩니다. 주문 결제 시 자동 구매되며 충전 코드 사용 후에는 구매를 계속하세요. 지연 또는 중복 입금은 고객 지원에서 확인하세요. 중복 결제하지 마세요.',
   PAUSED:
     '중지 중에는 신규 주문, 매입, 출금 신청 및 승인이 제한됩니다. 기존 주문은 수령 및 조건부 환불이 가능합니다.',
   STALE: '내용이 변경되었습니다. 새로 고침하세요.',

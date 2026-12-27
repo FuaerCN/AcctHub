@@ -5,16 +5,22 @@ import { catalog, command, uuid } from '../../packages/contracts/store.ts';
 import { unavailable } from '../../packages/database/availability.ts';
 import { platformDatabase, tenantDatabase } from '../../packages/database/scope.ts';
 import { grantAgent } from '../../packages/identity/agents.ts';
+import { cancelCheckout, currentCheckout, openCheckout } from '../../packages/store/checkout.ts';
 import { type Actor, buy, Conflict, finish } from '../../packages/store/index.ts';
 import { snapshot } from '../../packages/store/read.ts';
+import { preparePayment, tender } from '../../packages/store/tenders.ts';
 import { installAlipay, installAlipayWebhook } from './alipay.ts';
+import { installAssets } from './assets.ts';
 import { installAudit } from './audit.ts';
 import { installBranches } from './branches.ts';
 import { installBundles } from './bundles.ts';
 import { installCatalog } from './catalog.ts';
 import { installContent, installPublicContent } from './content.ts';
+import { installDesk } from './desk.ts';
+import { installDeveloper, installOpenApi } from './developer.ts';
 import { installEpay, installEpayWebhook } from './epay.ts';
 import { installFinance } from './finance.ts';
+import { installForms } from './forms.ts';
 import { installFulfillment } from './fulfillment.ts';
 import { installFx } from './fx.ts';
 import { installGroup } from './group.ts';
@@ -22,6 +28,7 @@ import { installHooks } from './hooks.ts';
 import { installIdentity } from './identity.ts';
 import { installLocales } from './locales.ts';
 import { installMail } from './mail.ts';
+import { installNotifications } from './notifications.ts';
 import { installOidc } from './oidc.ts';
 import { installOperations } from './operations.ts';
 import { installPayments, installWebhook } from './payments.ts';
@@ -34,6 +41,7 @@ import { installRotation } from './rotation.ts';
 import { installSeats } from './seats.ts';
 import { installPublicSites, installSites } from './sites.ts';
 import { installStatements } from './statements.ts';
+import { installSupply } from './supply.ts';
 import { installSupport } from './support.ts';
 import { installTiers } from './tiers.ts';
 import { installUpstream } from './upstream.ts';
@@ -51,9 +59,16 @@ export function createApp(root: PostgresJsDatabase) {
   installOidc(app, platform);
   installPublicContent(app, platform);
   installFx(app);
+  installOpenApi(app, platform);
   installIdentity(app, root);
+  installDeveloper(app, db);
   installAudit(app, db);
   installSeats(app, db);
+  installDesk(app, db);
+  installForms(app, db);
+  installNotifications(app, db);
+  installSupply(app, db);
+  installAssets(app, db);
   installRotation(app, db);
   installFulfillment(app, db);
   installOperations(app, db);
@@ -94,6 +109,8 @@ export function createApp(root: PostgresJsDatabase) {
     if (err instanceof Conflict)
       return c.json({ code: err.message }, err.message === 'FULFILLMENT_LIMIT' ? 429 : 409);
     const cause = err.cause;
+    if (cause instanceof Error && 'constraint_name' in cause && cause.constraint_name === 'renewal_active')
+      return c.json({ code: 'CONFLICT' }, 409);
     if (cause instanceof Error && 'constraint_name' in cause && cause.constraint_name === 'trading_paused')
       return c.json({ code: 'PAUSED' }, 409);
     if (
@@ -114,6 +131,25 @@ export function createApp(root: PostgresJsDatabase) {
     const { tenant, buyer } = c.get('actor');
     const data = await snapshot(db, { tenant, buyer });
     return c.json(catalog.parse(data));
+  });
+  app.get('/api/checkout', async (c) => c.json(await currentCheckout(db, c.get('actor'))));
+  app.post('/api/checkout', async (c) => {
+    const input = command.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await openCheckout(db, c.get('actor'), input.data));
+  });
+  app.post('/api/checkout/:id/payments', async (c) => {
+    const id = uuid.safeParse(c.req.param('id'));
+    const input = tender.safeParse(await c.req.json().catch(() => null));
+    if (!id.success || !input.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await preparePayment(db, c.get('actor'), id.data, input.data));
+  });
+  app.post('/api/checkout/:id/cancel', async (c) => {
+    const id = uuid.safeParse(c.req.param('id'));
+    if (!id.success) return c.json({ code: 'INVALID' }, 400);
+    return (await cancelCheckout(db, c.get('actor'), id.data))
+      ? c.json({ ok: true })
+      : c.json({ code: 'NOT_FOUND' }, 404);
   });
   app.post('/api/orders', async (c) => {
     const input = command.safeParse(await c.req.json().catch(() => null));

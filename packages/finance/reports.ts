@@ -19,7 +19,7 @@ export async function dailyReport(
       SELECT (posted_at AT TIME ZONE 'UTC')::date AS day,
         sum(CASE WHEN credit='tier_income' THEN cents WHEN debit='tier_income' THEN -cents ELSE 0 END) AS tier_income,
         sum(CASE WHEN credit='sales' THEN cents WHEN debit='sales' THEN -cents ELSE 0 END) AS sales,
-        sum(CASE WHEN debit IN ('cost_of_sales','warranty_cost','voucher_expense','promo_expense') THEN cents WHEN credit='promo_expense' THEN -cents ELSE 0 END) AS cost,
+        sum(CASE WHEN debit IN ('cost_of_sales','warranty_cost','service_cost','voucher_expense','promo_expense') THEN cents WHEN credit='promo_expense' THEN -cents ELSE 0 END) AS cost,
         sum(CASE WHEN debit='commission' THEN cents WHEN credit='commission' THEN -cents ELSE 0 END) AS commission,
         sum(CASE WHEN debit IN ('stripe_clearance','alipay_clearance','epay_clearance','usdt_clearance') THEN cents ELSE 0 END) AS topups,
         sum(CASE WHEN (debit,credit) IN (('stripe_refund_pending','stripe_clearance'),

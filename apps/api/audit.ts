@@ -8,7 +8,7 @@ export function installAudit(app: Hono<{ Variables: { actor: Actor } }>, db: Pos
   app.use('/api/*', async (c, next) => {
     const actor = c.get('actor');
     await next();
-    if (actor?.role === 'admin' && c.req.method === 'GET' && c.res.ok) {
+    if ((actor?.role === 'admin' || actor?.duty) && c.req.method === 'GET' && c.res.ok) {
       const section = c.req.path.split('/')[2];
       if (/^[a-z-]{1,40}$/.test(section)) await recordAccess(db, actor, section);
     }

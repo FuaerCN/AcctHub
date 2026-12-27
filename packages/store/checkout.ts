@@ -1,0 +1,150 @@
+import { sql } from 'drizzle-orm';
+import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
+import type { BuyCommand } from '../contracts/store.ts';
+import { Conflict } from './conflict.ts';
+import { captureForm } from './forms.ts';
+import { checkLimit } from './fulfillment.ts';
+import type { Actor } from './index.ts';
+import { resolveSale } from './promotions.ts';
+
+type Hold = {
+  tenant: string;
+  buyer: string;
+  request_id: string;
+  sku: string;
+  coupon: string | null;
+  price: string;
+  promo_cents: string;
+  cost: string;
+  discount: string;
+  retail: string | null;
+  title: string;
+  kind: 'card' | 'license';
+  warranty_days: number;
+  state: string;
+  instant: boolean;
+  elapsed: boolean;
+};
+export function lockRequest(db: Db, { tenant, buyer }: Actor, id: string) {
+  return db.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify([tenant, buyer, id])},0))`
+  );
+}
+export async function lockedCheckout(tx: Db, { tenant, buyer }: Actor, input: BuyCommand) {
+  const [hold] =
+    await tx.execute<Hold>(sql`select tenant,buyer,request_id,sku,title,kind,list_price::text as retail,price::text,cost::text,discount::text,
+    promo_cents::text,instant,warranty_days,coupon,state,expires_at<=clock_timestamp() as elapsed
+    from checkouts where tenant=${tenant} and buyer=${buyer} and request_id=${input.requestId} for update`);
+  if (!hold) return;
+  if (
+    hold.instant !== (input.instant ?? false) ||
+    hold.sku !== input.sku ||
+    hold.price !== input.expectedCents ||
+    hold.coupon !== (input.coupon ?? null) ||
+    hold.promo_cents !== (input.promoCents ?? '0')
+  )
+    throw new Conflict('REQUEST_CHANGED');
+  if (hold.state !== 'pending' || hold.elapsed) throw new Conflict('ORDER_FINAL');
+  if (input.form) await captureForm(tx, { tenant, buyer }, input, true);
+  return hold;
+}
+export async function currentCheckout(tx: Db, { tenant, buyer }: Actor) {
+  const [row] =
+    await tx.execute(sql`select request_id as "requestId",sku,title,kind,list_price::text as retail,discount::text,price::text as "expectedCents",
+    instant,coupon,nullif(promo_cents,0)::text as "promoCents",warranty_days as "warrantyDays",expires_at as "expiresAt"
+    from checkouts where tenant=${tenant} and buyer=${buyer} and state='pending' and expires_at>clock_timestamp()`);
+  return row ?? null;
+}
+
+type Pending = Pick<Hold, 'tenant' | 'buyer' | 'request_id' | 'sku' | 'coupon'>;
+async function release(tx: Db, h: Pending, state: 'cancelled' | 'expired') {
+  const { tenant, buyer, sku, coupon } = h;
+  await tx.execute(
+    sql`update offers set available=available+1,version=version+1 where tenant=${tenant} and sku=${sku}`
+  );
+  if (coupon)
+    await tx.execute(sql`update coupons set remaining=remaining+1 where tenant=${tenant} and code=${coupon}`);
+  await tx.execute(
+    sql`update checkouts set state=${state},closed_at=clock_timestamp() where tenant=${tenant} and buyer=${buyer} and request_id=${h.request_id}`
+  );
+}
+export async function cancelCheckout(db: Db, { tenant, buyer }: Actor, id: string) {
+  return db.transaction(async (tx) => {
+    const [row] = await tx.execute<Pending & { state: string }>(
+      sql`select tenant,buyer,request_id,sku,coupon,state from checkouts where tenant=${tenant} and buyer=${buyer} and request_id=${id} for update`
+    );
+    if (!row) return false;
+    if (row.state === 'paid') throw new Conflict('ORDER_FINAL');
+    if (row.state === 'pending') await release(tx, row, 'cancelled');
+    return true;
+  });
+}
+export async function expireCheckouts(db: Db) {
+  // 每次只持有一笔预留的锁，避免不同租户和商品之间的交叉等待。
+  for (let i = 0; i < 100; i++) {
+    const found = await db.transaction(async (tx) => {
+      const [row] = await tx.execute<Pending>(
+        sql`select tenant,buyer,request_id,sku,coupon from checkouts where state='pending' and expires_at<=clock_timestamp() order by expires_at limit 1 for update skip locked`
+      );
+      if (!row) return false;
+      await release(tx, row, 'expired');
+      return true;
+    });
+    if (!found) break;
+  }
+}
+
+export async function openCheckout(db: Db, actor: Actor, input: BuyCommand) {
+  const { tenant, buyer } = actor;
+  return db.transaction(async (tx) => {
+    await lockRequest(tx, actor, input.requestId);
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`checkout:${tenant}:${buyer}`},0))`);
+    if (await lockedCheckout(tx, actor, input)) {
+      return currentCheckout(tx, actor);
+    }
+    if (
+      (
+        await tx.execute(
+          sql`select 1 from purchases where tenant=${tenant} and buyer=${buyer} and request_id=${input.requestId}`
+        )
+      ).length
+    )
+      throw new Conflict('ORDER_FINAL');
+    const [open] = await tx.execute<Pending & { elapsed: boolean }>(
+      sql`select tenant,buyer,request_id,sku,coupon,expires_at<=clock_timestamp() as elapsed from checkouts where tenant=${tenant} and buyer=${buyer} and state='pending' for update`
+    );
+    if (open) {
+      if (!open.elapsed) throw new Conflict('CONFLICT');
+      await release(tx, open, 'expired');
+    }
+    await checkLimit(tx, tenant, 'reserve');
+    const [item] = await tx.execute<{
+      price: string;
+      retail: string;
+      cost: string;
+      title: string;
+      kind: string;
+      instant: boolean;
+      warranty_days: number;
+    }>(sql`select title,kind,instant,warranty_days,cost::text,price::text as retail,retail_price(tenant,${buyer},price,cost,member_bps)::text as price
+      from offers where tenant=${tenant} and sku=${input.sku} and published and not restricted and available>0 for update`);
+    if (!item) throw new Conflict('SOLD_OUT');
+    if (item.instant !== (input.instant ?? false)) throw new Conflict('STALE');
+    if (item.kind === 'card') {
+      const [stock] =
+        await tx.execute(sql`select exists(select 1 from sellable_cards where tenant=${tenant} and sku=${input.sku}
+        and (expires_at is null or expires_at>clock_timestamp()+interval '15 minutes')
+        offset (select count(*) from checkouts where tenant=${tenant} and sku=${input.sku} and state='pending') limit 1) as ready`);
+      if (!stock.ready) throw new Conflict('SOLD_OUT');
+    }
+    const { price, discount } = await resolveSale(tx, actor, item, input, 'purchase');
+    if (price !== input.expectedCents) throw new Conflict('PRICE_CHANGED');
+    await captureForm(tx, actor, input, false);
+    await tx.execute(sql`insert into checkouts(instant,list_price,tenant,buyer,request_id,sku,title,kind,price,cost,discount,coupon,promo_cents,warranty_days)
+      values(${item.instant},${item.retail},${tenant},${buyer},${input.requestId},${input.sku},${item.title},${item.kind},${price},${item.cost},${discount},${input.coupon ?? null},${input.promoCents ?? '0'},${item.warranty_days})`);
+    await tx.execute(
+      sql`update offers set available=available-1,version=version+1 where tenant=${tenant} and sku=${input.sku}`
+    );
+    return currentCheckout(tx, actor);
+  });
+}

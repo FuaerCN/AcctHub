@@ -6,7 +6,14 @@ export async function assertCardKeys(db: Db, tenant: string) {
   using keys = cardKeys();
   await activeKeys(db, tenant, keys);
 }
-export async function addCards(db: Db, tenant: string, sku: string, codes: string[]) {
+export type BatchSource = { actor?: string; source?: string; expiresAt?: string; upstreamRequest?: string };
+export async function addCards(
+  db: Db,
+  tenant: string,
+  sku: string,
+  codes: string[],
+  batch: BatchSource = {}
+) {
   if (!codes.length || new Set(codes).size !== codes.length) return false;
   return db.transaction(async (tx) => {
     await lockCards(tx, tenant);
@@ -20,22 +27,27 @@ export async function addCards(db: Db, tenant: string, sku: string, codes: strin
       )}) limit 1`
     );
     if (exists) return false;
+    const [created] = await tx.execute<{ id: string }>(sql`
+      insert into inventory_batches(tenant,sku,source,actor,quantity,unit_cost,expires_at,upstream_request)
+      select tenant,sku,${batch.source ?? ''},${batch.actor ?? null},${codes.length},cost,${batch.expiresAt ?? null},${batch.upstreamRequest ?? null}
+      from offers where tenant=${tenant} and sku=${sku} returning id`);
+    if (!created) throw new Conflict('NOT_FOUND');
     const key = secret(keys, version);
     const values = codes.map(
       (code) =>
-        sql`(${tenant},${sku},${fingerprint(key, tenant, code)},${seal(key, tenant, sku, code)},${version})`
+        sql`(${tenant},${sku},${fingerprint(key, tenant, code)},${seal(key, tenant, sku, code)},${version},${created.id})`
     );
     await tx.execute(
-      sql`insert into stock_cards(tenant,sku,fingerprint,sealed,key_version) values ${sql.join(values, sql`,`)}`
+      sql`insert into stock_cards(tenant,sku,fingerprint,sealed,key_version,batch_id) values ${sql.join(values, sql`,`)}`
     );
     return true;
   });
 }
 export async function reserveCard(db: Db, tenant: string, sku: string, id: string, selection?: string) {
   const result = await db.execute(sql`update stock_cards set order_id=${id} where id=(
- select id from stock_cards where tenant=${tenant} and sku=${sku} and order_id is null and corrupted_at is null and (${selection ?? null}::bigint is null or id=${selection ?? null}::bigint) order by id limit 1 for update
+ select id from sellable_cards where tenant=${tenant} and sku=${sku} and (${selection ?? null}::bigint is null or id=${selection ?? null}::bigint) order by expires_at nulls last,id limit 1
  ) returning id`);
-  if (!result.length && selection) throw new Conflict('SOLD_OUT');
+  if (!result.length) throw new Conflict('SOLD_OUT');
   if (result.length !== 1) throw new Error('卡密与可售库存不一致');
 }
 export async function reveal(

@@ -1,9 +1,12 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, RefreshCw, Ticket } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
+import { checkout, pricePreview, type priceSnapshot } from '../../packages/contracts/store';
 import { formatCny, MAX_CENTS } from '../../packages/money';
+import Assets, { Favorite } from './Assets';
 import { Articles, StockAlert } from './Content';
+import { type FormHandle, PurchaseForm } from './Forms';
 import { FxPrice } from './Fx';
 import { post, type Text } from './fields';
 import { Group } from './Group';
@@ -11,13 +14,63 @@ import { Card, Redeem } from './manage';
 import { type Action, pendingOrder, snapshot } from './order-intent';
 import { History } from './orders';
 import { Pricing } from './Pricing';
-import { FilterOffers, useStorefront } from './PublicShop';
+import { FilterOffers, useStorefront, useStoreIntent } from './PublicShop';
 import { Term } from './Seats';
+import { supplyLabels } from './SupplyText';
 import { api, issue, useShop } from './shop';
 import { Topup } from './Topup';
 import { Usdt } from './Usdt';
 
 const price = (cents: string) => `¥${formatCny(BigInt(cents))}`;
+
+const sources = {
+  retail: ['原价', '原價', 'List price', '通常価格', '정가'],
+  member: ['会员优惠', '會員優惠', 'Member savings', '会員割引', '회원 할인'],
+  group: ['拼团', '拼團', 'Group deal', '共同購入', '공동 구매'],
+  bundle: ['套装', '組合', 'Bundle', 'セット', '세트'],
+  flash: ['限时特价', '限時特價', 'Flash sale', 'タイムセール', '한정 특가'],
+  pick: ['选号加价', '選號加價', 'Selection premium', '指定料金', '선택 추가금'],
+  bulk: ['阶梯价', '階梯價', 'Volume pricing', '数量割引', '수량 할인'],
+  secret: ['专属价', '專屬價', 'Private price', '限定価格', '전용 가격'],
+  reseller: ['分销价', '分銷價', 'Reseller price', '卸価格', '리셀러 가격'],
+};
+function PriceLines({
+  lang,
+  t,
+  net,
+  info,
+}: {
+  lang: string;
+  t: Text;
+  net: string;
+  info: z.infer<typeof priceSnapshot>;
+}) {
+  const i = Math.max(['zh-CN', 'zh-TW', 'en', 'ja', 'ko'].indexOf(lang), 0);
+  const saving = BigInt(info.retail) + BigInt(info.premium) - BigInt(net) - BigInt(info.discount);
+  if (info.kind === 'retail' && info.discount === '0') return null;
+  return (
+    <small>
+      {sources.retail[i]} {price(info.retail)}
+      {info.kind !== 'retail' && (
+        <>
+          {' '}
+          · {sources[info.kind][i]}{' '}
+          {saving > 0n
+            ? `−${price(String(saving))}`
+            : info.premium !== '0'
+              ? `+${price(info.premium)}`
+              : price(net)}
+        </>
+      )}
+      {info.discount !== '0' && (
+        <>
+          {' '}
+          · {t.coupon} −{price(info.discount)}
+        </>
+      )}
+    </small>
+  );
+}
 function License({ id, t }: { id: string; t: Text }) {
   const [status, setStatus] = useState<'copy' | 'copied' | 'manual'>('copy');
   return (
@@ -60,10 +113,53 @@ export default function Shop({
   const { store, action, refresh } = useShop(session, pendingKey);
   const site = useStorefront(slug);
   const [cmd, setCmd] = useState<Action | undefined>(() => pendingOrder(pendingKey));
-  const draftKey = JSON.stringify(['accthub.checkout', slug, email]);
-  const [draft, setDraft] = useState(() => pendingOrder(draftKey));
+  const held = store.data?.checkout;
+  const draft: Action | undefined = held
+    ? {
+        kind: 'buy',
+        requestId: held.requestId,
+        item: {
+          title: held.title,
+          instant: held.instant,
+          warrantyDays: held.warrantyDays,
+          kind: held.kind,
+          sku: held.sku,
+          price: String(BigInt(held.expectedCents) + BigInt(held.discount)),
+          retail: held.retail ?? undefined,
+          available: 0,
+        },
+        expectedCents: held.expectedCents,
+        coupon: held.coupon ?? undefined,
+        promoCents: held.promoCents ?? undefined,
+      }
+    : undefined;
+  const resuming = cmd?.kind === 'buy' && cmd.requestId === held?.requestId;
+  const reserve = useMutation({
+    mutationFn: (request: Action) => api(checkout, session, '/checkout', post(snapshot(request).body)),
+    onSuccess: async () => {
+      await refresh();
+      dialog.current?.close();
+      document.getElementById('funding')?.scrollIntoView({ block: 'center' });
+    },
+    onError: () => {
+      void refresh();
+    },
+  });
+  const cancel = useMutation({
+    mutationFn: (id: string) =>
+      api(z.object({ ok: z.literal(true) }), session, `/checkout/${id}/cancel`, post({})),
+    onSettled: () => refresh(),
+  });
+  const refetch = store.refetch;
+  useEffect(() => {
+    if (!held) return;
+    const timer = setTimeout(
+      () => void refetch(),
+      Math.max(1000, held.expiresAt.getTime() - Date.now() + 500)
+    );
+    return () => clearTimeout(timer);
+  }, [held, refetch]);
   const [latest, setLatest] = useState('');
-  const [storageError, setStorageError] = useState(false);
   const [feedback, setFeedback] = useState('');
   useEffect(() => {
     if (!feedback) return;
@@ -73,16 +169,16 @@ export default function Shop({
   }, [feedback, action.data]);
   const dialog = useRef<HTMLDialogElement>(null);
   const { data } = store;
+  useStoreIntent(slug, active && !!data, data?.offers);
   const pending =
     !action.isPending &&
     (pendingOrder(pendingKey) ??
       (action.error && issue(action.error) === 'INTERNAL' ? action.variables : undefined));
   const unknown = Boolean(pending);
-  const blocked = Boolean(unknown || action.isPending);
+  const blocked = Boolean(unknown || action.isPending || reserve.isPending || cancel.isPending);
   const [coupon, setCoupon] = useState(cmd?.kind === 'buy' ? (cmd.coupon ?? '') : '');
   const check = useMutation({
-    mutationFn: (input: { sku: string; coupon: string }) =>
-      api(z.object({ price: z.string().regex(/^[0-9]{1,18}$/) }), session, '/quote', post(input)),
+    mutationFn: (input: { sku: string; coupon: string }) => api(pricePreview, session, '/quote', post(input)),
   });
   const applied =
     cmd?.kind === 'buy' && cmd.coupon
@@ -95,7 +191,7 @@ export default function Shop({
   const selected = cmd?.kind === 'buy' ? cmd : undefined;
   const quote = useQuery({
     queryKey: ['credit-quote', selected?.requestId, applied, coupon.trim()],
-    enabled: Boolean(selected && !admin && !blocked && !needsQuote && !selected.promoCents),
+    enabled: Boolean(selected && !resuming && !admin && !blocked && !needsQuote && !selected.promoCents),
     retry: false,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
@@ -112,6 +208,13 @@ export default function Shop({
   const maxCredit = quote.data?.price === due ? quote.data.maximum : '0';
   const promoCents = selected?.promoCents ?? (redeem || undefined);
   const cash = (BigInt(due) - BigInt(promoCents ?? '0')).toString();
+  const client = useQueryClient();
+  const online =
+    ['epay', 'alipay', 'topups'].some(
+      (key) =>
+        (key !== 'topups' || BigInt(cash) >= 500n) &&
+        client.getQueryData<{ enabled: boolean }>([key])?.enabled
+    ) || !!client.getQueryData<{ networks: unknown[] }>(['usdt'])?.networks.length;
   function gap(value: string) {
     return BigInt(value) - BigInt(data?.balance ?? '0');
   }
@@ -123,18 +226,14 @@ export default function Shop({
   const estimate =
     data && !unknown && !action.isPending && !needsQuote && shortfall <= 0n && cmd && cmd.kind !== 'claim'
       ? BigInt(data.balance) +
-        (cmd.kind === 'buy' ? -BigInt(cash) : BigInt(cmd.item.price) - BigInt(cmd.item.promoCents ?? '0'))
+        (cmd.kind === 'buy'
+          ? -BigInt(cash)
+          : BigInt(cmd.item.price) -
+            BigInt(cmd.item.promoCents ?? '0') -
+            BigInt(cmd.item.external?.cents ?? '0'))
       : null;
-  function clearDraft() {
-    setDraft(undefined);
-    try {
-      sessionStorage.removeItem(draftKey);
-    } catch {
-      setStorageError(true);
-    }
-  }
   function ask(next: Action) {
-    setStorageError(false);
+    reserve.reset();
     setFeedback('');
     setRedeem('');
     setCoupon(next.kind === 'buy' ? (next.coupon ?? '') : '');
@@ -143,35 +242,37 @@ export default function Shop({
     setCmd(next);
     dialog.current?.showModal();
   }
-  function submit() {
-    if (!cmd || action.isPending || needsQuote) return;
+  const form = useRef<FormHandle>(null);
+  const [full, setFull] = useState(false);
+  const heldDue = held ? BigInt(held.expectedCents) - BigInt(held.promoCents ?? 0) : 0n;
+  const target = held
+    ? { id: held.requestId, cents: String(full || remainder <= 0n ? heldDue : remainder) }
+    : undefined;
+  function submit(external = false) {
+    if (!cmd || action.isPending || reserve.isPending || needsQuote) return;
+    const answers =
+      cmd.kind === 'buy' && cmd.item.hasForm && !resuming && !unknown ? form.current?.capture() : undefined;
+    if (answers === false) return;
     const submitted =
       pending ||
       (cmd.kind === 'buy'
         ? {
             ...cmd,
+            form: answers,
             promoCents,
             coupon: coupon.trim().toUpperCase() || undefined,
             expectedCents: due,
           }
         : cmd);
-    if (cmd.kind === 'buy' && shortfall > 0n) {
-      try {
-        sessionStorage.setItem(draftKey, snapshot(submitted).saved);
-      } catch {
-        setStorageError(true);
-        return;
-      }
-      setDraft(pendingOrder(draftKey));
-      dialog.current?.close();
-      document.getElementById('funding')?.scrollIntoView({ block: 'center' });
+    if (cmd.kind === 'buy' && (shortfall > 0n || external)) {
+      setFull(external);
+      reserve.mutate(submitted);
       return;
     }
     setCmd(submitted);
     action.mutate(submitted, {
       onSuccess: (order) => {
         if (submitted.kind === 'buy') {
-          if (draft?.kind === 'buy' && draft.item.sku === submitted.item.sku) clearDraft();
           setLatest(order.id);
         }
         dialog.current?.close();
@@ -179,13 +280,6 @@ export default function Shop({
       },
       onError: (error) => {
         if (issue(error) === 'INTERNAL' || pendingOrder(pendingKey)) return;
-        if (
-          submitted.kind === 'buy' &&
-          draft?.kind === 'buy' &&
-          draft.requestId === submitted.requestId &&
-          issue(error) !== 'STORAGE'
-        )
-          clearDraft();
         dialog.current?.close();
         setFeedback('order-error');
       },
@@ -241,6 +335,7 @@ export default function Shop({
           </section>
           {site.data?.paused && <p role="alert">{t.PAUSED}</p>}
           <div id="funding">
+            {cancel.error && <p role="alert">{t[issue(cancel.error)]}</p>}
             {draft?.kind === 'buy' && !unknown && (
               <article>
                 <h2>
@@ -251,7 +346,10 @@ export default function Shop({
                     ).toString()
                   )}
                 </h2>
-                <p>{t.fundNote}</p>
+                <p>
+                  {t.fundNote}{' '}
+                  <time dateTime={held?.expiresAt.toISOString()}>{held?.expiresAt.toLocaleString(lang)}</time>
+                </p>
                 {remainder > 0n ? (
                   <strong>
                     {t.shortfall} · {price(remainder.toString())}
@@ -266,20 +364,38 @@ export default function Shop({
                     {t.continueBuy}
                   </button>
                 )}
-                <button type="button" className="plain" onClick={clearDraft}>
+                <button
+                  type="button"
+                  className="plain"
+                  disabled={blocked}
+                  onClick={() => cancel.mutate(draft.requestId)}
+                >
                   {t.cancel}
                 </button>
               </article>
             )}
           </div>
           <Redeem t={t} session={session} />
+          {held && remainder > 0n && remainder < heldDue && (
+            <label>
+              <input type="checkbox" checked={!full} onChange={(e) => setFull(!e.target.checked)} />
+              {t.wallet} · {price(data.balance)}
+            </label>
+          )}
           <Topup
+            key={target ? `${target.id}-${target.cents}` : 'wallet'}
             t={t}
             session={session}
             lang={lang}
-            shortfall={remainder > 0n && remainder <= 99999999n ? remainder : undefined}
+            target={target}
           />
-          <Usdt t={t} session={session} lang={lang} />
+          <Usdt
+            key={target ? `${target.id}-${target.cents}` : 'usdt'}
+            t={t}
+            session={session}
+            lang={lang}
+            target={target}
+          />
           {!admin && active && (
             <>
               <Pricing t={t} session={session} admin={false} lang={lang} />
@@ -287,16 +403,30 @@ export default function Shop({
             </>
           )}
           <Articles slug={slug} />
-          <h2>{t.offers}</h2>
+          <h2 tabIndex={-1} id="offers-title">
+            {t.offers}
+          </h2>
+          <Assets
+            admin={admin}
+            t={t}
+            session={session}
+            lang={lang}
+            onBuy={(item) => ask({ kind: 'buy', item, requestId: crypto.randomUUID() })}
+          />
           <FilterOffers items={data.offers} t={t}>
             {(items) => (
               <section className="grid">
                 {items.map((item) => (
-                  <article key={item.sku}>
+                  <article key={item.sku} id={`offer-${item.sku}`} tabIndex={-1}>
                     <Ticket />
                     <h3>{item.title}</h3>
                     {item.options}
+                    <Favorite session={session} lang={lang} t={t} sku={item.sku} />
                     <Term days={item.serviceDays} />
+                    <small>
+                      {supplyLabels(lang)(item.instant ? 'instant' : 'manual')} ·{' '}
+                      {supplyLabels(lang)('warranty')} {item.warrantyDays}
+                    </small>
                     {item.category && <small>{item.category}</small>}
                     {item.description && (
                       <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.description}</p>
@@ -353,6 +483,23 @@ export default function Shop({
                     · {item.group_id && t.groups}{' '}
                     {item.reviewPending && item.state === 'reserved' ? t.reviewLabel : t[item.state]}
                   </small>
+                  {item.pricing && <PriceLines lang={lang} t={t} info={item.pricing} net={item.price} />}
+                  {item.createdAt && (
+                    <small>
+                      {new Date(item.createdAt).toLocaleString(lang)}
+                      {item.finishedAt && <> → {new Date(item.finishedAt).toLocaleString(lang)}</>}
+                    </small>
+                  )}
+                  {item.external && (
+                    <small>
+                      {item.external.provider} {price(item.external.cents)} · {t.wallet}{' '}
+                      {price(
+                        String(
+                          BigInt(item.price) - BigInt(item.promoCents ?? '0') - BigInt(item.external.cents)
+                        )
+                      )}
+                    </small>
+                  )}
                   <code>{item.id}</code>
                   {item.group_id && ['forming', 'reserved'].includes(item.state) && (
                     <small>{t.groupHint}</small>
@@ -410,6 +557,16 @@ export default function Shop({
             )}
             {cmd.kind === 'buy' ? (
               <>
+                {cmd.item.hasForm && !resuming && !unknown && (
+                  <PurchaseForm
+                    key={cmd.requestId}
+                    ref={form}
+                    sku={cmd.item.sku}
+                    t={t}
+                    session={session}
+                    lang={lang}
+                  />
+                )}
                 <form
                   className="inline"
                   onSubmit={(e) => {
@@ -420,7 +577,7 @@ export default function Shop({
                   <input
                     name="coupon"
                     value={coupon}
-                    disabled={blocked || check.isPending || !!cmd.coupon || !!cmd.promoCents}
+                    disabled={resuming || blocked || check.isPending || !!cmd.coupon || !!cmd.promoCents}
                     aria-label={t.coupon}
                     placeholder={t.couponHint}
                     maxLength={32}
@@ -435,7 +592,12 @@ export default function Shop({
                     type="submit"
                     className="plain"
                     disabled={
-                      !coupon.trim() || check.isPending || blocked || !!cmd.coupon || !!cmd.promoCents
+                      !coupon.trim() ||
+                      check.isPending ||
+                      resuming ||
+                      blocked ||
+                      !!cmd.coupon ||
+                      !!cmd.promoCents
                     }
                   >
                     {t.apply}
@@ -459,8 +621,26 @@ export default function Shop({
                   )
                 )}
                 {check.error && <p role="alert">{t[issue(check.error)]}</p>}
+                {applied && !cmd.coupon && check.data ? (
+                  <PriceLines t={t} lang={lang} net={due} info={check.data.pricing} />
+                ) : (
+                  cmd.item.retail && (
+                    <PriceLines
+                      t={t}
+                      lang={lang}
+                      net={due}
+                      info={{
+                        kind: cmd.item.retail === cmd.item.price ? 'retail' : 'member',
+                        retail: cmd.item.retail,
+                        premium: '0',
+                        discount: String(BigInt(cmd.item.price) - BigInt(due)),
+                      }}
+                    />
+                  )
+                )}
                 <b>
-                  {t.totalDue} {applied && !cmd.coupon && <del>{price(cmd.item.price)}</del>} {price(cash)}
+                  {t.totalDue} {price(cash)}
+                  {cmd.item.instant && <p>{supplyLabels(lang)('instant')}</p>}
                 </b>
               </>
             ) : (
@@ -479,10 +659,12 @@ export default function Shop({
                 {t.afterBalance} · {price(estimate.toString())}
               </p>
             )}
-            {storageError && <p role="alert">{t.STORAGE}</p>}
+            {reserve.error && <p role="alert">{t[issue(reserve.error)]}</p>}
             <p>
               {cmd.kind === 'buy'
-                ? t.purchaseNote
+                ? cmd.item.instant
+                  ? null
+                  : t.purchaseNote
                 : cmd.kind === 'claim'
                   ? cmd.item.kind === 'card'
                     ? t.cardNote
@@ -501,19 +683,32 @@ export default function Shop({
               <button
                 type="button"
                 className="plain"
-                disabled={action.isPending}
+                disabled={action.isPending || reserve.isPending}
                 onClick={() => dialog.current?.close()}
               >
                 {unknown ? t.hide : t.cancel}
               </button>
+              {cmd.kind === 'buy' && !unknown && !held && online && shortfall <= 0n && (
+                <button
+                  type="button"
+                  className="plain"
+                  disabled={blocked || needsQuote || site.data?.paused}
+                  onClick={() => submit(true)}
+                >
+                  {t.onlinePay}
+                </button>
+              )}
               <button
                 type="button"
                 disabled={
-                  action.isPending || needsQuote || (!unknown && cmd.kind === 'buy' && site.data?.paused)
+                  action.isPending ||
+                  reserve.isPending ||
+                  needsQuote ||
+                  (!unknown && cmd.kind === 'buy' && site.data?.paused)
                 }
-                onClick={submit}
+                onClick={() => submit()}
               >
-                {action.isPending
+                {action.isPending || reserve.isPending
                   ? t.busy
                   : shortfall > 0n
                     ? t.fund

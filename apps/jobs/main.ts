@@ -14,11 +14,15 @@ import { dueTenants, processNext } from '../../packages/jobs/timeline.ts';
 import { verifyDataKeys } from '../../packages/keys/index.ts';
 import { queueAlerts } from '../../packages/mail/alerts.ts';
 import { drainMail } from '../../packages/mail/index.ts';
+import { dispatchPrices } from '../../packages/operations/notifications.ts';
 import { gateways } from '../../packages/payments/index.ts';
 import { recoverTopups } from '../../packages/payments/recover.ts';
 import { channelGateways, recoverChannelReturns } from '../../packages/returns/channels.ts';
 import { recoverReturns } from '../../packages/returns/index.ts';
 import { dispatchExpiry } from '../../packages/seats/index.ts';
+import { expireCheckouts } from '../../packages/store/checkout.ts';
+import { purgeForms } from '../../packages/store/forms.ts';
+import { expireBatches } from '../../packages/store/supply.ts';
 import { pollUsdt } from '../../packages/usdt/poll.ts';
 
 const url = process.env.DATABASE_URL;
@@ -39,6 +43,10 @@ const controller = new AbortController();
 const providers = gateways();
 const channels = channelGateways();
 const loops = [
+  schedule('prices', 30000, controller.signal, () => dispatchPrices(db)),
+  schedule('forms', 600000, controller.signal, () => purgeForms(db)),
+  schedule('batch-expiry', 60000, controller.signal, () => expireBatches(db)),
+  schedule('checkouts', 10000, controller.signal, () => expireCheckouts(db)),
   schedule('payouts', 60000, controller.signal, () => reconcilePayouts(db)),
   schedule('statements', 3600000, controller.signal, () => pullStatements(db)),
   schedule('usdt', 30000, controller.signal, () => pollUsdt(db)),

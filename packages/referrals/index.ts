@@ -1,9 +1,8 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-import { creditCap } from '../finance/credits.ts';
 import { FinanceConflict, relate } from '../finance/index.ts';
 import { Conflict } from '../store/conflict.ts';
-import { priceWithCoupon } from '../store/promotions.ts';
+import { previewSale } from '../store/promotions.ts';
 
 type Db = PostgresJsDatabase;
 type Subject = { tenant: string; buyer: string };
@@ -79,14 +78,7 @@ export async function preview(db: Db, actor: Subject, sku: string, coupon?: stri
   const { tenant, buyer } = actor;
   return db.transaction(
     async (tx) => {
-      const [offer] = await tx.execute<{
-        price: string;
-        cost: string;
-      }>(sql`SELECT retail_price(tenant,${buyer},price,cost,member_bps)::text AS price,cost::text FROM offers
- WHERE tenant=${tenant} AND sku=${sku} AND published AND NOT restricted AND available>0`);
-      if (!offer) throw new Conflict('SOLD_OUT');
-      const price = coupon ? await priceWithCoupon(tx, actor, sku, coupon) : offer.price;
-      const cap = creditCap(BigInt(price), BigInt(offer.cost));
+      const { price, cap } = await previewSale(tx, actor, sku, coupon);
       const net = await credits(tx, tenant, buyer);
       if (net <= 0n || cap === 0n) return { price, maximum: '0' };
       return { price, maximum: net < cap ? net.toString() : cap.toString() };

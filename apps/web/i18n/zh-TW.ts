@@ -1,7 +1,7 @@
 export default {
   reviewLabel: '待審核',
   clearSearch: '清除搜尋',
-  refundWallet: '退回錢包',
+  refundWallet: '退款總額（外部款在售後審核）',
   afterBalance: '預計錢包餘額',
   orderNumber: '訂單編號',
   STORAGE: '無法在此分頁儲存操作，尚未送出請求。請檢查瀏覽器儲存設定。',
@@ -145,9 +145,11 @@ export default {
   resumeTrading: '恢復交易',
   tradeReason: '操作原因',
   shortfall: '尚需儲值',
-  fund: '前往儲值',
+  fund: '保留庫存並補款',
   continueBuy: '繼續購買',
-  fundNote: '儲值不會保留庫存或自動下單。入帳後請確認購買，售罄時餘額保留於錢包。',
+  onlinePay: '線上付款',
+  fundNote:
+    '鎖價留貨 15 分鐘。透過本單付款後自動購買，兌換餘額後請繼續購買。逾期或重複入款可在售後查看，請勿重複付款。',
   PAUSED: '暫停期間停止新訂單、上游採購、提領申請及核准。既有訂單仍可領取或按條件退款。',
   STALE: '內容已變更，請重新整理。',
   DUPLICATE: '序號或優惠碼已存在。',

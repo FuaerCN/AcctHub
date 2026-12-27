@@ -38,6 +38,7 @@ export function finance(db: Db, actor: { tenant: string; buyer: string; role?: s
         -(await balance(tx, tenant, 'cost_of_sales')) -
         (await balance(tx, tenant, 'voucher_expense')) -
         (await balance(tx, tenant, 'warranty_cost')) -
+        (await balance(tx, tenant, 'service_cost')) -
         (await balance(tx, tenant, 'promo_expense'));
       const commission = -(await balance(tx, tenant, 'commission'));
       const issues = (await inspect(tx, tenant)).count;

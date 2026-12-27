@@ -2,16 +2,18 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowRight, Ticket } from 'lucide-react';
 import { useState } from 'react';
 import { z } from 'zod';
+import { duty } from '../../packages/contracts/staff.ts';
 import { Notice, type Props, post, type Text } from './fields';
 import { Guest } from './Guest';
 import { Mail } from './Mail';
 import { Oidc } from './Oidc';
-import { PublicShop } from './PublicShop';
+import { PublicShop, targetStore } from './PublicShop';
 import { referralText } from './referralText';
 import { Code, Security, useSecurity } from './Security';
 import { api } from './shop';
 
 const person = z.object({
+  duty: duty.optional(),
   guest: z.boolean().optional(),
   email: z.string(),
   slug: z.string(),
@@ -47,6 +49,12 @@ export function Access({
     queryFn: ({ signal }) => api(z.object({ slug: z.string().nullable() }), '', '/site', { signal }),
   });
   const slug = host.data?.slug ?? chosen;
+  const [selection, select] = useState<{ slug: string; sku: string; title: string }>();
+  const item = selection?.slug === slug ? selection : undefined;
+  function proceed(token: string, recover = false) {
+    if (recover || item) targetStore(slug, recover ? undefined : item?.sku);
+    enter(token);
+  }
   const [invite, setInvite] = useState(() => new URLSearchParams(location.search).get('invite'));
   const [mode, setMode] = useState<'login' | 'register'>(invite ? 'register' : 'login');
   const [challenge, setChallenge] = useState(false);
@@ -64,7 +72,7 @@ export function Access({
         const url = new URL(location.href);
         url.searchParams.delete('invite');
         history.replaceState(history.state, '', url);
-        enter(data.token);
+        proceed(data.token);
       } else setChallenge(true);
     },
   });
@@ -74,7 +82,17 @@ export function Access({
         <Ticket size={42} />
         <h1>{t.market}</h1>
         <p>{t.marketIntro}</p>
-        {host.data && <PublicShop key={slug} slug={slug} t={t} />}
+        {host.data && (
+          <PublicShop
+            key={slug}
+            slug={slug}
+            t={t}
+            select={({ sku, title }) => {
+              select({ slug, sku, title });
+              document.getElementById('access-email')?.focus();
+            }}
+          />
+        )}
       </section>
       <form
         onSubmit={(e) => {
@@ -82,6 +100,14 @@ export function Access({
           login.mutate(new FormData(e.currentTarget));
         }}
       >
+        {item && (
+          <div role="status" style={{ overflowWrap: 'anywhere' }}>
+            {t.buy} · {item.title} · {item.sku}
+            <button className="plain" type="button" onClick={() => select(undefined)}>
+              {t.cancel}
+            </button>
+          </div>
+        )}
         <div className="switch">
           {(['login', 'register'] as const).map((key) => (
             <button
@@ -124,7 +150,7 @@ export function Access({
         </label>
         <label>
           {t.email}
-          <input required type="email" name="email" autoComplete="username" />
+          <input id="access-email" required type="email" name="email" autoComplete="username" />
         </label>
         <label>
           {t.password}
@@ -150,10 +176,10 @@ export function Access({
           <ArrowRight size={17} />
         </button>
       </form>
+      {host.data && mode === 'login' && <Guest key={slug} slug={slug} lang={lang} t={t} enter={proceed} />}
       {mode === 'login' && host.data && <Mail key={`mail:${slug}`} t={t} slug={slug} lang={lang} />}
-      {host.data && mode === 'login' && <Guest key={slug} slug={slug} lang={lang} t={t} enter={enter} />}
       {mode === 'login' && host.data && (
-        <Oidc key={`oidc:${slug}`} slug={slug} lang={lang} t={t} enter={enter} />
+        <Oidc key={`oidc:${slug}`} slug={slug} lang={lang} t={t} enter={proceed} />
       )}
     </main>
   );

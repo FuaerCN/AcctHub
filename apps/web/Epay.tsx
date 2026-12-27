@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { formatCny } from '../../packages/money';
 import { Amount, amount, type Props, post } from './fields';
 import { api, issue } from './shop';
+import { type PaymentTarget, paymentRequest } from './tender';
 
 const labels = {
   'zh-CN': ['易支付充值', '支付方式', '支付宝', '微信支付', '前往收银台', '核对到账', '已到账', '等待确认'],
@@ -33,7 +34,7 @@ const payment = z.object({
   fields: z.record(z.string(), z.string()),
 });
 
-export function Epay({ session, t, lang, shortfall }: Props & { lang: string; shortfall?: bigint }) {
+export function Epay({ session, t, lang, target }: Props & { lang: string; target?: PaymentTarget }) {
   const [title, method, alipay, wechat, pay, verify, paid, pending] =
     labels[lang as keyof typeof labels] ?? labels.en;
   const client = useQueryClient();
@@ -43,7 +44,12 @@ export function Epay({ session, t, lang, shortfall }: Props & { lang: string; sh
     queryFn: ({ signal }) => api(schema, session, '/epay', { signal }),
   });
   const submit = useMutation({
-    mutationFn: (form: FormData) => {
+    mutationFn: async (form: FormData) => {
+      if (target) {
+        const channel = String(form.get('channel'));
+        const paymentInput = await paymentRequest(session, target, 'epay', channel);
+        return api(payment, session, '/epay', post({ ...paymentInput, channel }));
+      }
       const cents = amount(form),
         channel = String(form.get('channel'));
       if (previous.current?.cents !== cents || previous.current.channel !== channel)
@@ -76,7 +82,7 @@ export function Epay({ session, t, lang, shortfall }: Props & { lang: string; sh
   if (!query.data || (!query.data.enabled && !query.data.items.length)) return null;
   return (
     <details open={!!check.variables}>
-      <summary>{title}</summary>
+      <summary>{target ? 'Epay' : title}</summary>
       {query.data.enabled && (
         <form
           onSubmit={(e) => {
@@ -84,11 +90,13 @@ export function Epay({ session, t, lang, shortfall }: Props & { lang: string; sh
             if (!submit.isPending) submit.mutate(new FormData(e.currentTarget));
           }}
         >
-          <Amount
-            key={String(shortfall)}
-            label={t.amount}
-            value={shortfall ? formatCny(shortfall) : undefined}
-          />
+          {target ? (
+            <strong>
+              {t.totalDue} ¥{formatCny(BigInt(target.cents))}
+            </strong>
+          ) : (
+            <Amount label={t.amount} />
+          )}
           <label>
             {method}
             <select name="channel">

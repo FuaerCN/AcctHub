@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
+import { useOriginalFunds } from '../finance/refund-routing.ts';
 import { post } from '../ledger/index.ts';
 import { type Gateway, verifyAccount } from '../payments/index.ts';
 
@@ -42,6 +43,7 @@ async function reserve(db: Db, g: Gateway, a: Actor, id: string, reason: string)
      VALUES(${g.merchant},${a.tenant},${paid.buyer},${id},${paid.payment_id},${a.buyer},${paid.cents},${g.live},${reason})
      ON CONFLICT(topup) DO NOTHING RETURNING ${columns}`);
     if (!row) return null;
+    if (!(await useOriginalFunds(tx, a.tenant, 'stripe', id))) throw new ReturnConflict();
     await post(tx, a.tenant, `return_hold:${id}`, wallet, 'stripe_refund_pending', BigInt(paid.cents));
     return row;
   });

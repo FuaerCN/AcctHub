@@ -44,7 +44,7 @@ export async function alerts(db: Db, a: Actor) {
     sku: string;
   }>(sql`SELECT sku FROM restock_alerts JOIN offers USING(tenant,sku)
  WHERE tenant=${a.tenant} AND buyer=${a.buyer} AND published AND NOT restricted`);
-  return { enabled: enabled(), items: rows.map((r) => r.sku) };
+  return { enabled: true, items: rows.map((r) => r.sku) };
 }
 export async function subscribe(db: Db, a: Actor, input: z.infer<typeof preference>) {
   if (!input.subscribe) {
@@ -53,7 +53,6 @@ export async function subscribe(db: Db, a: Actor, input: z.infer<typeof preferen
     );
     return true;
   }
-  if (!enabled()) return false;
   const rows = await db.execute(sql`INSERT INTO restock_alerts(tenant,buyer,sku,lang)
  SELECT tenant,${a.buyer},sku,${input.lang} FROM offers WHERE tenant=${a.tenant}
  AND sku=${input.sku} AND published AND NOT restricted AND available=0 FOR SHARE
@@ -61,7 +60,7 @@ export async function subscribe(db: Db, a: Actor, input: z.infer<typeof preferen
   return rows.length === 1;
 }
 export async function dispatchRestock(db: Db) {
-  if (!enabled()) return;
+  const sendMail = enabled();
   await db.transaction(async (tx) => {
     const pending = await tx.execute<Actor & { sku: string; lang: string; title: string }>(sql`
  SELECT r.tenant,r.buyer,r.sku,r.lang,o.title FROM restock_alerts r
@@ -69,12 +68,14 @@ export async function dispatchRestock(db: Db) {
  WHERE NOT a.suspended AND NOT t.paused AND o.available>0 AND o.published AND NOT o.restricted
  ORDER BY r.created_at,r.tenant,r.buyer,r.sku LIMIT 8
  FOR UPDATE OF r SKIP LOCKED FOR SHARE OF o SKIP LOCKED`);
-    // 同一事务写入加密邮件并消费登记，外部投递重试沿用队列的幂等键。
+    // 站内记录与可选邮件在同一事务消费登记，外部投递重试沿用队列的幂等键。
     for (const row of pending) {
-      if (await notify(tx, row, 'restock', row.title, row.lang))
-        await tx.execute(
-          sql`DELETE FROM restock_alerts WHERE tenant=${row.tenant} AND buyer=${row.buyer} AND sku=${row.sku}`
-        );
+      if (sendMail && !(await notify(tx, row, 'restock', row.title, row.lang))) continue;
+      await tx.execute(sql`INSERT INTO notifications(tenant,buyer,sku,kind)
+        VALUES(${row.tenant},${row.buyer},${row.sku},'restock')`);
+      await tx.execute(
+        sql`DELETE FROM restock_alerts WHERE tenant=${row.tenant} AND buyer=${row.buyer} AND sku=${row.sku}`
+      );
     }
   });
 }

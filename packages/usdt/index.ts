@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
-import { post } from '../ledger/index.ts';
+import { receive } from '../store/tenders.ts';
 import { validTron } from './chain.ts';
 import { marketRate } from './rate.ts';
 
@@ -37,11 +37,17 @@ export function networks(raw = process.env.USDT_NETWORKS) {
     .refine((rows) => new Set(rows.map((r) => r.network)).size === rows.length)
     .parse(JSON.parse(raw));
 }
-export const quoteInput = z.strictObject({
-  requestId: z.uuid(),
-  network,
-  whole: z.number().int().min(1).max(100000),
-});
+export const quoteInput = z
+  .strictObject({
+    requestId: z.uuid(),
+    network,
+    whole: z.number().int().min(1).max(100000).optional(),
+    cents: z
+      .string()
+      .regex(/^[1-9]\d{0,7}$/)
+      .optional(),
+  })
+  .refine((v) => (v.whole === undefined) !== (v.cents === undefined));
 export const proofInput = z.strictObject({
   id: z.uuid(),
   hash: z
@@ -80,12 +86,16 @@ export async function quote(
   const n = config.find((c) => c.network === input.network);
   if (!n) throw new Invalid();
   const address = n.network === 'TRC20' ? n.address : n.address.toLowerCase();
-  const [existing] = await db.execute<{ network: string; units: string }>(
-    sql`SELECT network,units::text FROM usdt_topups WHERE tenant=${tenant} AND buyer=${buyer} AND request_id=${input.requestId}`
+  const matches = (r: { network: string; units: string; cents: string }) =>
+    r.network === n.network &&
+    (input.cents !== undefined
+      ? r.cents === input.cents
+      : BigInt(r.units) / 10000n === BigInt(input.whole ?? 0));
+  const [existing] = await db.execute<{ network: string; units: string; cents: string }>(
+    sql`SELECT network,units::text,cents::text FROM usdt_topups WHERE tenant=${tenant} AND buyer=${buyer} AND request_id=${input.requestId}`
   );
   if (existing) {
-    if (existing.network !== n.network || BigInt(existing.units) / 10000n !== BigInt(input.whole))
-      throw new Invalid();
+    if (!matches(existing)) throw new Invalid();
     return;
   }
   const rate = await marketRate(n.cnyRate);
@@ -97,22 +107,27 @@ export async function quote(
     );
     const [prior] = await tx.execute<{
       units: string;
+      cents: string;
       network: string;
-    }>(sql`SELECT units::text,network FROM usdt_topups
+    }>(sql`SELECT units::text,network,cents::text FROM usdt_topups
      WHERE tenant=${tenant} AND buyer=${buyer} AND request_id=${input.requestId}`);
     if (prior) {
-      if (prior.network !== n.network || BigInt(prior.units) / 10000n !== BigInt(input.whole))
-        throw new Invalid();
+      if (!matches(prior)) throw new Invalid();
       return;
     }
-    const base = BigInt(input.whole) * 10000n;
+    // 精确补差只在四舍五入后等于目标分值的区间内选择唯一尾数。
+    const requested = BigInt(input.cents ?? 0);
+    const base = input.cents
+      ? (requested * 1000000n - 500001n) / BigInt(rate.value)
+      : BigInt(input.whole ?? 0) * 10000n;
     const [candidate] = await tx.execute<{ units: string }>(sql`
    SELECT (${base.toString()}::bigint+i)::text AS units FROM generate_series(1,9999) i
    WHERE NOT EXISTS(SELECT 1 FROM usdt_topups WHERE network=${n.network} AND address=${address}
      AND units=${base.toString()}::bigint+i AND expires_at>date_trunc('second',transaction_timestamp()))
    ORDER BY i LIMIT 1`);
-    if (!candidate) throw new Invalid();
+    if (!candidate || BigInt(candidate.units) > 1000009999n) throw new Invalid();
     const cents = (BigInt(candidate.units) * BigInt(rate.value) + 500000n) / 1000000n;
+    if (input.cents && cents !== requested) throw new Invalid();
     await tx.execute(sql`INSERT INTO usdt_topups(tenant,buyer,request_id,network,address,contract,required,units,rate,cents,automatic,source)
    VALUES(${tenant},${buyer},${input.requestId},${n.network},${address},${n.contract},${n.confirmations},${candidate.units},${rate.value},${cents.toString()},${!!n.rpc},${rate.source})`);
   });
@@ -133,6 +148,7 @@ export function review(db: Db, a: Actor, input: z.infer<typeof decision>) {
   if (a.role !== 'admin') throw new Invalid();
   return db.transaction(async (tx) => {
     const [row] = await tx.execute<{
+      request_id: string;
       buyer: string;
       units: string;
       cents: string;
@@ -140,7 +156,7 @@ export function review(db: Db, a: Actor, input: z.infer<typeof decision>) {
       event_index: number | null;
       reviewer: string | null;
     }>(sql`
-    SELECT buyer,units::text,cents::text,state,event_index,reviewer FROM usdt_topups WHERE tenant=${a.tenant} AND id=${input.id} FOR UPDATE`);
+    SELECT request_id,buyer,units::text,cents::text,state,event_index,reviewer FROM usdt_topups WHERE tenant=${a.tenant} AND id=${input.id} FOR UPDATE`);
     if (!row || row.buyer === a.buyer) throw new Invalid();
     if (
       row.state === 'paid' &&
@@ -165,6 +181,6 @@ export function review(db: Db, a: Actor, input: z.infer<typeof decision>) {
      AND ${input.at}::timestamptz>=date_trunc('second',created_at) AND ${input.at}::timestamptz<expires_at
      AND ${input.at}::timestamptz<=clock_timestamp() RETURNING id`);
     if (!saved.length) throw new Invalid();
-    await post(tx, a.tenant, `usdt:${input.id}`, 'usdt_clearance', `wallet:${row.buyer}`, BigInt(row.cents));
+    await receive(tx, 'usdt', { ...row, tenant: a.tenant, id: input.id });
   });
 }

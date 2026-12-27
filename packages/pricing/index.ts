@@ -59,7 +59,7 @@ export function configure(db: Db, { tenant, buyer, role }: Actor, input: RuleInp
     const ids = Object.keys(premiums);
     if (ids.length) {
       const available = await tx.execute(
-        sql`select id from stock_cards where tenant=${tenant} and sku=${input.sku} and order_id is null and corrupted_at is null and id in (${sql.join(
+        sql`select id from sellable_cards where tenant=${tenant} and sku=${input.sku} and id in (${sql.join(
           ids.map((id) => sql`${id}`),
           sql`,`
         )})`
@@ -95,8 +95,8 @@ export async function rules(db: Db, { tenant, buyer, role }: Actor, pass?: strin
  select r.id,r.sku,r.mode,r.premiums,r.starts,r.ends,r.flash_price::text as "flashPrice",r.tiers,o.title,o.price::text,o.available,
  case when r.mode='flash' then r.quota-(select count(*)::int from pricing_sales s where s.tenant=r.tenant and s.rule_id=r.id) end as remaining,
  exists(select 1 from pricing_sales s where s.tenant=r.tenant and s.rule_id=r.id and s.buyer=${buyer}) as bought,
- case when r.mode='pick' then array(select c.id::text from stock_cards c where c.tenant=o.tenant and c.sku=o.sku
- and c.order_id is null and c.corrupted_at is null order by c.id limit 100) end as choices
+ case when r.mode='pick' then array(select c.id::text from sellable_cards c where c.tenant=o.tenant and c.sku=o.sku
+ order by c.expires_at nulls last,c.id limit 100) end as choices
  from pricing_rules r join offers o using(tenant,sku)
  where r.tenant=${tenant} and r.retired_at is null and o.restricted and ${scope}
  order by r.created_at desc`);
@@ -139,7 +139,7 @@ export function checkout(db: Db, actor: Actor, input: Checkout) {
     }
     // 与后台调整一致，先锁商品再复核规则版本。领取结果与限额记录同事务提交。
     const [row] = await tx.execute<{
-      mode: string;
+      mode: 'flash' | 'bulk' | 'pick' | 'secret';
       price: string;
       available: number;
       tiers: Tier[];
@@ -178,7 +178,7 @@ export function checkout(db: Db, actor: Actor, input: Checkout) {
       input.selection &&
       !(
         await tx.execute(
-          sql`select 1 from stock_cards where tenant=${tenant} and sku=${current.sku} and id=${input.selection} and order_id is null and corrupted_at is null for update`
+          sql`select 1 from sellable_cards where tenant=${tenant} and sku=${current.sku} and id=${input.selection}`
         )
       ).length
     )
@@ -192,7 +192,7 @@ export function checkout(db: Db, actor: Actor, input: Checkout) {
         'store',
         undefined,
         undefined,
-        { price: unit, selection: input.selection, extra }
+        { mode: row.mode, price: unit, selection: input.selection, extra }
       );
       ids.push(order.id);
     }

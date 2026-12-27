@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { formatCny } from '../../packages/money';
 import { Amount, amount, type Props, post } from './fields';
 import { api, issue } from './shop';
+import { type PaymentTarget, paymentRequest } from './tender';
 
 const labels = {
   'zh-CN': [
@@ -72,7 +73,7 @@ const receipt = z.object({
     .nullable(),
 });
 
-export function Alipay({ session, t, lang, shortfall }: Props & { lang: string; shortfall?: bigint }) {
+export function Alipay({ session, t, lang, target }: Props & { lang: string; target?: PaymentTarget }) {
   const [title, create, help, check, paid, pending, closed, unknown] =
     labels[lang as keyof typeof labels] ?? labels.en;
   const client = useQueryClient();
@@ -85,11 +86,22 @@ export function Alipay({ session, t, lang, shortfall }: Props & { lang: string; 
     mutationFn: async (input: FormData | string) => {
       let path = '/alipay';
       if (typeof input === 'string') path = `/alipay/${input}/check`;
-      else {
+      else if (!target) {
         const cents = amount(input);
         if (previous.current?.cents !== cents) previous.current = { requestId: crypto.randomUUID(), cents };
       }
-      const data = await api(receipt, session, path, post(typeof input === 'string' ? {} : previous.current));
+      const data = await api(
+        receipt,
+        session,
+        path,
+        post(
+          typeof input === 'string'
+            ? {}
+            : target
+              ? await paymentRequest(session, target, 'alipay')
+              : previous.current
+        )
+      );
       if (data.state === 'paid' || data.state === 'closed') previous.current = null;
       return { ...data, image: data.qr ? await QRCode.toDataURL(data.qr, { width: 224 }) : null };
     },
@@ -100,7 +112,7 @@ export function Alipay({ session, t, lang, shortfall }: Props & { lang: string; 
   const latest = submit.data;
   return (
     <details>
-      <summary>{title}</summary>
+      <summary>{target ? 'Alipay' : title}</summary>
       {query.data.enabled && (
         <form
           onSubmit={(e) => {
@@ -108,11 +120,13 @@ export function Alipay({ session, t, lang, shortfall }: Props & { lang: string; 
             if (!submit.isPending) submit.mutate(new FormData(e.currentTarget));
           }}
         >
-          <Amount
-            key={String(shortfall)}
-            label={t.amount}
-            value={shortfall ? formatCny(shortfall) : undefined}
-          />
+          {target ? (
+            <strong>
+              {t.totalDue} ¥{formatCny(BigInt(target.cents))}
+            </strong>
+          ) : (
+            <Amount label={t.amount} />
+          )}
           <button type="submit" disabled={submit.isPending}>
             {create}
           </button>

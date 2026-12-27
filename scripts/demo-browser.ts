@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { startDemo } from './demo-checkout.ts';
-import { temporaryDatabase } from './temporary-postgres.ts';
+import { temporaryDatabase, waitForMemory } from './temporary-postgres.ts';
 
 if (process.env.NODE_ENV === 'production') throw new Error('生产环境禁止运行本地收银台');
 const runtime = randomBytes(32).toString('hex');
@@ -30,6 +30,7 @@ try {
     )
       process.env.PLAYWRIGHT_BROWSERS_PATH = `${LOCALAPPDATA}/ms-playwright`;
     const { chromium, expect } = await import('@playwright/test');
+    await waitForMemory('演示浏览器');
     const browser = await chromium.launch();
     try {
       const page = await browser.newPage({ viewport: { width: 390, height: 844 } });

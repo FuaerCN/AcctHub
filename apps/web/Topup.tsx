@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { formatCny } from '../../packages/money';
 import { Amount, amount, type Props, post } from './fields';
 import { api, issue } from './shop';
+import { type PaymentTarget, paymentRequest } from './tender';
 
 const words = {
   'zh-CN': [
@@ -72,7 +73,7 @@ const result = z.object({ state, url: checkout.nullish() });
 
 import { Alipay } from './Alipay';
 import { Epay } from './Epay';
-export function Topup(props: Props & { lang: string; shortfall?: bigint }) {
+export function Topup(props: Props & { lang: string; target?: PaymentTarget }) {
   return (
     <>
       <Alipay {...props} />
@@ -81,7 +82,7 @@ export function Topup(props: Props & { lang: string; shortfall?: bigint }) {
     </>
   );
 }
-function StripeTopup({ session, t, lang, shortfall }: Props & { lang: string; shortfall?: bigint }) {
+function StripeTopup({ session, t, lang, target }: Props & { lang: string; target?: PaymentTarget }) {
   const [title, pay, verify, paid, pending, unknown, expired, resume, hint] =
     words[lang as keyof typeof words] ?? words.en;
   const client = useQueryClient();
@@ -98,7 +99,14 @@ function StripeTopup({ session, t, lang, shortfall }: Props & { lang: string; sh
     };
   }, []);
   const create = useMutation({
-    mutationFn: (form: FormData) => {
+    mutationFn: async (form: FormData) => {
+      if (target)
+        return api(
+          z.object({ url: checkout }),
+          session,
+          '/topups',
+          post(await paymentRequest(session, target, 'stripe'))
+        );
       const cents = amount(form);
       if (request.current?.cents !== cents) request.current = { requestId: crypto.randomUUID(), cents };
       return api(z.object({ url: checkout }), session, '/topups', post(request.current));
@@ -129,23 +137,25 @@ function StripeTopup({ session, t, lang, shortfall }: Props & { lang: string; sh
   const busy = create.isPending || check.isPending;
   return (
     <details open={query.data.items.some((item) => item.state === 'unknown' || item.state === 'pending')}>
-      <summary>{title}</summary>
-      {query.data.enabled && (
+      <summary>{target ? 'Stripe' : title}</summary>
+      {query.data.enabled && (!target || BigInt(target.cents) >= 500n) && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
             if (!busy) create.mutate(new FormData(e.currentTarget));
           }}
         >
-          <Amount
-            key={String(shortfall)}
-            label={t.amount}
-            value={shortfall ? formatCny(shortfall < 500n ? 500n : shortfall) : undefined}
-          />
+          {target ? (
+            <strong>
+              {t.totalDue} ¥{formatCny(BigInt(target.cents))}
+            </strong>
+          ) : (
+            <Amount label={t.amount} />
+          )}
           <button type="submit" disabled={busy}>
             {pay}
           </button>
-          <small>{hint}</small>
+          {!target && <small>{hint}</small>}
         </form>
       )}
       {(create.error || check.error) && (

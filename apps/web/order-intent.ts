@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import { command, type Offer, type Order, order } from '../../packages/contracts/store.ts';
+import { type BuyCommand, command, type Offer, type Order, order } from '../../packages/contracts/store.ts';
 export type Action =
   | {
       kind: 'buy';
       item: Offer;
+      form?: BuyCommand['form'];
       requestId: string;
       coupon?: string;
       promoCents?: string;
@@ -26,11 +27,12 @@ export function readIntent(stored: string | null): Action | undefined {
       if (BigInt(result.item.promoCents ?? '0') > BigInt(result.item.price)) return;
       return result;
     }
-    const { title, kind, sku, expectedCents, requestId, coupon, promoCents } = pendingBuy.parse(value);
+    const { title, kind, instant, sku, expectedCents, requestId, coupon, promoCents } =
+      pendingBuy.parse(value);
     if (BigInt(promoCents ?? '0') > BigInt(expectedCents)) return;
     return {
       kind: 'buy',
-      item: { sku, title, kind, price: expectedCents, available: 0 },
+      item: { sku, title, kind, ...(instant ? { instant } : {}), price: expectedCents, available: 0 },
       requestId,
       coupon,
       promoCents,
@@ -54,10 +56,14 @@ export function snapshot(cmd: Action) {
   if (cmd.kind !== 'buy') return { saved: JSON.stringify(pendingFinish.parse(cmd)), body: undefined };
   const body = command.parse({
     sku: cmd.item.sku,
+    instant: cmd.item.instant || undefined,
     requestId: cmd.requestId,
     expectedCents: cmd.expectedCents ?? cmd.item.price,
     coupon: cmd.coupon,
     promoCents: cmd.promoCents,
   });
-  return { body, saved: JSON.stringify({ ...body, title: cmd.item.title, kind: cmd.item.kind }) };
+  return {
+    body: cmd.form ? { ...body, form: cmd.form } : body,
+    saved: JSON.stringify({ ...body, title: cmd.item.title, kind: cmd.item.kind }),
+  };
 }

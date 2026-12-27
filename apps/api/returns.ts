@@ -2,6 +2,7 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { uuid } from '../../packages/contracts/store.ts';
+import { acceptWalletRefund, refundQueue } from '../../packages/finance/refund-routing.ts';
 import { gateways, PaymentConflict, PaymentUnknown } from '../../packages/payments/index.ts';
 import { channelGateways, channelList, channelReturn } from '../../packages/returns/channels.ts';
 import { check, list, ReturnConflict, start } from '../../packages/returns/index.ts';
@@ -13,6 +14,14 @@ export function installReturns(
   providers = gateways(),
   channels = channelGateways()
 ) {
+  app.get('/api/refunds', async (c) => c.json(await refundQueue(db, c.get('actor'))));
+  app.post('/api/refunds/:id/wallet', async (c) => {
+    const id = uuid.safeParse(c.req.param('id'));
+    if (!id.success) return c.json({ code: 'INVALID' }, 400);
+    return (await acceptWalletRefund(db, c.get('actor'), id.data))
+      ? c.json({ ok: true })
+      : c.json({ code: 'CONFLICT' }, 409);
+  });
   app.get('/api/returns', async (c) => {
     const actor = c.get('actor');
     const choice = z.enum(['stripe', 'alipay', 'epay']).safeParse(c.req.query('provider') ?? 'stripe');

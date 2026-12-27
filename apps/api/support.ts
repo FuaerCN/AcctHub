@@ -1,6 +1,7 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
+import { FinanceConflict } from '../../packages/finance/reversals.ts';
 import type { Actor } from '../../packages/store/index.ts';
 import { SupportError, submit, threads } from '../../packages/support/index.ts';
 
@@ -9,8 +10,15 @@ const command = z
     orderId: z.uuid().toLowerCase(),
     revision: z.int().min(0).max(2147483646),
     action: z.enum(['message', 'close', 'replace']),
+    category: z.enum(['missing', 'invalid', 'description', 'exchange', 'refund', 'other']).optional(),
+    decision: z.enum(['refund', 'credit']).optional(),
+    creditCents: z
+      .string()
+      .regex(/^[1-9]\d{0,14}$/)
+      .optional(),
     body: z.string().trim().max(1500).default(''),
   })
+  .refine((x) => (x.decision === 'credit') === (x.creditCents !== undefined))
   .refine((input) => input.action !== 'message' || !!input.body);
 export function installSupport(app: Hono<{ Variables: { actor: Actor } }>, db: PostgresJsDatabase) {
   app.get('/api/support', async (c) => {
@@ -30,6 +38,7 @@ export function installSupport(app: Hono<{ Variables: { actor: Actor } }>, db: P
       await submit(db, c.get('actor'), data.data);
       return c.json({ ok: true });
     } catch (e) {
+      if (e instanceof FinanceConflict) return c.json({ code: 'CONFLICT' }, 409);
       if (!(e instanceof SupportError)) throw e;
       return c.json(
         { code: e.message },

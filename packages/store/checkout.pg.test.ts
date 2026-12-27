@@ -1,0 +1,279 @@
+import { randomUUID } from 'node:crypto';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import postgres from 'postgres';
+import { expect, it, vi } from 'vitest';
+import { inspect } from '../finance/reconcile.ts';
+import { acceptWalletRefund, refundQueue } from '../finance/refund-routing.ts';
+import { balance, post } from '../ledger/index.ts';
+import { confirm, gateways, parseSession } from '../payments/index.ts';
+import { ReturnConflict, start } from '../returns/index.ts';
+import { submit } from '../support/index.ts';
+import { cancelCheckout, currentCheckout, expireCheckouts, openCheckout } from './checkout.ts';
+import { buy, finish } from './index.ts';
+import { history } from './promotions.ts';
+import { preparePayment, receive } from './tenders.ts';
+
+if (!process.env.ACCT_TEST_URL) throw new Error('需要隔离测试库');
+async function fixture() {
+  const client = postgres(process.env.ACCT_TEST_URL ?? '', { max: 4 });
+  const db = drizzle(client);
+  const tenant = randomUUID(),
+    buyer = randomUUID(),
+    sku = randomUUID(),
+    actor = { tenant, buyer };
+  try {
+    await client`insert into tenants(tenant,slug) values(${tenant},${tenant})`;
+    await client`insert into accounts(tenant,buyer,email,password_hash) values(${tenant},${buyer},'hold@example.org','-')`;
+    await client`insert into offers(tenant,sku,title,price,cost,available) values(${tenant},${sku},'原商品',500,200,1)`;
+    await client`insert into coupons(tenant,code,cents,issued_by,expires_at,quota,remaining) values(${tenant},'SAVE',100,${buyer},now()+interval '1 hour',1,1)`;
+    const input = { requestId: randomUUID(), sku, coupon: 'SAVE', expectedCents: '400' };
+    const stock = async () =>
+      (
+        await client`select available,remaining from offers join coupons using(tenant) where tenant=${tenant}`
+      )[0];
+    return { client, db, actor, tenant, buyer, sku, input, stock };
+  } catch (error) {
+    await client.end();
+    throw error;
+  }
+}
+it('同号预留仅扣一次库存和券，缺款回滚后按原价和质保快照结算', async () => {
+  const { client, db, actor, tenant, buyer, input, stock } = await fixture();
+  try {
+    const [a, b] = await Promise.all([openCheckout(db, actor, input), openCheckout(db, actor, input)]);
+    expect(a).toEqual(b);
+    expect(a).toMatchObject({ expectedCents: '400', warrantyDays: 7 });
+    expect(await stock()).toEqual({ available: 0, remaining: 0 });
+    expect(await currentCheckout(db, { tenant, buyer: randomUUID() })).toBeNull();
+    await expect(openCheckout(db, actor, { ...input, requestId: randomUUID() })).rejects.toThrow('CONFLICT');
+    await expect(buy(db, actor, { ...input, expectedCents: '300' })).rejects.toThrow('REQUEST_CHANGED');
+    await expect(buy(db, actor, input)).rejects.toThrow();
+    expect(await currentCheckout(db, actor)).toEqual(a);
+    expect(await client`select id from purchases where tenant=${tenant}`).toHaveLength(0);
+    await client`update offers set title='改名',price=900,warranty_days=30 where tenant=${tenant}`;
+    await post(db, tenant, 'fund', 'cash', `wallet:${buyer}`, 500n);
+    const [first, replay] = await Promise.all([buy(db, actor, input), buy(db, actor, input)]);
+    expect(first.id).toBe(replay.id);
+    expect(first).toMatchObject({ price: '400', title: '原商品' });
+    expect(
+      (await client`select warranty_days,discount::text from purchases where tenant=${tenant}`)[0]
+    ).toEqual({ warranty_days: 7, discount: '100' });
+    expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(100n);
+    expect(await currentCheckout(db, actor)).toBeNull();
+    await expect(cancelCheckout(db, actor, input.requestId)).rejects.toThrow('ORDER_FINAL');
+    await finish(db, actor, first.id, 'refunded');
+    expect(await stock()).toEqual({ available: 1, remaining: 1 });
+  } finally {
+    await client.end();
+  }
+});
+it('超时释放与重复取消均只归还一次，旧请求不能复活', async () => {
+  const { client, db, actor, tenant, input, stock } = await fixture();
+  try {
+    await openCheckout(db, actor, input);
+    await client`update checkouts set expires_at=now()-interval '1 second' where tenant=${tenant}`;
+    await expect(buy(db, actor, input)).rejects.toThrow('ORDER_FINAL');
+    await Promise.all([expireCheckouts(db), expireCheckouts(db)]);
+    expect(await stock()).toEqual({ available: 1, remaining: 1 });
+    await expect(openCheckout(db, actor, input)).rejects.toThrow('ORDER_FINAL');
+    const requestId = randomUUID();
+    await openCheckout(db, actor, { ...input, requestId });
+    await Promise.all([cancelCheckout(db, actor, requestId), cancelCheckout(db, actor, requestId)]);
+    expect(await stock()).toEqual({ available: 1, remaining: 1 });
+  } finally {
+    await client.end();
+  }
+});
+it('末件争抢只预留给一位买家，付款与取消互斥', async () => {
+  const { client, db, actor, tenant, input, stock } = await fixture();
+  try {
+    const other = { tenant, buyer: randomUUID() };
+    await client`insert into accounts(tenant,buyer,email,password_hash) values(${tenant},${other.buyer},'peer@example.org','-')`;
+    const attempts = await Promise.allSettled([
+      openCheckout(db, actor, input),
+      openCheckout(db, other, input),
+    ]);
+    expect(attempts.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const winner = attempts[0].status === 'fulfilled' ? actor : other;
+    await post(db, tenant, 'fund', 'cash', `wallet:${winner.buyer}`, 500n);
+    const outcomes = await Promise.allSettled([
+      buy(db, winner, input),
+      cancelCheckout(db, winner, input.requestId),
+    ]);
+    expect(outcomes.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const paid = outcomes[0].status === 'fulfilled';
+    expect(await stock()).toEqual({ available: paid ? 0 : 1, remaining: paid ? 0 : 1 });
+    expect(await balance(db, tenant, `wallet:${winner.buyer}`)).toBe(paid ? 100n : 500n);
+  } finally {
+    await client.end();
+  }
+});
+
+it('渠道确认与原号重放同事务完成订单，额外渠道到账不再交付', async () => {
+  const { client, db, tenant, buyer, sku, actor } = await fixture();
+  try {
+    const input = { sku, requestId: randomUUID(), expectedCents: '500' };
+    await openCheckout(db, actor, input);
+    const stripe = await preparePayment(db, actor, input.requestId, { provider: 'stripe', cents: '500' });
+    const other = await preparePayment(db, actor, input.requestId, { provider: 'alipay', cents: '500' });
+    const merchant = `acct_${randomUUID().replaceAll('-', '')}`;
+    const [gateway] = gateways(
+      JSON.stringify([
+        {
+          tenant,
+          merchant,
+          secretKey: 'sk_test_local',
+          webhookSecret: 'whsec_mock',
+          origin: 'https://store.invalid',
+        },
+      ])
+    );
+    await client`insert into stripe_merchants values(${tenant},${merchant})`;
+    const [{ id }] =
+      await client`insert into topups(tenant,buyer,request_id,cents,merchant,live) values(${tenant},${buyer},${stripe.requestId},500,${merchant},false) returning id`;
+    const session = parseSession({
+      id: `cs_${id}`,
+      object: 'checkout.session',
+      mode: 'payment',
+      client_reference_id: id,
+      livemode: false,
+      currency: 'cny',
+      amount_total: 500,
+      metadata: { tenant, buyer, merchant, topup: id },
+      status: 'complete',
+      payment_status: 'paid',
+      payment_intent: `pi_${id}`,
+    });
+    await Promise.all([confirm(db, gateway, session, id), confirm(db, gateway, session, id)]);
+    const admin = { tenant, buyer: randomUUID(), role: 'admin' };
+    await client`insert into accounts(tenant,buyer,email,role,password_hash) values(${tenant},${admin.buyer},'admin@example.org','admin','-')`;
+    const remote = gateway.stripe;
+    vi.spyOn(remote.accounts, 'retrieve').mockResolvedValue({ id: merchant } as Awaited<
+      ReturnType<typeof remote.accounts.retrieve>
+    >);
+    const receipt: Awaited<ReturnType<typeof remote.refunds.create>> = {
+      application: null,
+      balance_transaction: null,
+      charge: null,
+      created: 1,
+      customer: null,
+      customer_account: null,
+      payment_method: null,
+      reason: null,
+      receipt_number: null,
+      source_transfer_reversal: null,
+      transfer_reversal: null,
+      lastResponse: { statusCode: 200, headers: {}, requestId: 'mock' },
+      id: `re_${id}`,
+      object: 'refund',
+      status: 'succeeded',
+      amount: 500,
+      currency: 'cny',
+      payment_intent: `pi_${id}`,
+      metadata: { merchant, tenant, buyer, topup: id },
+    };
+    const create = vi.spyOn(remote.refunds, 'create').mockResolvedValue(receipt);
+    vi.spyOn(remote.refunds, 'retrieve').mockResolvedValue(receipt);
+    await expect(start(db, gateway, admin, id, '提前原退')).rejects.toBeInstanceOf(ReturnConflict);
+    expect(create).not.toHaveBeenCalled();
+    const [record] = (await history(db, actor, '', 1)).orders;
+    expect(record).toMatchObject({ external: { provider: 'stripe', cents: '500' } });
+    const orderId = String(record.id);
+    await finish(db, actor, orderId, 'claimed');
+    await submit(db, actor, {
+      orderId,
+      revision: 0,
+      action: 'message',
+      category: 'refund',
+      body: '申请退款',
+    });
+    await submit(db, admin, { orderId, revision: 1, action: 'close', decision: 'refund', body: '核实退回' });
+    expect(await balance(db, tenant, `return_due:${buyer}`)).toBe(500n);
+    expect(await start(db, gateway, admin, id, '原路退款')).toBe('succeeded');
+    expect(await acceptWalletRefund(db, actor, stripe.requestId)).toBe(false);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(await refundQueue(db, actor)).toMatchObject([{ status: 'returned', orderId }]);
+    expect(await inspect(db, tenant)).toMatchObject({ count: 0 });
+    expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(0n);
+    await db.transaction((tx) =>
+      receive(tx, 'alipay', { tenant, buyer, id: randomUUID(), request_id: other.requestId, cents: '500' })
+    );
+    expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(0n);
+    expect(await balance(db, tenant, `return_due:${buyer}`)).toBe(500n);
+    expect(await acceptWalletRefund(db, actor, other.requestId)).toBe(true);
+    expect(await acceptWalletRefund(db, actor, other.requestId)).toBe(true);
+    expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(500n);
+    expect(await client`select id from purchases where tenant=${tenant}`).toHaveLength(1);
+    expect(
+      (await client`select state from checkout_payments where tenant=${tenant} order by provider`).map(
+        (r) => r.state
+      )
+    ).toEqual(['unallocated', 'applied']);
+  } finally {
+    await client.end();
+  }
+});
+it('余额补差只按原单金额授权，已取消订单的晚到款保留独立记录', async () => {
+  const { client, db, tenant, buyer, input, actor } = await fixture();
+  try {
+    await post(db, tenant, 'fund', 'cash', `wallet:${buyer}`, 100n);
+    await openCheckout(db, actor, input);
+    await expect(
+      preparePayment(db, actor, input.requestId, { provider: 'alipay', cents: '301' })
+    ).rejects.toThrow('PRICE_CHANGED');
+    const tender = { provider: 'epay' as const, method: 'wxpay' as const, cents: '300' };
+    const attempt = await preparePayment(db, actor, input.requestId, tender);
+    expect(await preparePayment(db, actor, input.requestId, { ...tender, cents: '400' })).not.toEqual(
+      attempt
+    );
+    expect(await preparePayment(db, actor, input.requestId, tender)).toEqual(attempt);
+    const extra = await preparePayment(db, actor, input.requestId, { provider: 'alipay', cents: '400' });
+    await db.transaction((tx) =>
+      receive(tx, 'epay', { tenant, buyer, id: randomUUID(), request_id: attempt.requestId, cents: '300' })
+    );
+    expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(0n);
+    const [order] = await client`select id from purchases where tenant=${tenant}`;
+    await finish(db, actor, order.id, 'refunded');
+    const next = { ...input, requestId: randomUUID() };
+    await openCheckout(db, actor, next);
+    const late = await preparePayment(db, actor, next.requestId, {
+      provider: 'usdt',
+      method: 'TRC20',
+      cents: '400',
+    });
+    await cancelCheckout(db, actor, next.requestId);
+    for (const [provider, item] of [
+      ['usdt', late],
+      ['alipay', extra],
+    ] as const)
+      await db.transaction((tx) =>
+        receive(tx, provider, { tenant, buyer, id: randomUUID(), request_id: item.requestId, cents: '400' })
+      );
+    expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(100n);
+    expect(await balance(db, tenant, `return_due:${buyer}`)).toBe(1100n);
+    expect(await refundQueue(db, actor)).toHaveLength(3);
+    expect(await client`select id from purchases where tenant=${tenant}`).toHaveLength(1);
+  } finally {
+    await client.end();
+  }
+});
+
+it('即时交付要求买家确认，预留后商家变更不影响已确认策略', async () => {
+  const { client, db, actor, tenant, buyer, input } = await fixture();
+  try {
+    await client`update offers set instant=true where tenant=${tenant}`;
+    await post(db, tenant, 'fund', 'cash', `wallet:${buyer}`, 500n);
+    await expect(buy(db, actor, input)).rejects.toThrow('STALE');
+    await expect(openCheckout(db, actor, input)).rejects.toThrow('STALE');
+    const agreed = { ...input, instant: true };
+    await openCheckout(db, actor, agreed);
+    await client`update offers set instant=false where tenant=${tenant}`;
+    const result = await buy(db, actor, agreed);
+    expect(result.state).toBe('claimed');
+    expect(await buy(db, actor, agreed)).toEqual(result);
+    await expect(buy(db, actor, input)).rejects.toThrow('REQUEST_CHANGED');
+    expect(await balance(db, tenant, 'sales')).toBe(400n);
+  } finally {
+    await client.end();
+  }
+});

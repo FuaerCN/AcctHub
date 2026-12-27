@@ -1,7 +1,7 @@
 export default {
   reviewLabel: 'Pending review',
   clearSearch: 'Clear search',
-  refundWallet: 'Back to wallet',
+  refundWallet: 'Total refund (external funds subject to review)',
   afterBalance: 'Estimated wallet balance',
   orderNumber: 'Order ID',
   STORAGE: 'Request not sent. Allow storage in this tab to save your action.',
@@ -149,10 +149,11 @@ export default {
   resumeTrading: 'Resume trading',
   tradeReason: 'Reason',
   shortfall: 'Amount needed',
-  fund: 'Add funds',
+  fund: 'Reserve and add funds',
   continueBuy: 'Continue purchase',
+  onlinePay: 'Pay online',
   fundNote:
-    'Funding does not reserve stock or place an order. Confirm after payment. Your balance remains available if sold out.',
+    'Price and stock are reserved for 15 minutes. Payment here completes the purchase. After redeeming a voucher, continue manually. See support for late or extra payments. Do not pay twice.',
   PAUSED:
     'Pausing stops new orders, procurement, withdrawal requests and approvals. Existing orders can still be claimed or refunded if eligible.',
   STALE: 'Data changed. Refresh and try again.',

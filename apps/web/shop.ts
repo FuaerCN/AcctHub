@@ -61,8 +61,9 @@ export const issue = (error: Error): Issue => errors.find((code) => code === err
 
 export function useShop(session: string, key: string) {
   const client = useQueryClient();
-  const store = useQuery({
+  const store = useQuery<z.infer<typeof catalog>>({
     queryKey: ['store'],
+    refetchInterval: (q) => (q.state.data?.checkout ? 10000 : false),
     queryFn: ({ signal }) => api(catalog, session, '/store', { signal }),
     networkMode: 'always',
     retry: false,
@@ -115,4 +116,21 @@ export function useShop(session: string, key: string) {
         client.invalidateQueries({ queryKey: ['groups'] }),
       ]),
   };
+}
+
+// 文件与 JSON 请求使用相同会话和错误码，失败后由调用方沿用原下载号。
+export async function download(session: string, id: string, requestId: string, digest: string) {
+  const response = await fetch(`/api/assets/${encodeURIComponent(id)}/download`, {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { Authorization: `Bearer ${session}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId, digest }),
+    signal: AbortSignal.timeout(120000),
+  });
+  if (!response.ok) {
+    const problem = z.object({ code: z.string() }).safeParse(await response.json().catch(() => null));
+    throw new Error(problem.success ? problem.data.code : 'INTERNAL');
+  }
+  if (response.headers.get('Content-Type') !== 'application/octet-stream') throw new Error('INTERNAL');
+  return response.blob();
 }

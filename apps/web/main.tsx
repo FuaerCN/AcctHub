@@ -35,6 +35,12 @@ const loaders: Record<string, () => Promise<{ default: Text }>> = {
   ja: () => import('./i18n/ja'),
   ko: () => import('./i18n/ko'),
 };
+const Developer = React.lazy(() => import('./Developer'));
+const Forms = React.lazy(() => import('./Forms'));
+const Notifications = React.lazy(() => import('./Notifications'));
+const Staff = React.lazy(() => import('./Staff'));
+const Supply = React.lazy(() => import('./Supply'));
+const Desk = React.lazy(() => import('./Desk'));
 const Shop = React.lazy(() => import('./Checkout'));
 
 function App() {
@@ -129,7 +135,8 @@ function Shell({ t, lang, setLang, session, changed, enter }: SessionProps) {
             {(['store', 'finance', 'manage', 'agent', 'support', 'account'] as const)
               .filter(
                 (key) =>
-                  (key !== 'manage' || user.role === 'admin') && (key !== 'agent' || user.role === 'agent')
+                  (key !== 'manage' || user.role === 'admin' || (!!user.duty && user.duty !== 'support')) &&
+                  (key !== 'agent' || user.role === 'agent')
               )
               .map((key) => (
                 <button
@@ -195,9 +202,33 @@ function Shell({ t, lang, setLang, session, changed, enter }: SessionProps) {
           </div>
           <React.Suspense fallback={<main>{t.busy}</main>}>
             {tab === 'finance' && <Finance session={session} user={user} t={t} lang={lang} />}
+            {tab === 'manage' && user.role !== 'admin' && user.duty && (
+              <main>
+                {['operations', 'finance', 'audit'].includes(user.duty) && (
+                  <Desk
+                    session={session}
+                    t={t}
+                    lang={lang}
+                    duty={
+                      user.duty === 'operations'
+                        ? 'operations'
+                        : user.duty === 'finance'
+                          ? 'finance'
+                          : 'audit'
+                    }
+                  />
+                )}
+                {(user.duty === 'operations' || user.duty === 'warehouse' || user.duty === 'procurement') && (
+                  <Supply session={session} t={t} lang={lang} duty={user.duty} />
+                )}
+              </main>
+            )}
             {tab === 'manage' && user.role === 'admin' && (
               <>
                 <main>
+                  <Desk session={session} lang={lang} t={t} />
+                  <Supply session={session} lang={lang} t={t} />
+                  <Forms t={t} lang={lang} session={session} />
                   <Operations session={session} t={t} lang={lang} />
                   <Trading t={t} session={session} />
                 </main>
@@ -217,6 +248,7 @@ function Shell({ t, lang, setLang, session, changed, enter }: SessionProps) {
             )}
             {tab === 'agent' && user.role === 'agent' && (
               <main>
+                <Developer t={t} session={session} lang={lang} />
                 <Reseller t={t} session={session} lang={lang} />
               </main>
             )}
@@ -224,6 +256,8 @@ function Shell({ t, lang, setLang, session, changed, enter }: SessionProps) {
             {tab === 'account' && (
               <main>
                 {user.role !== 'member' && <Branches t={t} session={session} lang={lang} user={user} />}
+                <Notifications t={t} session={session} lang={lang} admin={user.role === 'admin'} />
+                {!user.guest && <Staff t={t} lang={lang} session={session} admin={user.role === 'admin'} />}
                 <Seats t={t} session={session} lang={lang} />
                 <Referral t={t} session={session} lang={lang} user={user} />
               </main>

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { merchants } from '../alipay/gateway.ts';
 import type { Merchant } from '../alipay/index.ts';
 import { type Gateway, gateways, signed, verifySigned } from '../epay/index.ts';
+import { useOriginalFunds } from '../finance/refund-routing.ts';
 import { post } from '../ledger/index.ts';
 import { formatCny, parseCny } from '../money/index.ts';
 import { ReturnConflict } from './index.ts';
@@ -210,6 +211,8 @@ export async function channelReturn(db: Db, all: Source[], actor: Actor, id: str
       await tx.execute<Row>(sql`INSERT INTO channel_returns(provider,tenant,merchant,buyer,actor,topup,trade_no,cents,reason)
  VALUES(${source.provider},${actor.tenant},${source.merchant},${payment.buyer},${actor.buyer},${id},${payment.trade_no},${payment.cents},${reason})
  ON CONFLICT(provider,topup) DO NOTHING RETURNING *`);
+    if (created && !(await useOriginalFunds(tx, actor.tenant, source.provider, id)))
+      throw new ReturnConflict();
     if (created)
       await post(
         tx,

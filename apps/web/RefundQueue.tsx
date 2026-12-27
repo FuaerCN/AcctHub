@@ -1,0 +1,203 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { z } from 'zod';
+import { formatCny } from '../../packages/money';
+import { Notice, type Props, post } from './fields';
+import { api, issue } from './shop';
+
+const labels = {
+  'zh-CN': {
+    category: '问题类型',
+    missing: '未收到',
+    invalid: '无法使用',
+    description: '描述不符',
+    exchange: '申请换货',
+    refund: '申请退款',
+    other: '其他',
+    full: '整单退款',
+    cents: '独立补偿（分）',
+    grant: '发放钱包补偿',
+    title: '退款进度',
+    waiting: '待审核',
+    processing: '原路处理中',
+    returned: '已原路退回',
+    failed: '原路失败，请核对钱包',
+    wallet: '已退钱包',
+    accept: '同意改退钱包，放弃原路退款',
+    approve: '批准原路退款',
+    confirm: '确认执行此操作？',
+    late: '迟到或重复付款',
+  },
+  'zh-TW': {
+    category: '問題類型',
+    missing: '未收到',
+    invalid: '無法使用',
+    description: '描述不符',
+    exchange: '申請換貨',
+    refund: '申請退款',
+    other: '其他',
+    full: '整筆退款',
+    cents: '獨立補償（分）',
+    grant: '發放錢包補償',
+    title: '退款進度',
+    waiting: '待審核',
+    processing: '原路處理中',
+    returned: '已原路退回',
+    failed: '原路失敗，請核對錢包',
+    wallet: '已退錢包',
+    accept: '同意改退錢包，放棄原路退款',
+    approve: '批准原路退款',
+    confirm: '確認執行此操作？',
+    late: '延遲或重複付款',
+  },
+  en: {
+    category: 'Issue',
+    missing: 'Missing delivery',
+    invalid: 'Not working',
+    description: 'Not as described',
+    exchange: 'Exchange',
+    refund: 'Refund',
+    other: 'Other',
+    full: 'Refund order',
+    cents: 'Separate compensation (CNY cents)',
+    grant: 'Credit wallet',
+    title: 'Refund progress',
+    waiting: 'Awaiting review',
+    processing: 'Returning to original method',
+    returned: 'Returned to original method',
+    failed: 'Return failed, check wallet',
+    wallet: 'Returned to wallet',
+    accept: 'Accept wallet instead and waive original refund',
+    approve: 'Approve original refund',
+    confirm: 'Confirm this action?',
+    late: 'Late or duplicate payment',
+  },
+  ja: {
+    category: '種類',
+    missing: '未着',
+    invalid: '利用不可',
+    description: '説明と異なる',
+    exchange: '交換',
+    refund: '返金',
+    other: 'その他',
+    full: '全額返金',
+    cents: '別途補償（分）',
+    grant: '残高に補償',
+    title: '返金状況',
+    waiting: '審査待ち',
+    processing: '元の決済方法へ返金中',
+    returned: '元の決済方法へ返金済み',
+    failed: '返金失敗、残高を確認',
+    wallet: '残高に返金済み',
+    accept: '元の決済方法への返金を放棄し残高で受け取る',
+    approve: '元の決済方法への返金を承認',
+    confirm: '実行しますか？',
+    late: '遅延・重複決済',
+  },
+  ko: {
+    category: '유형',
+    missing: '미수령',
+    invalid: '사용 불가',
+    description: '설명 불일치',
+    exchange: '교환',
+    refund: '환불',
+    other: '기타',
+    full: '전액 환불',
+    cents: '별도 보상(펀)',
+    grant: '지갑 보상',
+    title: '환불 진행',
+    waiting: '검토 대기',
+    processing: '원 결제 수단 처리 중',
+    returned: '원 결제 수단 환불 완료',
+    failed: '환불 실패, 지갑 확인',
+    wallet: '지갑 환불 완료',
+    accept: '원 결제 환불 포기 및 지갑 환불 동의',
+    approve: '원 결제 환불 승인',
+    confirm: '진행할까요?',
+    late: '지연 또는 중복 결제',
+  },
+};
+export function service(lang: string) {
+  return labels[lang as keyof typeof labels] ?? labels.en;
+}
+const refunds = z.array(
+  z.object({
+    payment: z.uuid(),
+    receipt: z.uuid(),
+    provider: z.enum(['stripe', 'alipay', 'epay', 'usdt']),
+    cents: z.string(),
+    created: z.string(),
+    own: z.boolean(),
+    title: z.string(),
+    orderId: z.uuid().nullable(),
+    status: z.enum(['waiting', 'processing', 'returned', 'failed', 'wallet']),
+  })
+);
+export function RefundQueue({ session, t, lang }: Props & { lang: string }) {
+  const w = service(lang);
+  const client = useQueryClient();
+  const list = useQuery({
+    queryKey: ['refunds'],
+    queryFn: ({ signal }) => api(refunds, session, '/refunds', { signal }),
+    refetchInterval: (q) =>
+      q.state.data?.some((r) => r.status === 'processing' || r.status === 'waiting') ? 15000 : false,
+  });
+  const action = useMutation({
+    mutationFn: async (r: z.infer<typeof refunds>[number]) => {
+      const ok = z.object({ ok: z.literal(true) });
+      if (r.own) return api(ok, session, `/refunds/${r.payment}/wallet`, post({}));
+      if (r.provider === 'usdt') return api(ok, session, '/usdt/refund', post({ id: r.receipt }));
+      return api(
+        z.object({ state: z.string() }),
+        session,
+        `/returns/${r.receipt}/start?provider=${r.provider}`,
+        post({ reason: `收银台退款 ${r.payment}` })
+      );
+    },
+    onSettled: async () => {
+      await client.invalidateQueries({ queryKey: ['refunds'] });
+      await client.invalidateQueries({ queryKey: ['store'] });
+    },
+  });
+  if (list.error)
+    return (
+      <p role="alert">
+        {t[issue(list.error)]}
+        <button type="button" onClick={() => list.refetch()}>
+          {t.retry}
+        </button>
+      </p>
+    );
+  if (!list.data?.length) return null;
+  return (
+    <section>
+      <h3>{w.title}</h3>
+      {list.data.map((r) => {
+        const label = r.own ? w.accept : w.approve;
+        const value = `${r.provider} · ¥${formatCny(BigInt(r.cents))}`;
+        return (
+          <article key={r.payment}>
+            <b>
+              {r.title} · {value} · {w[r.status]}
+            </b>
+            <p>
+              {r.orderId ?? w.late} · {new Date(r.created).toLocaleString(lang)}
+            </p>
+            <small>{r.receipt}</small>
+            {r.status === 'waiting' && (
+              <button
+                type="button"
+                disabled={action.isPending}
+                onClick={() => {
+                  if (window.confirm([value, label, w.confirm].join('\n'))) action.mutate(r);
+                }}
+              >
+                {label}
+              </button>
+            )}
+            {action.variables?.payment === r.payment && <Notice t={t} result={action} />}
+          </article>
+        );
+      })}
+    </section>
+  );
+}

@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { z } from 'zod';
+import { formatCny } from '../../packages/money';
 import type { Person } from './auth';
 import { Notice, type Props, post } from './fields';
+import { RefundQueue, service } from './RefundQueue';
 import { api, issue } from './shop';
 
 type Words = Record<
@@ -128,18 +130,22 @@ const labels: Record<string, Words> = {
     previous: '이전',
   },
 };
+const categories = z.enum(['missing', 'invalid', 'description', 'exchange', 'refund', 'other']);
 const schema = z.array(
   z.object({
     id: z.uuid(),
     title: z.string(),
     kind: z.string(),
     own: z.boolean(),
+    paid: z.string(),
+    compensation: z.string().nullable(),
     reversed: z.boolean(),
     covered: z.boolean(),
     deadline: z.string(),
     messages: z.array(
       z.object({
         at: z.string(),
+        category: categories,
         staff: z.boolean(),
         revision: z.number(),
         body: z.string(),
@@ -162,6 +168,7 @@ export function Support(props: Info) {
   return (
     <main>
       <h2>{w.title}</h2>
+      <RefundQueue {...props} />
       {list.error ? (
         <p role="alert">{t[issue(list.error)]}</p>
       ) : !list.data ? (
@@ -189,22 +196,34 @@ export function Support(props: Info) {
 }
 function Conversation({ session, t, lang, user, order }: Info & { order: Thread }) {
   const w = labels[lang] ?? labels.en;
+  const words = service(lang);
+  const [category, setCategory] = useState<z.infer<typeof categories>>('other');
+  const [credit, setCredit] = useState('');
   const last = order.messages.at(-1);
   const open = last?.action === 'message';
   const [body, setBody] = useState('');
   const client = useQueryClient();
   const action = useMutation({
-    mutationFn: (kind: 'message' | 'close' | 'replace') =>
+    mutationFn: (kind: 'message' | 'close' | 'replace' | 'refund' | 'credit') =>
       api(
         z.object({ ok: z.literal(true) }),
         session,
         '/support',
-        post({ orderId: order.id, revision: last?.revision ?? 0, action: kind, body: body.trim() })
+        post({
+          orderId: order.id,
+          revision: last?.revision ?? 0,
+          category,
+          action: kind === 'refund' || kind === 'credit' ? 'close' : kind,
+          decision: kind === 'credit' || kind === 'refund' ? kind : undefined,
+          creditCents: kind === 'credit' ? credit : undefined,
+          body: body.trim(),
+        })
       ),
     onSuccess: () => setBody(''),
     onSettled: async () => {
       await Promise.all([
         client.invalidateQueries({ queryKey: ['support'] }),
+        client.invalidateQueries({ queryKey: ['refunds'] }),
         client.invalidateQueries({ queryKey: ['store'] }),
       ]);
     },
@@ -226,7 +245,14 @@ function Conversation({ session, t, lang, user, order }: Info & { order: Thread 
         <summary>
           {order.title} · {status} · {order.id.slice(-8)}
         </summary>
-        <small>{order.id}</small>
+        <small>
+          {order.id} · ¥{formatCny(BigInt(order.paid))}
+        </small>
+        {order.compensation && (
+          <p>
+            {words.grant} · ¥{formatCny(BigInt(order.compensation))}
+          </p>
+        )}
         {!order.reversed && (
           <p>
             {order.covered ? `${w.warranty} ${new Date(order.deadline).toLocaleString(lang)}` : w.expired}
@@ -235,7 +261,7 @@ function Conversation({ session, t, lang, user, order }: Info & { order: Thread 
         {order.messages.map((m) => (
           <p key={m.revision} style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
             <small>
-              {m.staff ? w.staff : w.buyer} · {new Date(m.at).toLocaleString(lang)}
+              {words[m.category]} · {m.staff ? w.staff : w.buyer} · {new Date(m.at).toLocaleString(lang)}
             </small>
             <br />
             {m.body} {m.action === 'replace' ? w.replaced : m.action === 'close' ? w.closed : null}
@@ -248,6 +274,18 @@ function Conversation({ session, t, lang, user, order }: Info & { order: Thread 
               if (body.trim()) action.mutate('message');
             }}
           >
+            {!open && (
+              <label>
+                {words.category}
+                <select value={category} onChange={(e) => setCategory(categories.parse(e.target.value))}>
+                  {categories.options.map((key) => (
+                    <option key={key} value={key}>
+                      {words[key]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label>
               {w.hint}
               <textarea
@@ -271,16 +309,59 @@ function Conversation({ session, t, lang, user, order }: Info & { order: Thread 
                 {w.close}
               </button>
             )}
-            {open && !order.own && user.role === 'admin' && order.covered && order.kind === 'card' && (
-              <button
-                type="button"
-                disabled={action.isPending}
-                onClick={() => {
-                  if (window.confirm(w.confirm)) action.mutate('replace');
-                }}
-              >
-                {w.replace}
-              </button>
+            {open &&
+              !order.own &&
+              (user.role === 'admin' || user.duty === 'support') &&
+              order.covered &&
+              order.kind === 'card' && (
+                <button
+                  type="button"
+                  disabled={action.isPending}
+                  onClick={() => {
+                    if (window.confirm(w.confirm)) action.mutate('replace');
+                  }}
+                >
+                  {w.replace}
+                </button>
+              )}
+            {open && !order.own && user.role === 'admin' && (
+              <fieldset disabled={action.isPending || !body.trim() || body.trim().length > 500}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (
+                      window.confirm(`${words.full} · ¥${formatCny(BigInt(order.paid))} · ${words.confirm}`)
+                    )
+                      action.mutate('refund');
+                  }}
+                >
+                  {words.full}
+                </button>
+                {!order.compensation && BigInt(order.paid) > 1n && (
+                  <>
+                    <label>
+                      {words.cents}
+                      <input
+                        inputMode="numeric"
+                        value={credit}
+                        onChange={(e) => setCredit(e.target.value.replace(/\D/g, '').slice(0, 15))}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={!/^[1-9]\d*$/.test(credit) || BigInt(credit) >= BigInt(order.paid)}
+                      onClick={() => {
+                        if (
+                          window.confirm(`${words.grant} · ¥${formatCny(BigInt(credit))} · ${words.confirm}`)
+                        )
+                          action.mutate('credit');
+                      }}
+                    >
+                      {words.grant}
+                    </button>
+                  </>
+                )}
+              </fieldset>
             )}
           </form>
         )}

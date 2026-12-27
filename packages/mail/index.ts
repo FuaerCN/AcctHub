@@ -6,7 +6,7 @@ import { decryptVersion, encrypt, keysFor, keyVersions, writeKey } from '../keys
 
 type Db = PostgresJsDatabase;
 type Subject = { tenant: string; buyer: string };
-type Kind = 'registered' | 'changed' | 'reset' | 'restock' | 'expiry' | 'alert';
+type Kind = 'registered' | 'changed' | 'reset' | 'restock' | 'expiry' | 'alert' | 'price';
 function config() {
   const versions = keyVersions('mail'),
     from = process.env.MAIL_FROM,
@@ -32,6 +32,7 @@ const text = {
     alert: '运营提醒，请登录核对。finance 表示财务异常，paused 表示暂停，resumed 表示恢复。',
     expiry: '您的合租席位即将到期。以下为商品、订单和到期时间（UTC）。',
     restock: '您订阅的商品已补货，库存以店铺当前显示为准。',
+    price: '商品已降至目标价格，实际价格以结账时为准。',
     guest: '游客登录码，15 分钟内有效，请勿转发。',
     registered: '账号已注册',
     changed: '账号密码已修改，所有会话已退出。',
@@ -41,6 +42,7 @@ const text = {
     alert: '營運提醒，請登入核對。finance 為財務異常，paused 為暫停，resumed 為恢復。',
     expiry: '您的合租席位即將到期。以下為商品、訂單與到期時間（UTC）。',
     restock: '您訂閱的商品已補貨，庫存以商店目前顯示為準。',
+    price: '商品已降至目標價格，實際價格以結帳時為準。',
     guest: '訪客登入碼，15 分鐘內有效，請勿轉發。',
     registered: '帳號已註冊',
     changed: '密碼已修改，所有裝置已登出。',
@@ -50,6 +52,7 @@ const text = {
     alert: 'Sign in to review this finance discrepancy or trading status change.',
     expiry: 'Your shared seat expires soon. Item, order and expiry time (UTC) follow.',
     restock: 'Your item is back in stock. Check the store for current availability.',
+    price: 'Your item reached its target price. Confirm the current price at checkout.',
     guest: 'Guest sign-in code. Expires in 15 minutes. Do not share it.',
     registered: 'Account registered',
     changed: 'Password changed. All sessions signed out.',
@@ -59,6 +62,7 @@ const text = {
     alert: '照合異常または取引状態の変更です。ログインして確認してください。',
     expiry: '共有席の期限が近づいています。商品、注文番号、有効期限（UTC）をご確認ください。',
     restock: 'ご希望の商品が再入荷しました。最新の在庫は店舗でご確認ください。',
+    price: '商品が希望価格まで下がりました。購入時に最新の価格をご確認ください。',
     guest: 'ゲストログインコード。有効期限は15分です。共有しないでください。',
     registered: 'アカウント登録完了',
     changed: 'パスワード変更済み。全端末からログアウトしました。',
@@ -68,6 +72,7 @@ const text = {
     alert: '정산 오류 또는 거래 상태 변경입니다. 로그인하여 확인하세요.',
     expiry: '공유 좌석 이용 기간이 곧 만료됩니다. 상품, 주문 번호 및 만료 시각(UTC)을 확인하세요.',
     restock: '신청하신 상품이 재입고되었습니다. 현재 재고는 매장에서 확인하세요.',
+    price: '상품이 목표 가격에 도달했습니다. 결제 시 최신 가격을 확인하세요.',
     guest: '게스트 로그인 코드입니다. 15분간 유효하며 공유하지 마세요.',
     registered: '계정 등록 완료',
     changed: '비밀번호가 변경되고 모든 세션이 종료되었습니다.',

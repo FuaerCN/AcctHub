@@ -1,6 +1,7 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
+import { staffChange } from '../../packages/contracts/staff.ts';
 import { platformDatabase, tenantDatabase, withTenant } from '../../packages/database/scope.ts';
 import {
   allowance,
@@ -14,6 +15,7 @@ import {
   session,
 } from '../../packages/identity/index.ts';
 import { codeSchema, confirm, revoke, security } from '../../packages/identity/security.ts';
+import { assign, staff } from '../../packages/identity/staff.ts';
 import { mappedSlug } from '../../packages/sites/index.ts';
 import type { Actor } from '../../packages/store/index.ts';
 
@@ -62,8 +64,16 @@ export function installIdentity(app: Hono<{ Variables: { actor: Actor } }>, root
     await withTenant(actor.tenant, next);
   });
   app.get('/api/auth/me', (c) => {
-    const { email, slug, role, guest } = c.get('actor') as SignedIn;
-    return c.json({ email, slug, role, guest });
+    const { email, slug, role, guest, duty } = c.get('actor') as SignedIn;
+    return c.json({ email, slug, role, guest, duty: duty ?? undefined });
+  });
+  app.get('/api/staff', async (c) => c.json(await staff(db, c.get('actor'))));
+  app.post('/api/staff', async (c) => {
+    const actor = c.get('actor');
+    const cmd = staffChange.safeParse(await c.req.json().catch(() => null));
+    if (!cmd.success) return c.json({ code: 'INVALID' }, 400);
+    if (cmd.data.action !== 'accept' && actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    return (await assign(db, actor, cmd.data)) ? c.json({ ok: true }) : c.json({ code: 'CONFLICT' }, 409);
   });
   app.post('/api/auth/logout', async (c) => {
     await logout(db, c.req.header('Authorization')?.slice(7) ?? '');

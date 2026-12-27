@@ -1,19 +1,25 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { BuyCommand, Order } from '../contracts/store.ts';
-import { creditCap, creditReward, planCredit, refundSplit, spendCredit } from '../finance/credits.ts';
+import { creditReward, planCredit, refundSplit, spendCredit } from '../finance/credits.ts';
 import { plan, settle } from '../finance/index.ts';
 import { enqueue } from '../jobs/index.ts';
 import { lockExistingBalance, post } from '../ledger/index.ts';
-import { quote } from '../money/index.ts';
 import { reserveCard } from './cards.ts';
 
+import { lockedCheckout, lockRequest } from './checkout.ts';
 import { Conflict } from './conflict.ts';
+import { captureForm } from './forms.ts';
 import { checkLimit, flagOrder, needsReview } from './fulfillment.ts';
-import { priceWithCoupon } from './promotions.ts';
+import { resolveSale } from './promotions.ts';
 
 type Db = PostgresJsDatabase;
-export type Actor = { tenant: string; buyer: string; role?: 'admin' | 'agent' | 'member' };
+export type Actor = {
+  duty?: import('../contracts/staff.ts').Duty | null;
+  tenant: string;
+  buyer: string;
+  role?: 'admin' | 'agent' | 'member';
+};
 export type Purchase = Order;
 
 export { Conflict };
@@ -23,26 +29,32 @@ const fields = sql`id,sku,kind,title,price::text,promo_cents::text AS "promoCent
 export async function buy(
   db: Db,
   actor: Actor,
-  input: BuyCommand,
+  input: BuyCommand & { renewal?: true },
   channel: 'store' | 'reseller' = 'store',
   group?: { id: string; price: string },
   bundle?: { id: string; price: string },
-  pricing?: { price: string; selection?: string; extra?: string }
+  pricing?: { mode: 'bulk' | 'pick' | 'secret' | 'flash'; price: string; selection?: string; extra?: string }
 ) {
   const { tenant, buyer } = actor;
   return db.transaction(async (tx) => {
     // 先确定请求归属。相同请求并发时，后到者在前一事务提交后重新读取。
-    const key = JSON.stringify([tenant, buyer, input.requestId]);
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key},0))`);
+    await lockRequest(tx, actor, input.requestId);
     const promo = BigInt(input.promoCents ?? '0');
     const ordinary = channel === 'store' && !group && !bundle && !pricing;
+    if (
+      [channel === 'reseller', group, bundle, pricing].filter(Boolean).length > 1 ||
+      (!ordinary && (input.coupon || input.form)) ||
+      (pricing && (pricing.mode === 'pick') !== Boolean(pricing.selection))
+    )
+      throw new Conflict('INVALID');
     if (promo < 0n || (promo > 0n && !ordinary)) throw new Conflict('INVALID');
     const [prior] = await tx.execute<
-      Purchase & { channel: string; bundle_id: string | null; coupon: string | null }
+      Purchase & { instant: boolean; channel: string; bundle_id: string | null; coupon: string | null }
     >(
-      sql`select ${fields},channel,bundle_id,coupon from purchases where tenant=${tenant} and buyer=${buyer} and request_id=${input.requestId}`
+      sql`select ${fields},instant,channel,bundle_id,coupon from purchases where tenant=${tenant} and buyer=${buyer} and request_id=${input.requestId}`
     );
     if (prior) {
+      if (ordinary && input.form) await captureForm(tx, actor, input, true);
       if (
         prior.state === 'claimed' &&
         (await tx.execute(sql`select 1 from order_reversals where tenant=${tenant} and order_id=${prior.id}`))
@@ -56,6 +68,7 @@ export async function buy(
       )
         throw new Conflict('REQUEST_CHANGED');
       if (
+        prior.instant !== (input.instant ?? false) ||
         prior.coupon !== (input.coupon ?? null) ||
         prior.sku !== input.sku ||
         BigInt(prior.promoCents ?? 0) !== promo ||
@@ -77,75 +90,76 @@ export async function buy(
       };
     }
     await checkLimit(tx, tenant, 'reserve');
-    const [item] = await tx.execute<{
-      warranty_days: number;
-      kind: 'license' | 'card';
-      title: string;
-      price: string;
-      cost: string;
-      available: number;
-    }>(
-      sql`select warranty_days,kind,title,(case when ${channel === 'reseller'} then resale_price(tenant,${buyer},price,cost) when ${!group && !bundle && !pricing} then retail_price(tenant,${buyer},price,cost,member_bps) else price end)::text as price,cost::text,available from offers where (not ${channel === 'reseller'} or cost<=price) and published and restricted=${Boolean(pricing)} and tenant=${tenant} and sku=${input.sku} for update`
-    );
+    const hold = await lockedCheckout(tx, actor, input);
+    if (hold && !ordinary) throw new Conflict('REQUEST_CHANGED');
+    if (hold)
+      await tx.execute(sql`select 1 from offers where tenant=${tenant} and sku=${input.sku} for update`);
+    const [item] = hold
+      ? [
+          {
+            ...hold,
+            available: 1,
+            price: String(BigInt(hold.price) + BigInt(hold.discount)),
+            retail: hold.retail ?? String(BigInt(hold.price) + BigInt(hold.discount)),
+          },
+        ]
+      : await tx.execute<{
+          instant: boolean;
+          warranty_days: number;
+          kind: 'license' | 'card';
+          title: string;
+          price: string;
+          retail: string;
+          cost: string;
+          available: number;
+        }>(
+          sql`select instant,warranty_days,kind,title,price::text as retail,(case when ${channel === 'reseller'} then resale_price(tenant,${buyer},price,cost) when ${!group && !bundle && !pricing} then retail_price(tenant,${buyer},price,cost,member_bps) else price end)::text as price,cost::text,available from offers where (not ${channel === 'reseller'} or cost<=price) and published and restricted=${Boolean(pricing)} and tenant=${tenant} and sku=${input.sku} for update`
+        );
     if (!item?.available) throw new Conflict('SOLD_OUT');
-    if (
-      group &&
-      (channel !== 'store' ||
-        input.coupon ||
-        BigInt(group.price) < BigInt(item.cost) ||
-        BigInt(group.price) >= BigInt(item.price) ||
-        BigInt(group.price) <= 0n)
-    )
-      throw new Conflict('PRICE_CHANGED');
-    if (
-      bundle &&
-      (group ||
-        channel !== 'store' ||
-        input.coupon ||
-        BigInt(bundle.price) < BigInt(item.cost) ||
-        BigInt(bundle.price) > BigInt(item.price) ||
-        BigInt(bundle.price) <= 0n)
-    )
-      throw new Conflict('PRICE_CHANGED');
-    if (
-      pricing &&
-      (bundle ||
-        group ||
-        channel !== 'store' ||
-        input.coupon ||
-        BigInt(pricing.price) < BigInt(item.cost) ||
-        BigInt(pricing.price) >
-          BigInt(item.price) + (pricing.selection ? BigInt(pricing.extra ?? '0') : 0n) ||
-        BigInt(pricing.price) <= 0n)
-    )
-      throw new Conflict('PRICE_CHANGED');
-    const total = pricing
-      ? BigInt(pricing.price)
-      : bundle
-        ? BigInt(bundle.price)
+    const sale = await resolveSale(
+      tx,
+      actor,
+      item,
+      input,
+      hold ? { heldDiscount: hold.discount } : 'purchase',
+      pricing
+        ? { kind: pricing.mode, price: pricing.price, extra: pricing.extra }
         : group
-          ? BigInt(group.price)
-          : input.coupon
-            ? BigInt(await priceWithCoupon(tx, actor, input.sku, input.coupon, true))
-            : quote(BigInt(item.price), 10000, 1).total;
-    if (total.toString() !== input.expectedCents) throw new Conflict('PRICE_CHANGED');
-    if (total < BigInt(item.cost)) throw new Conflict('BELOW_COST');
-    if (promo > creditCap(total, BigInt(item.cost))) throw new Conflict('PRICE_CHANGED');
-    const [order] =
-      await tx.execute<Purchase>(sql`insert into purchases(promo_cents,bundle_id,group_id,channel,tenant,buyer,request_id,sku,kind,title,price,cost,warranty_days,coupon,discount)
- values(${promo.toString()},${bundle?.id ?? null},${group?.id ?? null},${channel},${tenant},${buyer},${input.requestId},${input.sku},${item.kind},${item.title},${total.toString()},${item.cost},${item.warranty_days},${input.coupon ?? null},${(input.coupon ? BigInt(item.price) - total : 0n).toString()}) returning ${fields}`);
-    await tx.execute(
-      sql`update offers set version=version+1,available=available-1 where tenant=${tenant} and sku=${input.sku}`
+          ? { kind: 'group', price: group.price }
+          : bundle
+            ? { kind: 'bundle', price: bundle.price }
+            : channel === 'reseller'
+              ? { kind: 'reseller', price: item.price }
+              : undefined
     );
+    if (sale.price !== input.expectedCents) throw new Conflict('PRICE_CHANGED');
+    const total = BigInt(sale.price);
+    if (ordinary && !input.renewal && item.instant !== (input.instant ?? false)) throw new Conflict('STALE');
+    if (ordinary) await captureForm(tx, actor, input, Boolean(hold));
+    const [order] =
+      await tx.execute<Purchase>(sql`insert into purchases(instant,list_price,price_kind,premium,promo_cents,bundle_id,group_id,channel,tenant,buyer,request_id,sku,kind,title,price,cost,warranty_days,coupon,discount)
+ values(${ordinary && !input.renewal && item.instant},${hold && !hold.retail ? null : sale.retail},${hold && !hold.retail ? null : sale.kind},${sale.premium},${promo.toString()},${bundle?.id ?? null},${group?.id ?? null},${channel},${tenant},${buyer},${input.requestId},${input.sku},${item.kind},${item.title},${total.toString()},${item.cost},${item.warranty_days},${input.coupon ?? null},${sale.discount}) returning ${fields}`);
+    if (hold)
+      await tx.execute(
+        sql`update checkouts set state='paid',order_id=${order.id},closed_at=clock_timestamp() where tenant=${tenant} and buyer=${buyer} and request_id=${input.requestId}`
+      );
+    else
+      await tx.execute(
+        sql`update offers set version=version+1,available=available-1 where tenant=${tenant} and sku=${input.sku}`
+      );
     if (item.kind === 'card') await reserveCard(tx, tenant, input.sku, order.id, pricing?.selection);
-    await plan(tx, tenant, buyer, order.id, total - promo, BigInt(item.cost));
+    await plan(tx, tenant, buyer, order.id, sale.cash, BigInt(item.cost));
     if (ordinary && promo === 0n) await planCredit(tx, tenant, order.id);
-    await post(tx, tenant, `reserve:${order.id}`, `wallet:${buyer}`, 'unearned', total - promo);
+    await post(tx, tenant, `reserve:${order.id}`, `wallet:${buyer}`, 'unearned', sale.cash);
     if (promo > 0n && !(await spendCredit(tx, tenant, buyer, order.id, promo)))
       throw new Conflict('INSUFFICIENT');
     const reviewPending =
       channel === 'store' && !group && !bundle && !pricing && (await flagOrder(tx, tenant, order.id, total));
     await enqueue(tx, tenant, `reserved:${order.id}`, { orderId: order.id, state: order.state });
+    if (ordinary && !input.renewal && item.instant && !reviewPending) {
+      await finish(tx, actor, order.id, 'claimed');
+      return { ...order, state: 'claimed' as const };
+    }
     return reviewPending ? { ...order, reviewPending: true } : order;
   });
 }

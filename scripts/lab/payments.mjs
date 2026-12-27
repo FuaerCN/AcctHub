@@ -370,12 +370,27 @@ export async function exercise({ tenant, db, sql, config, call, origin }) {
   assert(token);
   const member = (path, body, expected) => json(store + path, body, expected, token);
   const wallet = async () => BigInt((await member('/api/store')).balance);
+  const { sku } = await call('/api/offers', {
+    title: '混合支付验证',
+    price: '1391',
+    cost: '300',
+    available: 1,
+    published: true,
+  });
+  await member('/api/redeem', await call('/api/vouchers', { cents: '100' }).then(({ code }) => ({ code })));
   const before = await wallet();
+  assert.equal(before, 100n);
   for (const provider of providers) {
     const amount = '1291',
       route = provider === 'stripe' ? '/api/topups' : `/api/${provider}`;
+    const checkout = await member('/api/checkout', { sku, requestId: randomUUID(), expectedCents: '1391' });
+    const ticket = await member(`/api/checkout/${checkout.requestId}/payments`, {
+      provider,
+      cents: amount,
+      ...(provider === 'epay' ? { method: 'wxpay' } : {}),
+    });
     const command = {
-      requestId: randomUUID(),
+      requestId: ticket.requestId,
       cents: amount,
       ...(provider === 'epay' ? { channel: 'wxpay' } : {}),
     };
@@ -418,11 +433,22 @@ export async function exercise({ tenant, db, sql, config, call, origin }) {
       if (provider !== 'stripe') assert.equal(body, 'success');
     };
     await Promise.all([send(), send(), member(check, {})]);
-    assert.equal(await wallet(), before + BigInt(amount));
+    assert.equal(await wallet(), 0n);
+    const snapshot = await member('/api/store');
+    assert.equal(snapshot.checkout, null);
+    const reserved = snapshot.orders.filter((r) => r.sku === sku && r.state === 'reserved');
+    assert.equal(reserved.length, 1);
+    assert.deepEqual(reserved[0].external, { provider, cents: amount });
     assert.equal((await member(check, {})).state, 'paid');
     const refund = (action) => `/api/returns/${id}/${action}?provider=${provider}`;
     const reason = { reason: '隔离验证' };
     await member(refund('start'), reason, 403);
+    await call(refund('start'), reason, 409);
+    await member(`/api/orders/${reserved[0].id}/refund`, {});
+    assert.equal(await wallet(), before);
+    const routeStatus = async () =>
+      (await member('/api/refunds')).find((r) => r.payment === ticket.requestId)?.status;
+    assert.equal(await routeStatus(), 'waiting');
     const pending = provider === 'stripe' ? 'pending' : 'unknown';
     assert.equal((await call(refund('start'), reason)).state, pending);
     assert.equal(await wallet(), before);
@@ -451,7 +477,9 @@ export async function exercise({ tenant, db, sql, config, call, origin }) {
     const [posted] =
       await sql`SELECT sum(cents)::text AS amount FROM ledger_entries WHERE tenant=${tenant} AND debit=${`${provider}_refund_pending`} AND credit=${`${provider}_clearance`}`;
     assert.equal(posted.amount, amount);
-    console.log(`${provider} 支付、签名、查单、并发通知及原路退款核对通过`);
+    assert.equal(await routeStatus(), 'returned');
+    await member(`/api/refunds/${ticket.requestId}/wallet`, {}, 409);
+    console.log(`${provider} 混合支付、签名、查单、并发通知及原路退款核对通过`);
   }
   await exercisePayout({ tenant, db, sql, config, call, origin, member, json });
 }

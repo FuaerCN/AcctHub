@@ -16,7 +16,7 @@ export async function list(db: Db, tenant: string) {
 type Change =
   | { mode: 'create'; item: Offer; codes?: string[] }
   | { mode: 'update'; sku: string; item: Offer; version: number }
-  | { mode: 'restock'; sku: string; codes: string[] };
+  | { mode: 'restock'; sku: string; codes: string[]; source?: string; expiresAt?: string; version?: number };
 export async function change(db: Db, { tenant, buyer }: Actor, cmd: Change) {
   if (cmd.mode !== 'restock' && BigInt(cmd.item.price) < BigInt(cmd.item.cost))
     throw new Conflict('BELOW_COST');
@@ -33,11 +33,21 @@ export async function change(db: Db, { tenant, buyer }: Actor, cmd: Change) {
       if (!before) throw new Conflict('NOT_FOUND');
       if (cmd.mode === 'restock') {
         if (before.kind !== 'card') throw new Conflict('INVALID');
+        if (cmd.version !== undefined && before.version !== cmd.version) throw new Conflict('STALE');
         await tx.execute(
           sql`update offers set available=available+${cmd.codes.length},version=version+1 where tenant=${tenant} and sku=${sku}`
         );
       } else {
         const { title, price, cost, available } = cmd.item;
+        if (
+          before.cost !== cost &&
+          (
+            await tx.execute(
+              sql`select 1 from checkouts where tenant=${tenant} and sku=${sku} and state='pending' limit 1`
+            )
+          ).length
+        )
+          throw new Conflict('CONFLICT');
         if (before.version !== cmd.version || (before.kind === 'card' && before.available !== available))
           throw new Conflict('STALE');
         await tx.execute(
@@ -45,28 +55,45 @@ export async function change(db: Db, { tenant, buyer }: Actor, cmd: Change) {
         );
       }
     }
-    if (cmd.mode !== 'update' && cmd.codes && !(await addCards(tx, tenant, sku, cmd.codes)))
+    if (
+      cmd.mode !== 'update' &&
+      cmd.codes &&
+      !(await addCards(tx, tenant, sku, cmd.codes, {
+        actor: buyer,
+        source: cmd.mode === 'restock' ? cmd.source : undefined,
+        expiresAt: cmd.mode === 'restock' ? cmd.expiresAt : undefined,
+      }))
+    )
       throw new Conflict('DUPLICATE');
     const [after] = await tx.execute<Row>(
       sql`select ${columns} from offers where tenant=${tenant} and sku=${sku}`
     );
-    const id = randomUUID();
-    await tx.execute(sql`insert into catalog_changes(id,tenant,actor,sku,before_change,after_change)
- values(${id},${tenant},${buyer},${sku},${before ? JSON.stringify(before) : null}::jsonb,${JSON.stringify(after)}::jsonb)`);
-    const delta =
-      BigInt(after.cost) * BigInt(after.available) -
-      BigInt(before?.cost ?? 0) * BigInt(before?.available ?? 0);
-    if (delta !== 0n)
-      await post(
-        tx,
-        tenant,
-        `stock:${id}`,
-        delta > 0n ? 'inventory' : 'inventory_adjustment',
-        delta > 0n ? 'inventory_adjustment' : 'inventory',
-        delta > 0n ? delta : -delta
-      );
+    await recordCatalog(tx, { tenant, buyer }, before, after);
     return { sku };
   });
+}
+
+export async function recordCatalog(
+  tx: Db,
+  { tenant, buyer }: Actor,
+  before: Row | undefined,
+  after: Row & { batch?: string; template?: string }
+) {
+  const { sku } = after;
+  const id = randomUUID();
+  await tx.execute(sql`insert into catalog_changes(id,tenant,actor,sku,before_change,after_change)
+ values(${id},${tenant},${buyer},${sku},${before ? JSON.stringify(before) : null}::jsonb,${JSON.stringify(after)}::jsonb)`);
+  const delta =
+    BigInt(after.cost) * BigInt(after.available) - BigInt(before?.cost ?? 0) * BigInt(before?.available ?? 0);
+  if (delta !== 0n)
+    await post(
+      tx,
+      tenant,
+      `stock:${id}`,
+      delta > 0n ? 'inventory' : 'inventory_adjustment',
+      delta > 0n ? 'inventory_adjustment' : 'inventory',
+      delta > 0n ? delta : -delta
+    );
 }
 
 function digest(code: string) {

@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
+import { useOriginalFunds } from '../finance/refund-routing.ts';
 import { post } from '../ledger/index.ts';
 import { type Payment, verify } from './chain.ts';
 import { type Chain, Invalid } from './index.ts';
@@ -68,6 +69,7 @@ export async function refund(
  VALUES(${deposit.tenant},${id},${deposit.buyer},${actor.buyer},${deposit.cents},${deposit.network},${cfg.origin})
  ON CONFLICT DO NOTHING RETURNING topup`);
     if (!inserted.length) return null;
+    if (!(await useOriginalFunds(tx, actor.tenant, 'usdt', id))) throw new Invalid();
     await post(
       tx,
       actor.tenant,

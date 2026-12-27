@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { post } from '../ledger/index.ts';
+import { holdRefund } from './refund-routing.ts';
 
 // 直属邀请人与消费金政策均在下单时取快照。即使分佣计划向下取整为零，也不能再发消费金。
 export async function planCredit(tx: Db, tenant: string, id: string) {
@@ -31,10 +32,6 @@ export async function creditReward(tx: Db, tenant: string, id: string, reverse =
     BigInt(row.cents)
   );
 }
-export function creditCap(price: bigint, cost: bigint) {
-  const limit = price - (cost > 0n ? cost : 1n);
-  return limit > 0n ? limit : 0n;
-}
 export async function spendCredit(tx: Db, tenant: string, buyer: string, id: string, value: bigint) {
   const account = `promo:${buyer}`;
   const [row] = await tx.execute<{ available: string | null }>(
@@ -62,6 +59,7 @@ export async function refundSplit(
     `wallet:${buyer}`,
     total - credit
   );
+  await holdRefund(tx, tenant, { order: id });
   if (credit > 0n)
     await post(
       tx,

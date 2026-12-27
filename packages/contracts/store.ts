@@ -1,10 +1,13 @@
 import { z } from 'zod';
 import { MAX_CENTS } from '../money/index.ts';
+import { priceKinds } from '../money/pricing.ts';
+import { formAnswers } from './forms.ts';
 
 const cents = z
   .string()
   .regex(/^\d{1,19}$/)
   .pipe(z.string().refine((s) => BigInt(s) <= MAX_CENTS));
+const positiveCents = cents.refine((value) => !value.startsWith('0'));
 const product = z.object({
   kind: z.enum(['license', 'card']),
   sku: z.uuid(),
@@ -12,6 +15,9 @@ const product = z.object({
   price: cents,
 });
 const offer = product.extend({
+  instant: z.boolean().optional(),
+  warrantyDays: z.number().optional(),
+  hasForm: z.boolean().optional(),
   retail: cents.optional(),
   tags: z.array(z.string()).optional(),
   family: z.string().optional(),
@@ -29,14 +35,44 @@ const offer = product.extend({
   description: z.string().optional(),
   available: z.number().int().nonnegative(),
 });
+export const priceSnapshot = z.object({
+  kind: z.enum(priceKinds),
+  retail: cents,
+  discount: cents,
+  premium: cents,
+});
+export const pricePreview = z.object({ price: cents, pricing: priceSnapshot });
 export const order = product.extend({
+  createdAt: z.string().optional(),
+  finishedAt: z.string().nullish(),
+  warrantyDays: z.number().optional(),
+  external: z
+    .object({ provider: z.enum(['stripe', 'alipay', 'epay', 'usdt']), cents: positiveCents })
+    .nullish(),
+  pricing: priceSnapshot.nullish(),
   id: z.uuid(),
   promoCents: cents.optional(),
   reviewPending: z.boolean().optional(),
   group_id: z.uuid().nullable().optional(),
   state: z.enum(['reserved', 'claimed', 'refunded', 'revoked', 'forming']),
 });
-export const catalog = z.object({ balance: cents, offers: z.array(offer), orders: z.array(order) });
+export const checkout = product.omit({ price: true }).extend({
+  requestId: z.uuid(),
+  expectedCents: cents,
+  promoCents: cents.nullable(),
+  retail: cents.nullable(),
+  discount: cents,
+  coupon: z.string().nullable(),
+  expiresAt: z.coerce.date(),
+  instant: z.boolean(),
+  warrantyDays: z.number().int(),
+});
+export const catalog = z.object({
+  checkout: checkout.nullable(),
+  balance: cents,
+  offers: z.array(offer),
+  orders: z.array(order),
+});
 export type Offer = z.infer<typeof offer>;
 export type Order = z.infer<typeof order>;
 export const uuid = z.uuid().toLowerCase();
@@ -45,8 +81,10 @@ export const coupon = z
   .trim()
   .toUpperCase()
   .regex(/^[A-Z0-9-]{4,32}$/);
-const positiveCents = cents.refine((value) => !value.startsWith('0'));
+
 export const command = z.strictObject({
+  instant: z.boolean().optional(),
+  form: formAnswers.optional(),
   sku: uuid,
   requestId: uuid,
   coupon: coupon.optional(),

@@ -1,8 +1,8 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
-import { post } from '../ledger/index.ts';
 import { formatCny, parseCny } from '../money/index.ts';
+import { receive } from '../store/tenders.ts';
 
 type Db = PostgresJsDatabase;
 type Owner = { tenant: string; buyer: string };
@@ -20,6 +20,7 @@ export type Merchant = {
   verify: (params: Record<string, string>) => boolean;
 };
 type Topup = Owner & {
+  request_id: string;
   merchant: string;
   id: string;
   app_id: string;
@@ -29,7 +30,7 @@ type Topup = Owner & {
   trade_no: string | null;
   state: string;
 };
-const columns = sql`id,tenant,buyer,merchant,app_id,seller_id,cents::text,qr,trade_no,state`;
+const columns = sql`request_id,id,tenant,buyer,merchant,app_id,seller_id,cents::text,qr,trade_no,state`;
 export class InvalidReceipt extends Error {}
 export class UnknownPayment extends Error {}
 const trade = z.object({
@@ -123,14 +124,7 @@ async function confirm(db: Db, g: Merchant, raw: unknown, expected?: string) {
     if (expected && !row.qr) throw new UnknownPayment();
     await tx.execute(sql`UPDATE alipay_topups SET state='paid',trade_no=${data.trade_no},paid_at=clock_timestamp()
      WHERE id=${row.id}`);
-    await post(
-      tx,
-      row.tenant,
-      `alipay:${row.id}`,
-      'alipay_clearance',
-      `wallet:${row.buyer}`,
-      BigInt(row.cents)
-    );
+    await receive(tx, 'alipay', row);
     return result({ ...row, state: 'paid' });
   });
 }

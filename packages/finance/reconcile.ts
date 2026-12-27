@@ -68,6 +68,15 @@ async function checkFinance(db: PostgresJsDatabase, tenant: string) {
       ('paid','payout_pending','cash',w.state='paid')
     ) x(kind,debit,credit,required) WHERE w.tenant=${tenant} AND x.required
     UNION ALL
+    SELECT x.kind||':'||r.payment,x.debit,x.credit,r.cents FROM checkout_refunds r
+    CROSS JOIN LATERAL (VALUES
+     ('route_hold','wallet:'||r.buyer,'return_due:'||r.buyer,true),
+     ('route_release','return_due:'||r.buyer,'wallet:'||r.buyer,r.destination IS NOT NULL)
+    ) x(kind,debit,credit,required) WHERE r.tenant=${tenant} AND x.required
+    UNION ALL
+    SELECT 'service_credit:'||r.order_id,'service_cost','wallet:'||p.buyer,r.cents FROM support_credits r
+    JOIN purchases p ON p.tenant=r.tenant AND p.id=r.order_id WHERE r.tenant=${tenant}
+    UNION ALL
     SELECT 'voucher:'||digest, 'voucher_expense', 'wallet:'||redeemed_by,cents
     FROM vouchers WHERE tenant=${tenant} AND redeemed_by IS NOT NULL
     UNION ALL
@@ -152,16 +161,26 @@ async function checkFinance(db: PostgresJsDatabase, tenant: string) {
   ), actual AS (
     SELECT event,debit,credit,cents FROM ledger_entries WHERE tenant=${tenant}
     AND split_part(event,':',1) NOT IN ('reserve','sale','cost','refund','promo_spend','promo_refund')
-    AND (split_part(event,':',1) IN ('commission','withdraw','reject','paid','voucher','warranty','topup','reversal','clawback','offset','upstream','restock','stock','alipay','epay','usdt','return_hold','return_paid','return_release','adjust','tier_fee','tier_reward','promo_reward','promo_revoke','promo_reverse','alipay_hold','alipay_paid','alipay_release','epay_hold','epay_paid','epay_release','usdt_hold','usdt_paid','usdt_release')
+    AND (split_part(event,':',1) IN ('route_hold','route_release','service_credit','commission','withdraw','reject','paid','voucher','warranty','topup','reversal','clawback','offset','upstream','restock','stock','alipay','epay','usdt','return_hold','return_paid','return_release','adjust','tier_fee','tier_reward','promo_reward','promo_revoke','promo_reverse','alipay_hold','alipay_paid','alipay_release','epay_hold','epay_paid','epay_release','usdt_hold','usdt_paid','usdt_release')
     OR ARRAY[debit,credit] && ARRAY['unearned','sales','cost_of_sales','commission','payout_pending',
-      'tier_income','voucher_expense','promo_expense','warranty_cost','wallet_adjustments','upstream_wallet',
+      'tier_income','voucher_expense','promo_expense','warranty_cost','service_cost','wallet_adjustments','upstream_wallet',
       'stripe_clearance','epay_clearance','alipay_clearance','usdt_clearance','stripe_refund_pending',
       'epay_refund_pending','alipay_refund_pending','usdt_refund_pending']
-    OR split_part(debit,':',1) IN ('receivable','promo') OR split_part(credit,':',1) IN ('receivable','promo'))
+    OR split_part(debit,':',1) IN ('receivable','promo','return_due') OR split_part(credit,':',1) IN ('receivable','promo','return_due'))
   )
   SELECT event FROM expected FULL JOIN actual USING(event)
   WHERE (expected.debit,expected.credit,expected.cents)
     IS DISTINCT FROM (actual.debit,actual.credit,actual.cents)
+  UNION ALL
+  SELECT 'route_invalid:'||cp.request_id FROM checkout_payments cp
+  JOIN checkouts c ON c.tenant=cp.tenant AND c.buyer=cp.buyer AND c.request_id=cp.checkout_id
+  LEFT JOIN purchases p ON p.tenant=c.tenant AND p.id=c.order_id
+  LEFT JOIN order_reversals rev ON rev.tenant=c.tenant AND rev.order_id=c.order_id
+  LEFT JOIN checkout_refunds r ON r.tenant=cp.tenant AND r.payment=cp.request_id
+  WHERE cp.tenant=${tenant} AND (
+    (cp.state='unallocated' OR (cp.state='applied' AND (p.state='refunded' OR rev.order_id IS NOT NULL))) IS DISTINCT FROM (r.payment IS NOT NULL)
+    OR (r.payment IS NOT NULL AND (cp.buyer,cp.cents,cp.provider,cp.receipt_id)
+      IS DISTINCT FROM (r.buyer,r.cents,r.provider,r.receipt_id)))
   UNION ALL
   SELECT 'commission_invalid:'||purchase FROM (${allocationCheck(tenant)}) invalid
   UNION ALL

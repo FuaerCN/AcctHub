@@ -3,13 +3,26 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import { freemem, tmpdir, totalmem } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 
 import { setTimeout as wait } from 'node:timers/promises';
 
 import postgres from 'postgres';
+// Windows 上本地构建、数据库和浏览器共用宿主内存。只在扩容前等待，清理路径不等待。
+export async function waitForMemory(stage: string) {
+  if (process.platform !== 'win32') return;
+  const minimum = Math.min(3 * 1024 ** 3, totalmem() / 5);
+  if (freemem() >= minimum) return;
+  console.info(`等待宿主机释放内存，再启动${stage}`);
+  for (let i = 0; i < 60; i++) {
+    await wait(3000);
+    if (freemem() >= minimum) return;
+  }
+  throw new Error(`宿主机可用内存不足，未启动${stage}`);
+}
 export async function temporaryDatabase(demo = false) {
+  await waitForMemory('临时数据库');
   const password = randomBytes(24).toString('hex');
   const run = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
   // 仅允许创建独立临时库，不向开发机已有数据库执行迁移。

@@ -5,6 +5,7 @@ import { formatCny } from '../../packages/money';
 import { ok } from './auth';
 import { Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
+import { type PaymentTarget, paymentRequest } from './tender';
 
 const words = {
   'zh-CN': [
@@ -202,7 +203,7 @@ const schema = z.object({
 });
 const fixed = (s: string) => `${s.slice(0, -4)}.${s.slice(-4)}`;
 
-export function Usdt({ session, t, lang }: Props & { lang: string }) {
+export function Usdt({ session, t, lang, target }: Props & { lang: string; target?: PaymentTarget }) {
   const [auto, manual, check, refund, confirm, held, returned, failed, fixedRate] =
     more[lang as keyof typeof more] ?? more.en;
   const [
@@ -234,8 +235,14 @@ export function Usdt({ session, t, lang }: Props & { lang: string }) {
     refetchInterval: 30000,
   });
   const change = useMutation({
-    mutationFn: ({ path, data }: { path: string; data: object }) =>
-      api(ok, session, `/usdt/${path}`, post(data)),
+    mutationFn: async ({ path, data }: { path: string; data: object }) => {
+      if (target && path === 'quote' && 'network' in data) {
+        const network = String(data.network);
+        const request = await paymentRequest(session, target, 'usdt', network);
+        return api(ok, session, '/usdt/quote', post({ ...request, network }));
+      }
+      return api(ok, session, `/usdt/${path}`, post(data));
+    },
     onSuccess: () => {
       requestId.current = crypto.randomUUID();
       return client.invalidateQueries();
@@ -245,7 +252,7 @@ export function Usdt({ session, t, lang }: Props & { lang: string }) {
   if (!q.data || (!q.data.items.length && !q.data.networks.length)) return null;
   return (
     <details>
-      <summary>{heading}</summary>
+      <summary>{target ? 'USDT' : heading}</summary>
       <p>{hint}</p>
       {!!q.data.networks.length && (
         <form
@@ -269,10 +276,16 @@ export function Usdt({ session, t, lang }: Props & { lang: string }) {
               </option>
             ))}
           </select>
-          <label>
-            {whole} (USDT)
-            <input type="number" name="whole" min={1} max={100000} required />
-          </label>
+          {target ? (
+            <strong>
+              {t.totalDue} ¥{formatCny(BigInt(target.cents))}
+            </strong>
+          ) : (
+            <label>
+              {whole} (USDT)
+              <input type="number" name="whole" min={1} max={100000} required />
+            </label>
+          )}
           <button type="submit" disabled={change.isPending}>
             {quote}
           </button>

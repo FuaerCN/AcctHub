@@ -439,7 +439,28 @@ export function FilterOffers({
   );
 }
 
-export function PublicShop({ slug, t }: { slug: string; t: Text }) {
+let destination: { slug: string; sku?: string } | undefined;
+export function targetStore(slug: string, sku?: string) {
+  destination = { slug, sku };
+}
+export function useStoreIntent(slug: string, ready: boolean, offers?: readonly { sku: string }[]) {
+  useEffect(() => {
+    if (!ready || !destination) return;
+    const intent = destination;
+    destination = undefined;
+    if (intent.slug !== slug) return;
+    const id = intent.sku
+      ? offers?.some((item) => item.sku === intent.sku)
+        ? `offer-${intent.sku}`
+        : 'offers-title'
+      : 'orders-title';
+    const node = document.getElementById(id) ?? document.getElementById('offers-title');
+    node?.focus();
+    node?.scrollIntoView({ block: 'center' });
+  }, [ready, slug, offers]);
+}
+
+export function PublicShop({ slug, t, select }: { slug: string; t: Text; select: (item: Offer) => void }) {
   const { data, error } = useStorefront(slug);
   if (error || !data) return null;
   return (
@@ -467,6 +488,11 @@ export function PublicShop({ slug, t }: { slug: string; t: Text }) {
                 <Term days={item.serviceDays} />
                 {item.description && <div style={{ whiteSpace: 'pre-wrap' }}>{item.description}</div>}
                 <small>{item.available ? `${t.stock} · ${item.available}` : t.SOLD_OUT}</small>
+                {item.available > 0 && !data.paused && (
+                  <button type="button" onClick={() => select(item)}>
+                    {t.buy}
+                  </button>
+                )}
               </article>
             ))}
           </div>

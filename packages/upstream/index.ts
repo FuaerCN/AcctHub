@@ -243,7 +243,13 @@ async function sync(db: Db, tenant: string, intent: Intent, first: boolean) {
     const item = await tx.execute(
       sql`SELECT 1 FROM offers WHERE tenant=${tenant} AND sku=${sku} AND kind='card' AND cost=${cents} FOR UPDATE`
     );
-    if (!item.length || !(await addCards(tx, tenant, sku, [parsed.data.delivery])))
+    if (
+      !item.length ||
+      !(await addCards(tx, tenant, sku, [parsed.data.delivery], {
+        source: source.id,
+        upstreamRequest: requestId,
+      }))
+    )
       return update('review', parsed.data.order.id);
     await tx.execute(
       sql`UPDATE offers SET available=available+1,version=version+1 WHERE tenant=${tenant} AND sku=${sku}`

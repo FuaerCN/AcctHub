@@ -9,6 +9,12 @@
 3. 在隔离环境试用[演示收银台](demo.md)，再按[渠道接入](integrations.md)配置收款和核对。
 4. 上线后按[巡检手册](operations.md)检查任务与差异，再执行[关账](closing.md)。
 
+## 日常使用
+
+- 买家可查阅[游客找回与升级](guest.md)、[收银台与售后](checkout.md)、[我的资产](assets.md)及[通知中心](notifications.md)。
+- 商家可查阅[工作台与客户](desk.md)、[商品与供应](supply.md)、[成交计价](pricing.md)和[购买表单](forms.md)。
+- 接入方从[开发者中心](developer.md)获取接口契约与示例。
+
 ## 对接业务
 
 | 目标           | 入口                                                                                                                          |

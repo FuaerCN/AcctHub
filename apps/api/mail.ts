@@ -32,6 +32,7 @@ export function installMail(app: Hono<{ Variables: { actor: Actor } }>, db: Post
     if (!enabled()) return c.json({ code: 'NOT_FOUND' }, 404);
     const input = mailbox
       .extend({
+        recover: z.boolean().default(false),
         code: z
           .string()
           .trim()

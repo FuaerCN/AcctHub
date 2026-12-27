@@ -9,7 +9,11 @@ import { authorize, disable, lockSession, setup } from './security.ts';
 type Db = PostgresJsDatabase;
 type Subject = { tenant: string; buyer: string };
 type Principal = Subject & { email: string; role: 'admin' | 'agent' | 'member'; slug: string };
-export type SignedIn = Principal & { session_id: string; guest?: boolean };
+export type SignedIn = Principal & {
+  duty?: import('../contracts/staff.ts').Duty | null;
+  session_id: string;
+  guest?: boolean;
+};
 export const passwordSchema = z.string().min(12).max(128);
 export const credentials = z.strictObject({
   slug: z
@@ -63,7 +67,7 @@ export async function issueSession(db: Db, tenant: string, buyer: string) {
 
 export async function session(db: Db, token: string): Promise<SignedIn | undefined> {
   const [actor] = await db.execute<SignedIn>(sql`
- SELECT tenant,buyer,role,email,slug,password_hash='guest' as guest,sessions.id AS session_id FROM sessions JOIN accounts USING(tenant,buyer)
+ SELECT (select duty from staff_assignments s where s.tenant=accounts.tenant and s.buyer=accounts.buyer and s.accepted_at is not null and s.revoked_at is null) as duty,tenant,buyer,role,email,slug,password_hash='guest' as guest,sessions.id AS session_id FROM sessions JOIN accounts USING(tenant,buyer)
  JOIN tenants USING(tenant) WHERE not suspended AND digest=${digest(token)} AND expires_at>clock_timestamp()`);
   return actor;
 }

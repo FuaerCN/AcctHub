@@ -8,7 +8,11 @@ import { afterAll, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { installIdentity } from '../../apps/api/identity.ts';
 import { installMail } from '../../apps/api/mail.ts';
+import { session } from '../identity/index.ts';
+import { post } from '../ledger/index.ts';
 import type { Actor } from '../store/index.ts';
+import { buy } from '../store/index.ts';
+import { snapshot } from '../store/read.ts';
 import { drainMail } from './index.ts';
 
 const url = process.env.ACCT_TEST_URL;
@@ -115,4 +119,65 @@ it('游客邮箱验证后创建交易主体，同一码并发消费一次，已�
   expect(
     await db.execute(sql`select 1 from guest_codes join tenants using(tenant) where slug=${slug}`)
   ).toHaveLength(0);
+});
+
+it('游客跨设备找回原订单，升级保留余额和交易主体，旧会话全部失效', async () => {
+  const slug = randomUUID(),
+    tenant = randomUUID(),
+    sku = randomUUID(),
+    email = 'returning@example.org';
+  await client`insert into tenants(tenant,slug) values(${tenant},${slug})`;
+  const inbox: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init: RequestInit) => {
+      inbox.push(JSON.parse(String(init.body)).text);
+      return Response.json({ id: randomUUID() });
+    })
+  );
+  vi.stubEnv('RESEND_API_KEY', 'test');
+  vi.stubEnv('MAIL_FROM', 'mail@example.org');
+  const receive = async (length: number) => {
+    await drainMail(db, tenant);
+    const code = inbox
+      .splice(0)
+      .map((message) => message.split('\n')[1])
+      .find((line) => line?.length === length);
+    if (!code) throw new Error('未收到测试邮箱验证码');
+    return code;
+  };
+  const token = async (response: Response) =>
+    z.object({ token: z.string() }).parse(await response.json()).token;
+  const enter = async (recover: boolean) => {
+    const data = { slug, email, recover };
+    expect((await call('guest', data)).status).toBe(200);
+    return token(await call('guest', { ...data, code: await receive(24) }));
+  };
+  const first = await enter(false);
+  const guest = await session(db, first);
+  if (!guest?.guest) throw new Error('需要已验证的游客');
+  await client`insert into offers(tenant,sku,title,price,cost,available) values(${tenant},${sku},'游客购买测试',500,0,1)`;
+  await post(db, tenant, 'opening', 'cash', `wallet:${guest.buyer}`, 900n);
+  const order = await buy(db, guest, { requestId: randomUUID(), sku, expectedCents: '500' });
+  const second = await enter(true);
+  const verify = async (value: string, isGuest: boolean) => {
+    const actor = await session(db, value);
+    if (!actor) throw new Error('无有效会话');
+    expect(actor).toMatchObject({ tenant, buyer: guest.buyer, guest: isGuest });
+    expect(await snapshot(db, actor)).toMatchObject({ balance: '400', orders: [{ id: order.id }] });
+  };
+  await verify(second, true);
+  await call('mail/request', { slug, email });
+  const password = randomUUID(),
+    reset = await receive(32);
+  expect((await call('mail/reset', { slug, email, password, reset })).status).toBe(200);
+  for (const old of [first, second]) expect(await session(db, old)).toBeUndefined();
+  await verify(await token(await call('login', { slug, email, password })), false);
+  const missing = 'nobody@example.org';
+  expect((await call('guest', { slug, email: missing, recover: true })).status).toBe(200);
+  expect(await client`select 1 from guest_codes where tenant=${tenant} and email=${missing}`).toHaveLength(0);
+  await call('guest', { slug, email: missing });
+  const code = await receive(24);
+  expect((await call('guest', { slug, email: missing, recover: true, code })).status).toBe(401);
+  expect(await client`select 1 from accounts where tenant=${tenant} and email=${missing}`).toHaveLength(0);
 });

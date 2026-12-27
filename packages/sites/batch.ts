@@ -42,7 +42,8 @@ export async function inspect(
   const rows = await db.execute<Status>(sql`select o.sku,o.version,o.available,o.restricted,
  o.price<o.cost as "belowCost",o.published<>${published} as changed,
  exists(select from group_sales where tenant=o.tenant and sku=o.sku and state='open') as "groupOpen",
- (o.kind='card' and o.available<>(select count(*) from stock_cards c where c.tenant=o.tenant and c.sku=o.sku and c.order_id is null and c.corrupted_at is null)) as "invalidCards",
+ (o.kind='card' and o.available+(select count(*) from checkouts h where h.tenant=o.tenant and h.sku=o.sku and h.state='pending')
+ <>(select count(*) from sellable_cards c where c.tenant=o.tenant and c.sku=o.sku)) as "invalidCards",
  o.restricted<>exists(select from pricing_rules where tenant=o.tenant and sku=o.sku and retired_at is null) as "invalidRule"
  from offers o where o.tenant=${tenant} and o.sku in (${ids}) order by o.sku`);
   const expected = new Map(items.map((item) => [item.sku, item.version]));

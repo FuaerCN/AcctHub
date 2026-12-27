@@ -1,7 +1,7 @@
 export default {
   reviewLabel: '待审核',
   clearSearch: '清除搜索',
-  refundWallet: '退回钱包',
+  refundWallet: '退款总额（外部款在售后审核）',
   afterBalance: '预计钱包余额',
   orderNumber: '订单号',
   STORAGE: '无法在此标签页保存操作，尚未发出请求。请检查浏览器存储设置。',
@@ -145,9 +145,11 @@ export default {
   resumeTrading: '恢复交易',
   tradeReason: '操作原因',
   shortfall: '还需充值',
-  fund: '前往充值',
+  fund: '锁定库存并补款',
   continueBuy: '继续购买',
-  fundNote: '充值不会锁定库存或自动下单。到账后请确认购买，售罄时余额留在钱包。',
+  onlinePay: '在线支付',
+  fundNote:
+    '锁价留货 15 分钟。通过本单渠道付款后自动购买，兑换余额后请继续购买。逾期或重复来款可在售后查看，付款后请勿重复支付。',
   PAUSED: '暂停期间不接受新订单、上游采购、提现申请和审批。已购订单仍可领取或按条件退款。',
   STALE: '内容已变更，请刷新后重试。',
   DUPLICATE: '卡密或优惠码已存在。',

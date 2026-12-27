@@ -14,6 +14,7 @@ import { balance } from '../packages/ledger/index.ts';
 import { drainMail } from '../packages/mail/index.ts';
 import { configureLimit } from '../packages/store/fulfillment.ts';
 import { fixture } from './store-fixture.ts';
+import { waitForMemory } from './temporary-postgres.ts';
 
 const launches = {
   chromium: () => chromium.launch(),
@@ -93,6 +94,7 @@ try {
   if (!addr || typeof addr === 'string') throw new Error('未获取测试端口');
   for (const project of projects) {
     if (!Object.hasOwn(launches, project)) throw new Error(`未知浏览器 ${project}`);
+    await waitForMemory(project);
     const browser = await launches[project as keyof typeof launches]();
     try {
       console.log(`开始浏览器回归 ${project} ${browser.version()}`);
@@ -243,6 +245,22 @@ try {
       await checkLayout(page, '桌面领取');
       await page.setViewportSize(mobile);
       await checkLayout(page, '移动领取');
+      await page.locator('#assets > summary').click();
+      const again = page.locator('#assets').getByRole('button', { name: /再次购买/ });
+      await expect(again).toHaveCount(1);
+      await checkLayout(page, '移动资产');
+      await again.click();
+      await expect(page.getByRole('dialog')).toContainText('12.90');
+      await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
+      await page.click('#nav-support');
+      await page.getByText('发起售后', { exact: false }).first().click();
+      await page.getByLabel('问题类型').selectOption('description');
+      await page.getByLabel('描述问题，请勿发送密码或卡密').fill('说明与版本不符');
+      await page.getByRole('button', { name: '发送', exact: true }).click();
+      await expect(page.getByText('说明与版本不符', { exact: false })).toBeVisible();
+      await expect(page.locator('article details[open] [role=status]')).toBeVisible();
+      await checkLayout(page, '移动售后');
+      await expect.poll(() => pending.size).toBe(0);
       await page.reload();
       expect(await balance(db, tenant, `wallet:${beneficiary}`)).toBe(500n);
       await requestWithdrawal(db, { tenant, buyer: beneficiary }, crypto.randomUUID(), 500n);
@@ -315,6 +333,14 @@ try {
         delete process.env.PAYOUT_GATEWAYS;
       }
       await page.click('#nav-manage');
+      const desk = page.locator('#merchant-desk');
+      await expect(page.locator('#supply')).toContainText('近 30 天上游采购质量');
+      await desk.locator('#desk-panel').getByRole('button', { name: '订单资金明细', exact: true }).click();
+      await desk.locator('[name=order]').fill(claimed);
+      await desk.locator('button[type=submit]').click();
+      await expect(desk).toContainText('最近 100 条凭证');
+      await expect(desk).toContainText('12.90');
+      await checkLayout(page, '移动经营工作台');
       for (const scope of ['卡密', '验证器', '邮件']) {
         const title = page.getByText(`${scope}密钥轮换`, { exact: true });
         const panel = title.locator('..');
@@ -368,7 +394,9 @@ try {
       expect(registered.status()).toBe(200);
       await expect(page.locator('#nav-store')).toBeVisible({ timeout: 15000 });
       await page.getByRole('button', { name: '购买', exact: true }).click();
-      await page.getByRole('dialog').getByRole('button', { name: '前往充值' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: '锁定库存并补款' }).click();
+      await expect(page.locator('#funding time')).toBeVisible();
+      await expect.poll(() => pending.size).toBe(0);
       await page.reload();
       await expect(page.locator('#funding')).toContainText('12.90');
       await page.fill('#redeem-form input', code);
@@ -387,7 +415,7 @@ try {
       expect(
         await configureLimit(db, { tenant, buyer: admin.buyer }, { ...policy, capacity: 0, version: 1 })
       ).toBe(true);
-      await page.getByRole('button', { name: '购买', exact: true }).click();
+      await page.click('#resume-buy');
       await page.getByRole('dialog').getByRole('button', { name: '购买', exact: true }).click();
       await expect(page.locator('.order').filter({ hasText: '待审核' })).toHaveCount(1);
       await expect(page.getByRole('button', { name: '领取授权', exact: true })).toHaveCount(0);

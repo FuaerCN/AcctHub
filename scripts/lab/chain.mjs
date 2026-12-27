@@ -230,15 +230,34 @@ export async function exercise({ tenant, sql, db, config, call, origin }) {
   assert.equal((await user()).items.length, 0);
   assert.equal((await control({ stale: false })).quotes, 1);
 
+  const { sku } = await call('/api/offers', {
+    title: '链上订单验证',
+    price: '7257',
+    cost: '300',
+    available: 1,
+    published: true,
+  });
   for (const [i, chain] of [...networks, networks[1]].entries()) {
     const { network, address, contract } = chain;
     const failure = i === networks.length;
-    const input = { network, whole: failure ? 11 : 10, requestId: randomUUID() };
+    const checkout = failure
+      ? null
+      : await request(`${origin}/api/checkout`, { sku, expectedCents: '7257', requestId: randomUUID() });
+    const input = checkout
+      ? {
+          network,
+          ...(await request(`${origin}/api/checkout/${checkout.requestId}/payments`, {
+            provider: 'usdt',
+            method: network,
+            cents: '7257',
+          })),
+        }
+      : { network, whole: 11, requestId: randomUUID() };
     await user('/quote', input);
     if (i === 0) {
       await control({ stale: true });
       await user('/quote', input);
-      await user('/quote', { ...input, whole: 12 }, 409);
+      await user('/quote', { ...input, cents: '7258' }, 409);
       assert.equal((await control({ stale: false })).quotes, 2);
     }
     const { items } = await user();
@@ -248,7 +267,7 @@ export async function exercise({ tenant, sql, db, config, call, origin }) {
     assert.equal(quote.network, network);
     assert.equal(quote.source, 'coingecko');
     assert.equal(quote.rate, '72567');
-    assert.equal(quote.units, failure ? '110001' : '100001');
+    assert.equal(quote.units, failure ? '110001' : '99998');
     assert.equal(quote.cents, failure ? '7982' : '7257');
     const amount = BigInt(quote.cents);
     const { id, units } = quote;
@@ -297,7 +316,17 @@ export async function exercise({ tenant, sql, db, config, call, origin }) {
     assert.equal(entries.length, 1);
     assert.equal(entries[0].cents, quote.cents);
     assert.equal(paid.payer, details.destination);
-    assert.equal(await wallet(), amount);
+    assert.equal(await wallet(), failure ? amount : 0n);
+    if (checkout) {
+      const snapshot = await request(`${origin}/api/store`);
+      assert.equal(snapshot.checkout, null);
+      const reserved = snapshot.orders.filter((r) => r.sku === sku && r.state === 'reserved');
+      assert.equal(reserved.length, 1);
+      assert.deepEqual(reserved[0].external, { provider: 'usdt', cents: '7257' });
+      await request(`${origin}/api/orders/${reserved[0].id}/refund`, {});
+      assert.equal(await wallet(), 0n);
+      assert.equal(await balance(db, tenant, `return_due:${member}`), amount);
+    }
     await user('/refund', { id }, 403);
     const refund = () => call('/api/usdt/refund', { id });
     await Promise.all([refund(), refund()]);

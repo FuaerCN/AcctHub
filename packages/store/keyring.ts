@@ -29,13 +29,22 @@ export function seal(key: Buffer, tenant: string, sku: string, code: string | Bu
 export function open(key: Buffer, tenant: string, sku: string, sealed: string) {
   return decrypt(key, `${tenant}:${sku}`, sealed);
 }
+export function formContext(row: {
+  tenant: string;
+  buyer: string;
+  sku: string;
+  request_id: string;
+  revision: number;
+}) {
+  return `purchase-form:${row.tenant}:${row.buyer}:${row.sku}:${row.request_id}:${row.revision}`;
+}
 function keyTag(keys: Keys, v: number) {
   return createHmac('sha256', secret(keys, v)).update('accthub:card-key').digest('hex');
 }
 export async function verifyKeyRing(db: Db) {
   using keys = cardKeys();
   const rows = await db.execute<{ v: number; tag: string | null }>(sql`
- with required(v) as (select distinct key_version from stock_cards union select max(version) from card_rotations group by tenant)
+ with required(v) as (select distinct key_version from stock_cards union select key_version from purchase_answers union select max(version) from card_rotations group by tenant)
  select v,tag from required left join card_key_tags on version=v`);
   for (const { v, tag } of rows) {
     const key = secret(keys, v);
@@ -66,8 +75,8 @@ export async function status(db: Db, tenant: string, keys: Pick<Keys, 'keys'> = 
   const [s] = await db.execute<{
     version: number;
     remaining: string;
-  }>(sql`with current_key as(select coalesce(max(version),(select max(key_version) from stock_cards where tenant=${tenant}),(select card_floor from custody_releases order by revision desc limit 1),${Math.min(...keys.keys())}::integer) as version from card_rotations where tenant=${tenant})
- select version,(select count(*)::text from stock_cards where tenant=${tenant} and key_version<>version) as remaining from current_key`);
+  }>(sql`with current_key as(select coalesce(max(version),greatest((select max(key_version) from stock_cards where tenant=${tenant}),(select max(key_version) from purchase_answers where tenant=${tenant})),(select card_floor from custody_releases order by revision desc limit 1),${Math.min(...keys.keys())}::integer) as version from card_rotations where tenant=${tenant})
+ select version,((select count(*) from stock_cards where tenant=${tenant} and key_version<>version)+(select count(*) from purchase_answers where tenant=${tenant} and key_version<>version))::text as remaining from current_key`);
   return s;
 }
 export async function activeKeys(db: Db, tenant: string, keys: Keys) {
@@ -93,7 +102,8 @@ export async function rotate(db: Db, tenant: string, buyer: string, expected: nu
       );
     }
     const previous = await tx.execute<{ v: number }>(
-      sql`select distinct key_version as v from stock_cards where tenant=${tenant} and key_version<>${next}`
+      sql`select distinct key_version as v from stock_cards where tenant=${tenant} and key_version<>${next}
+      union select key_version from purchase_answers where tenant=${tenant} and key_version<>${next}`
     );
     for (const row of previous) await pin(tx, keys, row.v);
     await pin(tx, keys, next);
@@ -118,6 +128,32 @@ export async function rotate(db: Db, tenant: string, buyer: string, expected: nu
       await tx.execute(
         sql`update stock_cards c set sealed=v.sealed,fingerprint=v.fingerprint,key_version=${next} from (values ${sql.join(values, sql`,`)}) v(id,sealed,fingerprint) where c.tenant=${tenant} and c.id=v.id`
       );
+    }
+    // 两类密文每轮合计最多处理 50 条，表单不参与卡密指纹去重。
+    if (rows.length < 50) {
+      const answers = await tx.execute<{
+        tenant: string;
+        buyer: string;
+        sku: string;
+        request_id: string;
+        revision: number;
+        sealed: string;
+        key_version: number;
+      }>(sql`
+        select tenant,buyer,sku,request_id,revision,sealed,key_version from purchase_answers
+        where tenant=${tenant} and key_version<>${next} order by buyer,request_id limit ${50 - rows.length} for update skip locked`);
+      if (answers.length) {
+        const values = answers.map((answer) => {
+          const context = formContext(answer);
+          const sealed = withPlaintext(secret(keys, answer.key_version), context, answer.sealed, (bytes) =>
+            encrypt(target, context, bytes)
+          );
+          return sql`(${answer.buyer}::uuid,${answer.request_id}::uuid,${sealed})`;
+        });
+        await tx.execute(sql`update purchase_answers a set sealed=v.sealed,key_version=${next}
+          from (values ${sql.join(values, sql`,`)}) v(buyer,request_id,sealed)
+          where a.tenant=${tenant} and a.buyer=v.buyer and a.request_id=v.request_id`);
+      }
     }
     return await status(tx, tenant, keys);
   });
