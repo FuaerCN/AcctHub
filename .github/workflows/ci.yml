@@ -57,11 +57,15 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: 仲裁与联合故障
         run: pnpm run test:quorum
+      - name: 控制进程冻结与看门狗断机
+        run: pnpm run test:watchdog
       - name: 双站租约接管
         run: pnpm run test:regions
       - name: 独立证书签发与续期
         run: pnpm run test:acme
       - name: 密钥发布和退役
         run: pnpm run test:custody
+      - name: 独立 Vault 与软设备托管
+        run: pnpm run test:custody-real
       - name: 独立存储恢复
         run: pnpm run test:archive

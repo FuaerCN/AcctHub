@@ -94,14 +94,15 @@ async function sha(stream, limit = maxBytes) {
 async function run() {
   const [mode, requested, ...extra] = process.argv.slice(2);
   const pushing = mode === 'push',
+    verifying = mode === 'verify',
     id = pushing ? randomUUID() : requested;
   requireValue(
-    !extra.length &&
+    extra.length === (verifying ? 2 : 0) &&
       (pushing
         ? !requested
-        : mode === 'restore' &&
+        : (mode === 'restore' || verifying) &&
           /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)),
-    '用法：node scripts/backup.mjs push 或 restore <归档UUID>'
+    '用法：node scripts/backup.mjs push、restore <归档UUID> 或 verify <归档UUID> <SHA256> <保留截止UTC>'
   );
   const endpoint = new URL(env.BACKUP_ENDPOINT);
   requireValue(
@@ -114,29 +115,60 @@ async function run() {
     '存储必须为独立 HTTPS 地址'
   );
   const token = readSecret('BACKUP_TOKEN'),
-    key = readSecret('BACKUP_KEY');
+    key = verifying ? null : readSecret('BACKUP_KEY');
   requireValue(
-    /^[!-~]{16,2048}$/.test(token) && /^[0-9a-f]{64}$/i.test(key) && token !== key,
+    /^[!-~]{16,2048}$/.test(token) && (verifying || (/^[0-9a-f]{64}$/i.test(key) && token !== key)),
     '令牌或归档密钥无效'
   );
   const uri = `${endpoint.href.replace(/\/$/, '')}/${id}.pg.enc`;
   const aad = Buffer.from(`accthub:archive:v1:${id}`);
   const headers = { Authorization: `Bearer ${token}`, 'Accept-Encoding': 'identity' };
-  const get = async () => {
+  const validDate = (value) => Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+  function confirm(headers, until) {
+    const deadline = headers.get('X-Archive-Retain-Until');
+    requireValue(
+      headers.get('X-Archive-Lock') === 'immutable' &&
+        validDate(deadline) &&
+        Date.parse(deadline) >= Date.parse(until) &&
+        Date.parse(deadline) > Date.now(),
+      '归档锁缺失、已过期或保留期不足'
+    );
+    return deadline;
+  }
+  const get = async (until) => {
     const response = await fetch(uri, {
       headers,
       redirect: 'error',
       signal: AbortSignal.timeout(3600000),
       cache: 'no-store',
     });
-    requireValue(response.status === 200 && response.body, '归档读取失败');
-    return response.body;
+    try {
+      requireValue(response.status === 200 && response.body, '归档读取失败');
+      const retainUntil = until ? confirm(response.headers, until) : null;
+      return { body: response.body, retainUntil };
+    } catch (error) {
+      await response.body?.cancel();
+      throw error;
+    }
   };
+  if (verifying) {
+    const [digest, until] = extra;
+    requireValue(/^[0-9a-f]{64}$/.test(digest) && validDate(until), '外部登记摘要或截止时间无效');
+    const { body, retainUntil } = await get(until);
+    requireValue((await sha(body)) === digest, '归档摘要不一致');
+    console.log(JSON.stringify({ id, verified: true, retainUntil }));
+    return;
+  }
   const dir = mkdtempSync(join(tmpdir(), 'acct-backup-'));
   try {
     const encrypted = join(dir, 'archive'),
       plain = join(dir, 'restore');
     if (pushing) {
+      const days = env.BACKUP_RETENTION_DAYS;
+      requireValue(
+        /^[1-9]\d{0,4}$/.test(days) && Number(days) <= 36500,
+        '请明确指定 1 至 36500 天的归档保留期'
+      );
       const iv = randomBytes(12),
         cipher = createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv);
       cipher.setAAD(aad);
@@ -146,22 +178,31 @@ async function run() {
       const blob = await openAsBlob(encrypted);
       requireValue(blob.size > 28 && blob.size <= maxBytes, '归档大小超出范围');
       const digest = await sha(createReadStream(encrypted));
+      const until = new Date(Date.now() + Number(days) * 86400000).toISOString();
       const upload = await fetch(uri, {
         method: 'PUT',
-        headers: { ...headers, 'If-None-Match': '*', 'Content-Type': 'application/octet-stream' },
+        headers: {
+          ...headers,
+          'X-Archive-Lock': 'immutable',
+          'X-Archive-Retain-Until': until,
+          'If-None-Match': '*',
+          'Content-Type': 'application/octet-stream',
+        },
         body: blob,
         redirect: 'error',
         signal: AbortSignal.timeout(3600000),
       });
       await upload.body?.cancel();
       requireValue([200, 201, 204].includes(upload.status), '归档写入失败');
-      requireValue((await sha(await get(), blob.size)) === digest, '远端回读不一致');
-      console.log(JSON.stringify({ id, bytes: blob.size, sha256: digest }));
+      const confirmed = confirm(upload.headers, until);
+      const { body, retainUntil } = await get(confirmed);
+      requireValue((await sha(body, blob.size)) === digest, '远端回读不一致');
+      console.log(JSON.stringify({ id, bytes: blob.size, sha256: digest, retainUntil }));
       return;
     }
     let size = 0;
     await pipeline(
-      await get(),
+      (await get()).body,
       async function* bounded(stream) {
         for await (const chunk of stream) {
           size += chunk.length;

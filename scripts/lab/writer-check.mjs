@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { docker, network, start } from './docker.mjs';
 import { port, publish, until } from './ingress.mjs';
@@ -61,9 +63,27 @@ export async function checkWriter(dir) {
   docker(['stop', '-t', '0', candidates[1]]);
   await until(() => health() === 'healthy', '唯一主节点未获准写入', 15);
   assert.equal(await read(), 'db1');
-  docker(['start', candidates[1]]);
-  await until(() => health() === 'unhealthy', '出现两个主节点时未阻止引流', 15);
-  assert.equal(await read(), null);
+  const session = connect(port(proxy), '127.0.0.1');
+  try {
+    await once(session, 'connect');
+    session.write('GET / HTTP/1.1\r\nHost: writer\r\n\r\n');
+    let reply = '';
+    session.on('data', (bytes) => {
+      reply += bytes;
+    });
+    await until(() => reply.includes('db1'), '未建立旧主长连接', 5);
+    assert(!session.destroyed);
+    session.on('error', (e) => assert.equal(e.code, 'ECONNRESET'));
+    docker(['start', candidates[1]]);
+    await until(() => health() === 'unhealthy', '出现两个主节点时未阻止引流', 15);
+    assert.equal(await read(), null);
+    await until(() => session.destroyed, '角色冲突未关闭旧主长连接', 5);
+  } finally {
+    session.destroy();
+  }
+  docker(['stop', '-t', '0', candidates[0]]);
+  await until(() => health() === 'healthy', '冲突消除后未恢复', 15);
+  assert.equal(await read(), 'db2');
   docker(['stop', '-t', '0', proxy, ...candidates]);
-  console.log('双主探针冲突、恢复单主、再次冲突，写入口分别拒绝、放行、拒绝');
+  console.log('双主拒写、恢复单主、再次冲突断开旧会话、切至另一主节点通过');
 }

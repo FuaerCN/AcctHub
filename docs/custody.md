@@ -64,3 +64,43 @@ STORE_MAIL_KEYS_FILE=/run/accthub/current/mail.json
 迁移 065 将每个成功登记的快照版本、来源摘要、各用途的版本校验摘要和最低版本写入共享的只追加表 `custody_releases`。不存明文材料或 Vault 令牌。各站使用相同的逻辑地址、命名空间、挂载点和路径。空目录首次同步也拒绝低于已登记版本的快照、来源变化和同版本不同内容。新租户取共享的最低版本，落后节点缺少目标版本时拒绝继续。
 
 发布命令在数据库内串行校验，各站仍各自维护当前快照。切换软链接与数据库提交无法跨资源原子完成。若发布进程中断，保持未确认状态，使用同一托管版本重跑，核对各站后再轮换，期间不要删除任何旧材料。恢复较早的备份时先取回该备份所需的历史材料和对应托管版本，在独立环境恢复并重新轮换，不能指望当前快照仍能解开旧密文。
+
+## 用 PKCS#11 保护 Vault 快照
+
+可选的 PKCS#11 模式将整份三环 JSON 封装后再写入 Vault。该模式适合要求托管存储只持有密文、且部署侧另有独立密钥托管设备的环境。只要设置了任意 `CUSTODY_PKCS11_` 变量，发布端就只接受 `{"sealed":"…"}`，缺少令牌、模块、PIN 或正确的密钥时拒绝发布。
+
+### 密钥保护范围
+
+- 令牌内部生成的 AES-256 密钥用于加密和解密快照。辅助程序使用 [PyKCS11 的 AES-GCM 接口](https://pkcs11wrap.sourceforge.io/api/api.html)，要求密钥具有 `CKA_LOCAL`、`CKA_ALWAYS_SENSITIVE`、`CKA_NEVER_EXTRACTABLE` 等属性，并检查唯一标签、长度、私有性和加解密用途。应用 API 和任务进程不需要接入令牌。
+- 受控备料进程、解封进程、管道、发布目录和业务进程会接触三环明文。持有有效令牌使用权限的发布端可读取这些明文。该方案不会把业务数据的每一次加解密迁到硬件中。Vault 自身的存储封印和解封仍应单独管理。
+- 每个信封使用随机 12 字节 IV 和 128 位认证标签。格式为 `base64(IV || 密文 || 标签)`，认证上下文绑定 Vault 端点、命名空间、目标快照版本和密钥标签。更换这些参数需要重新封装。历史快照、异地恢复和灾备演练需要能使用原始密钥的令牌或厂商支持的备份恢复方案。
+- 真实硬件部署应在目标设备上验证 PKCS#11 模块、权限、并发、审计和备份恢复。SoftHSM2 使用软件存储令牌，只提供接口级实验依据。
+
+### 专用发布镜像
+
+先构建项目镜像，再从该镜像派生专用发布端。普通运行镜像无需安装 Python 或访问 HSM。
+
+```text
+docker build -f Store.Dockerfile -t accthub:local .
+docker build -f scripts/key-custody.Dockerfile --build-arg BASE=accthub:local --target publisher -t accthub-custody:local .
+```
+
+生产镜像安装 Debian 的 `python3-pykcs11`，不包含 SoftHSM2。将供应商提供的 PKCS#11 模块及依赖以受控方式安装到镜像或只读挂载，配置服务账户对目标令牌的最小操作权限。PIN 文件通过独立的秘密投影提供，禁止存放在发布目录或上传到 Vault 的快照里。
+
+| 变量                      | 含义                                                               |
+| ------------------------- | ------------------------------------------------------------------ |
+| `CUSTODY_PKCS11_MODULE`   | 可信 PKCS#11 动态库绝对路径                                        |
+| `CUSTODY_PKCS11_TOKEN`    | 唯一令牌标签                                                       |
+| `CUSTODY_PKCS11_KEY`      | AES 密钥对象唯一标签，1 至 64 位英文字母、数字、下划线、点或短横线 |
+| `CUSTODY_PKCS11_PIN_FILE` | 令牌用户 PIN 文件绝对路径                                          |
+
+1. 使用厂商工具预置满足属性要求的令牌内密钥，或由有创建权限的操作人员在专用环境中执行 `python3 -I scripts/key-custody-p11.py create`。相同标签已有对象时拒绝再次创建。生产发布使用另行授权的账户。
+2. 在可信备料流程配置相同的 Vault 源地址、挂载点、相对路径、命名空间与令牌参数。把三环原始 JSON 经标准输入传给 `node scripts/key-custody.mjs wrap 1`。参数为将要写入的 Vault 快照版本，标准输出仅含 `sealed` 对象。封装操作无须数据库或 Vault 令牌。避免将明文、PIN、认证令牌置入命令参数或流水线日志。
+3. 独立写入方使用 [KV v2 条件写入接口](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2#create-update-secret)，将输出对象作为 `data`，指定 `options.cas` 为预期的上一版号。初次写入使用 0。写入冲突应重新读取当前元数据，核对变更并按下一版号重新封装。
+4. 在发布端按前述流程运行 `sync` 和 `retire`。从旧的明文模式迁移时，确认各节点均已切换到受保护模式。历史 Vault 版本和备份中已存在的明文不会被此次操作追溯封装。
+
+### 独立 Vault 与 SoftHSM2 回归
+
+在项目根目录运行 `node scripts/lab/custody-real.mjs`。默认实验镜像为 `hashicorp/vault:1.20.4`，可用 `CUSTODY_VAULT_IMAGE` 指定已审核的同版本镜像。首次构建需要 Debian 包源和项目镜像构建依赖。运行时独立内部网络不发布宿主机端口，Caddy 提供 HTTPS，Caddy 与 Vault 之间的 HTTP 只在专用内部网络使用。
+
+实验启动独立的非开发模式 Vault 服务，在临时文件存储上执行 [初始化](https://developer.hashicorp.com/vault/api-docs/system/init)、[解封](https://developer.hashicorp.com/vault/api-docs/system/unseal)、KV v2 挂载与只读令牌签发。实验采用一次性单片解封材料，生产应按组织制度配置密钥分持。驱动使用合成数据和临时令牌，真实 PostgreSQL 与应用 API 在同一实验中完成卡密、验证器和邮件写入，执行三环轮换与退役，再逐项解密核对。实验还检查只读令牌不能写入、错误密钥标签、旧信封跨版重放及 Vault 封存后的本地可用性。实验结束会移除临时容器、网络和测试镜像。

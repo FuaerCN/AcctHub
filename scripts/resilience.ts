@@ -52,7 +52,13 @@ async function until(check: () => Promise<boolean>, reason: string, ms = 30000) 
 }
 async function launch(url: string) {
   const child = start('api', url);
-  const [address] = await once(child, 'message', { signal: AbortSignal.timeout(20000) });
+  const signal = AbortSignal.timeout(30000);
+  const [address] = await Promise.race([
+    once(child, 'message', { signal }),
+    once(child, 'exit', { signal }).then(([code]) => {
+      throw new Error(`接口启动失败，退出码 ${code}`);
+    }),
+  ]);
   const origin = `http://127.0.0.1:${address.port}`;
   const ready = async () =>
     fetch(`${origin}/readyz`, { signal: AbortSignal.timeout(2500) })
@@ -125,7 +131,7 @@ async function exercise(root: string, url: string) {
     await post(db, tenant, 'goods', 'inventory', 'equity', BigInt(stock * 40));
     let token = await issueSession(db, tenant, buyer);
     let refreshedAt = Date.now();
-    const nodes = await Promise.all([launch(url), launch(url)]);
+    const nodes = [await launch(url), await launch(url)];
     const ids = new Set<string>();
     let claimed = 0;
     const times: number[] = [];
@@ -212,11 +218,14 @@ async function exercise(root: string, url: string) {
     const deadline = started + seconds * 1000;
     let sample = 0;
     let worstMinute = 0;
+    let lastProgress = started;
+    let longestGap = 0;
     const interval = setInterval(() => {
       const slice = times.slice(sample).sort((a, b) => a - b);
       sample = times.length;
       worstMinute = Math.max(worstMinute, Math.round(slice[Math.floor(slice.length * 0.95)] ?? 0));
       console.log(
+        new Date().toISOString(),
         '压测采样',
         Math.round((performance.now() - started) / 1000),
         '秒，累计',
@@ -229,6 +238,9 @@ async function exercise(root: string, url: string) {
     async function hot(lane: number) {
       const i = lane % 2;
       while (running && performance.now() < deadline) {
+        const now = performance.now();
+        longestGap = Math.max(longestGap, now - lastProgress);
+        lastProgress = now;
         if (
           lane === 0 &&
           seconds >= 60 &&
@@ -279,12 +291,15 @@ async function exercise(root: string, url: string) {
     }
     assert.equal(rotations, seconds >= 60 ? 2 : 0);
     const elapsed = performance.now() - started;
+    longestGap = Math.max(longestGap, performance.now() - lastProgress);
+    assert(longestGap < 60000, '超过一分钟没有启动新交易，本轮不计为连续负载');
     times.sort((a, b) => a - b);
     const p = (fraction: number) => Math.round(times[Math.floor((times.length - 1) * fraction)]);
     console.log({
       seconds: Math.round(elapsed / 1000),
       requests: times.length,
       worstMinute,
+      longestGapMs: Math.round(longestGap),
       intervalMs,
       rotations,
       retries,

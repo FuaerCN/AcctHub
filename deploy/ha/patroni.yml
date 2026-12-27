@@ -5,7 +5,7 @@ bootstrap:
   dcs:
     ttl: 20
     loop_wait: 3
-    retry_timeout: 5
+    retry_timeout: 4
     check_timeline: true
     synchronous_mode: true
     synchronous_mode_strict: true
@@ -38,4 +38,4 @@ postgresql:
     - host all all all scram-sha-256
 watchdog:
   mode: required
-  safety_margin: 5
+  safety_margin: -1

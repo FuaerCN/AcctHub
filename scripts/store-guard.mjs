@@ -98,7 +98,7 @@ const rules = {
     'packages/finance',
   ],
 };
-// 限制静态 SQL 中关键事实的写入归属。动态表名仍由领域测试和数据库权限约束。
+// 关键事实可由写入方读取，其他领域的读取依赖必须显式登记。
 const writers = {
   ledger_entries: ['packages/ledger'],
   ledger_balances: [],
@@ -118,6 +118,21 @@ const writers = {
   account_factors: ['packages/identity', 'packages/keys'],
   mail_outbox: ['packages/mail', 'packages/keys'],
   stock_cards: ['packages/store', 'packages/support'],
+};
+const extraReaders = {
+  ledger_entries: ['packages/finance', 'packages/referrals', 'packages/returns'],
+  ledger_balances: ['packages/ledger', 'packages/referrals', 'packages/reseller', 'packages/store'],
+  withdrawals: ['packages/audit'],
+  payout_requests: ['packages/audit'],
+  period_checks: ['packages/audit'],
+  statement_checks: ['packages/audit'],
+  stripe_returns: ['packages/audit', 'packages/finance'],
+  channel_returns: ['packages/audit', 'packages/finance'],
+  usdt_returns: ['packages/audit', 'packages/finance'],
+  card_rotations: ['packages/audit'],
+  custody_releases: ['packages/keys', 'packages/store'],
+  data_rotations: ['packages/audit'],
+  stock_cards: ['packages/pricing', 'packages/sites'],
 };
 const checked = new Set();
 function verifyGraph(owner, path = []) {
@@ -153,10 +168,22 @@ for (const root of ['packages', 'apps']) {
       }
     }
     function visit(node) {
+      if (ts.isPropertyAccessExpression(node) && ['sql.raw', 'sql.identifier'].includes(node.getText(source)))
+        throw new Error(`业务 SQL 需要静态表名与参数绑定 ${path}`);
       if (ts.isTaggedTemplateExpression(node) && node.tag.getText(source) === 'sql') {
         const query = node.template.getText(source).replaceAll('"', '').toLowerCase();
         for (const [, table] of query.matchAll(
-          /\b(?:insert\s+into|update|delete\s+from|truncate(?:\s+table)?)\s+(?:public\.)?([a-z_][a-z0-9_]*)/g
+          /\b(?:from|join)\s+(?:only\s+)?(?:public\.)?([a-z_][a-z0-9_]*)/g
+        )) {
+          if (
+            Object.hasOwn(writers, table) &&
+            !writers[table].includes(owner) &&
+            !extraReaders[table]?.includes(owner)
+          )
+            throw new Error(`跨域读取违规 ${path} → ${table}`);
+        }
+        for (const [, table] of query.matchAll(
+          /\b(?:insert\s+into|update|delete\s+from|merge\s+into|truncate(?:\s+table)?)\s+(?:only\s+)?(?:public\.)?([a-z_][a-z0-9_]*)/g
         )) {
           if (Object.hasOwn(writers, table) && !writers[table].includes(owner))
             throw new Error(`跨域写入违规 ${path} → ${table}`);

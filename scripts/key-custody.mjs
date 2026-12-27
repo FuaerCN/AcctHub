@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync,
@@ -14,6 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
@@ -47,13 +49,58 @@ const validated = (condition) => {
   if (!condition) throw new Error();
 };
 
-async function load() {
+function source() {
   const addr = new URL(env.VAULT_ADDR);
   validated(addr.protocol === 'https:' && addr.origin === env.VAULT_ADDR);
   const mount = segment.parse(env.VAULT_KV_MOUNT ?? 'secret'),
     path = segment.parse(env.VAULT_KV_PATH);
   const namespace = env.VAULT_NAMESPACE ? segment.parse(env.VAULT_NAMESPACE) : '';
   const url = `${addr.origin}/v1/${mount}/data/${path}`;
+  return { url, namespace };
+}
+const protectedMode = Object.keys(env).some((name) => name.startsWith('CUSTODY_PKCS11_'));
+function protect(action, manifest, input) {
+  validated(protectedMode && env.CUSTODY_PKCS11_KEY);
+  const aad = JSON.stringify([
+    'accthub:kv2:v1',
+    manifest.url,
+    manifest.namespace,
+    manifest.version,
+    env.CUSTODY_PKCS11_KEY,
+  ]);
+  const result = spawnSync(
+    '/usr/bin/python3',
+    ['-I', fileURLToPath(new URL('./key-custody-p11.py', import.meta.url)), action, aad],
+    { input, encoding: 'utf8', timeout: 15000, maxBuffer: 262144 }
+  );
+  validated(result.status === 0 && result.stdout.length);
+  return result.stdout;
+}
+function validate(data, metadata) {
+  const result = release.parse({ data, metadata });
+  const materials = Object.values(result.data).flatMap((s) => Object.values(s));
+  validated(new Set(materials).size === materials.length);
+  return result.data;
+}
+async function wrap() {
+  const version = z.coerce.number().int().positive().parse(process.argv[3]);
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    size += chunk.length;
+    validated(size <= 131072);
+    chunks.push(chunk);
+  }
+  const data = validate(JSON.parse(Buffer.concat(chunks).toString('utf8')), {
+    version,
+    deletion_time: '',
+    destroyed: false,
+  });
+  const sealed = protect('seal', { version, ...source() }, JSON.stringify(data));
+  console.log(JSON.stringify({ sealed }));
+}
+async function load() {
+  const { url, namespace } = source();
   validated(isAbsolute(env.VAULT_TOKEN_FILE) && env.NODE_TLS_REJECT_UNAUTHORIZED !== '0');
   const token = readFileSync(env.VAULT_TOKEN_FILE, 'utf8').trim();
   validated(/^[!-~]{1,8192}$/.test(token));
@@ -73,10 +120,16 @@ async function load() {
     validated(size <= 256 * 1024);
     chunks.push(chunk);
   }
-  const { data, metadata } = release.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')).data);
-  const materials = Object.values(data).flatMap((s) => Object.values(s));
-  validated(new Set(materials).size === materials.length);
-  return { manifest: { version: metadata.version, url, namespace }, data };
+  const raw = JSON.parse(Buffer.concat(chunks).toString('utf8')).data;
+  const metadata = release.shape.metadata.parse(raw.metadata);
+  const manifest = { version: metadata.version, url, namespace };
+  let data = raw.data;
+  if (protectedMode) {
+    phase = 'PKCS#11 解封';
+    const { sealed } = z.strictObject({ sealed: z.base64().min(40) }).parse(data);
+    data = JSON.parse(protect('open', manifest, sealed));
+  }
+  return { manifest, data: validate(data, metadata) };
 }
 function flush(path) {
   const fd = openSync(path, 'r');
@@ -239,25 +292,30 @@ let client;
 let phase = '配置';
 try {
   const action = process.argv[2];
-  validated(
-    process.platform === 'linux' &&
-      process.argv.length === 3 &&
-      ['sync', 'retire'].includes(action) &&
-      env.DATABASE_URL &&
-      isAbsolute(root)
-  );
-  const info = lstatSync(root);
-  validated(info.isDirectory() && info.uid === process.getuid() && (info.mode & 0o077) === 0);
-  phase = 'HTTPS 读取';
-  const candidate = await load();
-  phase = '数据库连接';
-  client = postgres(env.DATABASE_URL, {
-    max: 1,
-    connect_timeout: 5,
-    connection: { statement_timeout: 30000, lock_timeout: 5000 },
-  });
-  await publish(client, candidate, action === 'retire');
-  console.log(`Vault 密钥环校验完成，快照版本 ${candidate.manifest.version}`);
+  if (action === 'wrap' && process.argv.length === 4) {
+    phase = 'PKCS#11 封装';
+    await wrap();
+  } else {
+    validated(
+      process.platform === 'linux' &&
+        process.argv.length === 3 &&
+        ['sync', 'retire'].includes(action) &&
+        env.DATABASE_URL &&
+        isAbsolute(root)
+    );
+    const info = lstatSync(root);
+    validated(info.isDirectory() && info.uid === process.getuid() && (info.mode & 0o077) === 0);
+    phase = 'HTTPS 读取';
+    const candidate = await load();
+    phase = '数据库连接';
+    client = postgres(env.DATABASE_URL, {
+      max: 1,
+      connect_timeout: 5,
+      connection: { statement_timeout: 30000, lock_timeout: 5000 },
+    });
+    await publish(client, candidate, action === 'retire');
+    console.log(`Vault 密钥环校验完成，快照版本 ${candidate.manifest.version}`);
+  }
 } catch {
   console.error(`密钥发布未确认，请检查${phase}及当前快照`);
   process.exitCode = 1;

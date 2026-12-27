@@ -23,6 +23,16 @@ const password = secret(),
 const databases = ['db1', 'db2', 'db3'];
 const voters = ['vote1', 'vote2', 'vote3'];
 const clients = [];
+const freeze = process.argv[2] === '--watchdog';
+function device(name, local) {
+  const watcher = start(`watch-${name}`, local, 'node:24.19.0-bookworm-slim', ['node', '/device.mjs'], {}, [
+    '-v',
+    '/watch',
+    '-v',
+    `${resolve('scripts/lab/watchdog-device.mjs')}:/device.mjs:ro`,
+  ]);
+  return ['--pid', `container:${watcher}`, '--volumes-from', watcher];
+}
 const dir = mkdtempSync(join(tmpdir(), 'acct-quorum-'));
 let built = false;
 // 使用正式 Compose 叠加配置，隔离工作站的配置及所有生产地址。
@@ -70,13 +80,23 @@ function compose(...args) {
   ).trim();
 }
 let deployed = false;
-function deploy(storage) {
+function deploy(storage, first) {
+  // A 站写入口始终通过站内地址探测旧主，跨站数据网断开时仍可观察其降级。
+  const lan = JSON.parse(docker(['inspect', '--format', '{{json .NetworkSettings.Networks}}', first.id]))[
+    first.local
+  ];
   writeFileSync(empty, '');
   writeFileSync(
     override,
     JSON.stringify({
-      services: { db: { networks: ['default', 'storage'], ports: [{ target: 5432, host_ip: '127.0.0.1' }] } },
-      networks: { storage: { external: true, name: storage } },
+      services: {
+        db: {
+          networks: ['default', 'storage', 'local'],
+          extra_hosts: { [first.name]: lan.IPAddress },
+          ports: [{ target: 5432, host_ip: '127.0.0.1' }],
+        },
+      },
+      networks: { local: { external: true, name: first.local }, storage: { external: true, name: storage } },
     })
   );
   deployed = true;
@@ -122,16 +142,20 @@ function cluster(control, storage) {
       'warn',
     ])
   );
-  // 本机没有三台独立设备的硬件看门狗。仅实验副本关闭设备依赖。
+  // 冻结演练仅替换设备驱动，仍由真实 Patroni 决定启停、超时和喂狗。
   const config = join(dir, 'local.yml');
   writeFileSync(
     config,
-    readFileSync('deploy/ha/patroni.yml', 'utf8').replace('mode: required', 'mode: "off"')
+    readFileSync('deploy/ha/patroni.yml', 'utf8').replace(
+      'mode: required',
+      freeze ? 'mode: required\n  driver: testing\n  device: /watch/device' : 'mode: "off"'
+    )
   );
   const nodes = databases.map((name) => {
+    const local = network(`lan-${name}`, true);
     const id = start(
       name,
-      storage,
+      [local, storage],
       patroni,
       [],
       {
@@ -144,15 +168,14 @@ function cluster(control, storage) {
         PATRONI_RESTAPI_USERNAME: 'controller',
         PATRONI_RESTAPI_PASSWORD: secret(),
       },
-      [...publish(5432), '-v', `${config}:/etc/patroni.yml:ro`]
+      [...publish(5432), '-v', `${config}:/etc/patroni.yml:ro`, ...(freeze ? device(name, local) : [])]
     );
     docker(['network', 'connect', control, id]);
-    return { id, name, sql: connect(id, true) };
+    return { id, name, local, sql: connect(id, true) };
   });
   return { votes, nodes };
 }
-async function state({ id, name, sql }) {
-  const node = { id, name, sql };
+async function state(node) {
   try {
     const [row] = await node.sql`select not pg_is_in_recovery() as writer,
   (select count(*)::int from pg_stat_replication where state='streaming') as followers,
@@ -163,13 +186,36 @@ async function state({ id, name, sql }) {
     return { ...node, writer: false, offline: true };
   }
 }
+// 单条语句在同一快照内按主键排序，保留 bigint、微秒时间和凭证原文做精确比较。
+async function facts(sql) {
+  const [row] = await sql`SELECT jsonb_build_object(
+   'orders',(SELECT jsonb_agg(p ORDER BY id) FROM purchases p),
+   'stock',(SELECT jsonb_agg(o ORDER BY tenant,sku) FROM offers o),
+   'jobs',(SELECT jsonb_agg(j ORDER BY tenant,job_key) FROM jobs j),
+   'timeline',(SELECT jsonb_agg(t ORDER BY order_id,state) FROM purchase_timeline t),
+   'entries',(SELECT jsonb_agg(e ORDER BY tenant,event) FROM ledger_entries e),
+   'balances',(SELECT jsonb_agg(b ORDER BY tenant,account) FROM ledger_balances b)
+  )::text AS records`;
+  return row.records;
+}
+async function verifyCopies(nodes, source, leader) {
+  const expected = await facts(source);
+  for (const node of nodes) {
+    const copy = connect(node.id, true, 'accthub');
+    await until(async () => (await facts(copy)) === expected, `${node.name} 的业务数据未追平`, 45);
+    const role = await state({ ...node, sql: copy });
+    assert(!role.offline);
+    assert.equal(role.writer, node.id === leader.id);
+  }
+  console.log('三库订单、库存、任务、时间线、凭证及余额逐项一致');
+}
 async function run() {
   await checkWriter(dir);
   build();
   docker(['build', '-q', '-t', patroni, 'deploy/ha']);
   built = true;
   const control = network('control'),
-    storage = network('storage', true);
+    storage = network('storage');
   const { votes, nodes } = cluster(control, storage);
   const snapshot = async () => {
     const rows = await Promise.all(nodes.map(state));
@@ -186,8 +232,8 @@ async function run() {
   const first = await until(() => elected(2), '未建立一主两从及同步提交');
   console.log('三票仲裁、一主两从及同步提交就绪', first.name);
   await first.sql`create database accthub`;
-  const { gateway, api } = deploy(storage);
-  const ping = connect(gateway, true);
+  const { gateway, api } = deploy(storage, first);
+  let ping = connect(gateway, true);
   const writable = () =>
     ping`select not pg_is_in_recovery() as writable`.then(([r]) => r.writable).catch(() => false);
   await until(writable, '写入口不可用', 25);
@@ -217,8 +263,78 @@ async function run() {
   const one = buy();
   const initial = await post('', one);
   assert.equal(initial.state, 'reserved');
+  if (freeze) {
+    const watcher = `${label}-watch-${first.name}`;
+    assert.match(docker(['logs', watcher]), /已设定设备超时秒数 10/);
+    const open = connect(first.id, true, 'accthub');
+    await open`begin`;
+    await open`update offers set available=0 where tenant=${tenant}`;
+    const began = performance.now();
+    docker(['kill', '--signal=STOP', first.id]);
+    assert.equal((await open`select pg_is_in_recovery() as standby`)[0].standby, false);
+    await until(
+      async () => {
+        const rows = await snapshot();
+        assert(!rows.some((r) => r.writer && r.id !== first.id), '旧主隔离前已有新写节点');
+        return docker(['inspect', '--format', '{{.State.Status}}', first.id]) === 'exited';
+      },
+      '旧主未断机',
+      18
+    );
+    const fenced = Math.round(performance.now() - began);
+    assert.equal(docker(['inspect', '--format', '{{.State.ExitCode}}', watcher]), '42');
+    await assert.rejects(open`select 1`);
+    const next = await until(() => elected(1, first.id), '隔离后没有新主');
+    await until(healthy, '写入口未恢复');
+    assert.equal((await post('', one)).id, initial.id);
+    assert.equal((await post(`/${initial.id}/claim`, {})).state, 'claimed');
+    assert.equal((await sql`select available from offers where tenant=${tenant}`)[0].available, 2);
+    console.log(
+      '主控冻结后设备断机、同步接管与重放通过',
+      fenced,
+      Math.round(performance.now() - began),
+      '毫秒'
+    );
+    docker(['start', watcher]);
+    docker(['start', first.id]);
+    nodes.find((n) => n.id === first.id).sql = connect(first.id, true);
+    await until(() => elected(2), '隔离节点未追平', 120);
+    await until(
+      async () => (await sql`select count(*)::int n from purchase_timeline`)[0].n === 2,
+      '任务未完成'
+    );
+    await verifyCopies(nodes, sql, next);
+    assert.equal(
+      (await db.transaction((tx) => inspect(tx, tenant), { isolationLevel: 'repeatable read' })).count,
+      0
+    );
+    return;
+  }
 
-  // 单票失效仍能提交。恢复投票节点后仅切断旧主到控制面的连接，保留原有客户端会话。
+  const front = network('edge', true);
+  const site = network('site-b', true);
+  docker(['network', 'connect', '--alias', 'site-a', front, api]);
+  const backup = start('writer-b', [site, storage], 'haproxy:3.2-alpine', [], {}, [
+    ...publish(5432),
+    '-v',
+    `${resolve('deploy/ha/haproxy.cfg')}:/usr/local/etc/haproxy/haproxy.cfg:ro`,
+  ]);
+  const other = connect(backup, false, 'accthub');
+  await until(
+    () => other`select not pg_is_in_recovery() as ok`.then(([row]) => row.ok).catch(() => false),
+    'B 站写入口未就绪',
+    30
+  );
+  const address = `postgres://accthub_runtime:${runtime}@writer-b/accthub`;
+  start('site-b', [site, front], image, [], { ...keys, DATABASE_URL: address });
+  const bg = start('jobs-b', site, image, ['node', 'apps/jobs/main.ts'], {
+    STORE_MAIL_KEYS: keys.STORE_MAIL_KEYS,
+    DATABASE_URL: address,
+  });
+  const edge = await entrance(front, dir, ['site-a:3100', 'site-b:3100'], token);
+  assert.equal((await edge.send('/api/orders', one)).data?.id, initial.id);
+  // 单票失效仍能提交。恢复后，站内网保留旧主、投票节点和本地写入口。
+  docker(['network', 'connect', '--alias', voters[0], first.local, votes[0]]);
   docker(['stop', '-t', '3', votes[0]]);
   assert.equal((await post(`/${initial.id}/claim`, {})).state, 'claimed');
   docker(['start', votes[0]]);
@@ -244,24 +360,80 @@ async function run() {
     10
   );
   const at = Date.now();
+  docker(['network', 'disconnect', storage, gateway]);
+  docker(['network', 'disconnect', storage, first.id]);
+  docker(['network', 'disconnect', control, votes[0]]);
   docker(['network', 'disconnect', control, first.id]);
+  // Docker 在改变网络端点时可能重分配宿主随机端口，探针必须重新解析映射。
+  const former = nodes.find((n) => n.id === first.id);
+  former.sql = connect(first.id, true);
+  ping = connect(gateway, true);
   const next = await until(() => elected(1, first.id), '失联旧主未被替换');
-  await until(async () => (await writable()) && (await healthy()), '入口未指向新主');
-  assert.equal((await post('', one)).id, initial.id);
-  assert(!(await state(first)).writer);
+  await edge.selected('site-b:3100');
+  assert.equal((await edge.send('/api/orders', one)).data?.id, initial.id);
+  await until(async () => !(await writable()) && !(await healthy()), '少数派仍接受流量');
+  const two = buy();
+  assert.equal((await post('', two, 503)).code, 'UNAVAILABLE');
+  for (const id of [api, gateway, first.id, votes[0], compose('ps', '-q', 'jobs')]) {
+    assert.equal(docker(['inspect', '--format', '{{.State.Running}}', id]), 'true');
+  }
+  const role = JSON.parse(
+    docker([
+      'exec',
+      first.id,
+      'python3',
+      '-c',
+      `import json,subprocess,urllib.request
+role=json.load(urllib.request.urlopen('http://127.0.0.1:8008/patroni',timeout=3))
+role['probe']=subprocess.run(['pg_isready','-q','-h','127.0.0.1','-t','2']).returncode
+print(json.dumps(role))`,
+    ])
+  );
+  // Patroni 在数据库拒绝连接后可能仍处在停止阶段，必须核实本地数据库探针。
+  const isolated = await state(former);
+  assert.ok(
+    (!isolated.offline && !isolated.writer && role.role === 'replica') ||
+      (isolated.offline && [1, 2].includes(role.probe) && ['stopping', 'stopped'].includes(role.state)),
+    `旧主仍可能接受写入 ${role.role} ${role.state} ${role.probe}`
+  );
   assert(await disconnected, '原主连接未被断开');
   assert.match(docker(['inspect', '--format', '{{.State.Running}}', first.id]), /^true$/);
   assert.equal(
-    (await sql`select available from offers where tenant=${tenant}`)[0].available,
+    (await other`select available from offers where tenant=${tenant}`)[0].available,
     2,
     '原连接上的未提交更改未撤回'
   );
-  const two = buy();
-  const second = await post('', two);
-  console.log('旧主失去仲裁后停止写入，自动切换并完成新单', next.name, Date.now() - at, '毫秒');
+  assert.equal((await other`select count(*)::int n from purchases`)[0].n, 1);
+  const [created, retry] = await Promise.all([edge.send('/api/orders', two), edge.send('/api/orders', two)]);
+  assert.equal(created.node, 'site-b:3100');
+  assert.equal(created.status, 200);
+  const second = created.data;
+  assert.equal(retry.data?.id, second.id);
+  assert.equal((await post('', two, 503)).code, 'UNAVAILABLE');
+  await until(
+    async () =>
+      (await other`SELECT 1 FROM purchase_timeline WHERE order_id=${second.id} AND state='reserved'`)
+        .length === 1,
+    'B 站任务未接管',
+    20
+  );
+  console.log(
+    '整站分区时旧主与单票仍在运行，A 站拒写，B 站双票接管并完成新单',
+    next.name,
+    Date.now() - at,
+    '毫秒'
+  );
+  docker(['network', 'connect', '--alias', first.name, storage, first.id]);
+  docker(['network', 'connect', storage, gateway]);
+  docker(['network', 'connect', '--alias', voters[0], control, votes[0]]);
   docker(['network', 'connect', control, first.id]);
+  former.sql = connect(first.id, true);
+  ping = connect(gateway, true);
   await until(() => elected(2), '旧主未作为从库重新加入');
-  assert.equal((await state(first)).writer, false);
+  assert.equal((await state(former)).writer, false);
+  await edge.selected('site-a:3100');
+  assert.equal((await post('', two)).id, second.id);
+  await verifyCopies(nodes, other, next);
   // 停止两票，验证失去多数票后所有数据库停止接收写入。
   docker(['stop', '-t', '3', votes[1], votes[2]]);
   await until(
@@ -279,33 +451,13 @@ async function run() {
   assert.equal((await post('', two)).id, second.id);
   assert.equal((await post(`/${second.id}/refund`, {})).state, 'refunded');
   // 在同一个切换窗口停掉 A 站应用、写入口、当前主库及一个投票节点。
-  const front = network('edge', true);
-  const site = network('site-b', true);
-  docker(['network', 'connect', '--alias', 'site-a', front, api]);
-  const backup = start('writer-b', [storage, site], 'haproxy:3.2-alpine', [], {}, [
-    ...publish(5432),
-    '-v',
-    `${resolve('deploy/ha/haproxy.cfg')}:/usr/local/etc/haproxy/haproxy.cfg:ro`,
-  ]);
-  const other = connect(backup, false, 'accthub');
-  await until(
-    () => other`select not pg_is_in_recovery() as ok`.then(([row]) => row.ok).catch(() => false),
-    'B 站写入口未就绪',
-    30
-  );
-  const address = `postgres://accthub_runtime:${runtime}@writer-b/accthub`;
-  start('site-b', [site, front], image, [], { ...keys, DATABASE_URL: address });
-  const edge = await entrance(front, dir, ['site-a:3100', 'site-b:3100'], token);
-  assert.equal((await edge.send('/api/orders', one)).data?.id, initial.id);
+  docker(['stop', '-t', '3', bg]);
   const victims = [api, compose('ps', '-q', 'jobs'), gateway, restored.id, votes[0]];
   const stopped = Date.now();
   docker(['stop', '-t', '0', ...victims]);
   for (const id of victims) assert.equal(docker(['inspect', '--format', '{{.State.Running}}', id]), 'false');
   // 在尚未选出新主时启动任务进程，验证数据库暂不可达不会被当作密钥失配。
-  const bg = start('jobs-b', site, image, ['node', 'apps/jobs/main.ts'], {
-    STORE_MAIL_KEYS: keys.STORE_MAIL_KEYS,
-    DATABASE_URL: address,
-  });
+  docker(['start', bg]);
   const survivor = await until(() => elected(1, restored.id), '主节点硬停后未重新选主');
   await edge.selected('site-b:3100');
   assert.equal(docker(['inspect', '--format', '{{.State.Running}}', bg]), 'true');
@@ -352,14 +504,7 @@ async function run() {
     (await check.transaction((tx) => inspect(tx, tenant), { isolationLevel: 'repeatable read' })).count,
     0
   );
-  for (const node of nodes) {
-    const copy = connect(node.id, true, 'accthub');
-    await until(
-      async () => (await copy`select count(*)::int n from purchase_timeline`)[0].n === 6,
-      '副本未追平'
-    );
-    assert.equal((await state(node)).writer, node.id === survivor.id);
-  }
+  await verifyCopies(nodes, other, survivor);
   console.log('恢复仲裁后交易重放、三库时间线、库存与账本核对通过');
 }
 try {
