@@ -26,6 +26,8 @@ const clients = [];
 const freeze = process.argv[2] === '--watchdog';
 function device(name, local) {
   const watcher = start(`watch-${name}`, local, 'node:24.19.0-bookworm-slim', ['node', '/device.mjs'], {}, [
+    // 共享命名空间里的孤儿进程由 init 回收，避免旧主停止后仍占用进程号。
+    '--init',
     '-v',
     '/watch',
     '-v',

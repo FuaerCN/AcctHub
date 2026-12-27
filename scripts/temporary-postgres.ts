@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -23,16 +23,10 @@ export async function temporaryDatabase(demo = false) {
       stdio: command === 'pg_ctl' ? 'ignore' : 'pipe',
     });
   }
+  let folder = 'data';
   async function localPort() {
     if (!isAbsolute(bin) || !/PostgreSQL\) 16\./.test(native('postgres', '--version')))
       throw new Error('需要 PostgreSQL 16 的 bin 绝对路径');
-    const listener = createServer().listen(0, '127.0.0.1');
-    await once(listener, 'listening');
-    const addr = listener.address();
-    if (!addr || typeof addr === 'string') throw new Error('测试端口不可用');
-    const { port } = addr;
-    listener.close();
-    await once(listener, 'close');
     dir = mkdtempSync(join(tmpdir(), 'acct-test-pg-'));
     const pass = join(dir, 'password');
     writeFileSync(pass, password, { mode: 0o600 });
@@ -50,10 +44,21 @@ export async function temporaryDatabase(demo = false) {
       'UTF8'
     );
     rmSync(pass);
+    return localStart();
+  }
+  async function localStart(fixed?: number) {
+    if (!dir) throw new Error('未初始化临时集群');
+    const listener = createServer().listen(fixed ?? 0, '127.0.0.1');
+    await once(listener, 'listening');
+    const addr = listener.address();
+    listener.close();
+    await once(listener, 'close');
+    if (!addr || typeof addr === 'string') throw new Error('测试端口不可用');
+    const { port } = addr;
     native(
       'pg_ctl',
       '-D',
-      join(dir, 'data'),
+      join(dir, folder),
       '-l',
       join(dir, 'server.log'),
       '-o',
@@ -97,7 +102,7 @@ export async function temporaryDatabase(demo = false) {
   function close() {
     if (id) run('rm', '-f', id);
     if (dir) {
-      const data = join(dir, 'data');
+      const data = join(dir, folder);
       if (existsSync(join(data, 'postmaster.pid'))) native('pg_ctl', '-D', data, '-m', 'fast', '-w', 'stop');
       rmSync(dir, { recursive: true, force: true });
     }
@@ -114,7 +119,22 @@ export async function temporaryDatabase(demo = false) {
         await client.end();
       }
     }
-    return { password, port, close };
+    async function restart() {
+      if (!dir) throw new Error('需要本机临时集群');
+      native('pg_ctl', '-D', join(dir, folder), '-m', 'immediate', '-w', 'stop');
+      return localStart(Number(port));
+    }
+    async function restore() {
+      if (!dir || folder !== 'data') throw new Error('需要原始临时集群');
+      const source = join(dir, folder);
+      native('pg_ctl', '-D', source, '-m', 'fast', '-w', 'stop');
+      if (existsSync(join(source, 'postmaster.pid'))) throw new Error('原库未完全停止');
+      // 仅复制本次 initdb 创建、无外部表空间的已停机集群。
+      cpSync(source, join(dir, 'restored'), { recursive: true, force: false, errorOnExist: true });
+      folder = 'restored';
+      return { port: await localStart() };
+    }
+    return { password, port, close, restart, restore };
   } catch (error) {
     close();
     throw error;

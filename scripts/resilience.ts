@@ -9,6 +9,7 @@ import postgres from 'postgres';
 import { inspect } from '../packages/finance/reconcile.ts';
 import { issueSession } from '../packages/identity/index.ts';
 import { balance, post } from '../packages/ledger/index.ts';
+import { temporaryDatabase } from './temporary-postgres.ts';
 
 const seconds = Number(process.argv[2] ?? 180);
 assert(Number.isInteger(seconds) && seconds >= 5 && seconds <= 86400, '压测时长应为 5 至 86400 秒');
@@ -67,41 +68,128 @@ async function launch(url: string) {
   await until(ready, '接口未就绪');
   return { child, origin, ready };
 }
-const rootPassword = secret(),
-  runtime = secret();
-// Docker 的随机映射会在重启后改变，先申请一个本机空闲端口再固定映射。
-const listener = createServer().listen(0, '127.0.0.1');
-await once(listener, 'listening');
-const addr = listener.address();
-assert(addr && typeof addr !== 'string');
-listener.close();
-await once(listener, 'close');
-const id = docker(
-  'run',
-  '-d',
-  '-v',
-  '/archive',
-  '-p',
-  `127.0.0.1:${addr.port}:5432`,
-  '-e',
-  `POSTGRES_PASSWORD=${rootPassword}`,
-  'postgres:16-alpine'
-);
-assert.match(id, /^[a-f0-9]{64}$/);
-const port = () => docker('port', id, '5432/tcp').split(':').at(-1);
-async function pgReady(container = id) {
-  await until(async () => {
-    try {
-      docker('exec', container, 'pg_isready', '-q', '-h', '127.0.0.1', '-U', 'postgres');
-      return true;
-    } catch {
-      return false;
-    }
-  }, '数据库未就绪');
+async function dockerCluster() {
+  const rootPassword = secret();
+  // Docker 的随机映射会在重启后改变，先申请一个本机空闲端口再固定映射。
+  const listener = createServer().listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const addr = listener.address();
+  assert(addr && typeof addr !== 'string');
+  listener.close();
+  await once(listener, 'close');
+  const id = docker(
+    'run',
+    '-d',
+    '-v',
+    '/archive',
+    '-p',
+    `127.0.0.1:${addr.port}:5432`,
+    '-e',
+    `POSTGRES_PASSWORD=${rootPassword}`,
+    'postgres:16-alpine'
+  );
+  assert.match(id, /^[a-f0-9]{64}$/);
+  const port = () => docker('port', id, '5432/tcp').split(':').at(-1);
+  async function pgReady(container = id) {
+    await until(async () => {
+      try {
+        docker('exec', container, 'pg_isready', '-q', '-h', '127.0.0.1', '-U', 'postgres');
+        return true;
+      } catch {
+        return false;
+      }
+    }, '数据库未就绪');
+  }
+
+  try {
+    await pgReady();
+    return {
+      password: rootPassword,
+      port: port(),
+      close: () => docker('rm', '-f', '-v', id),
+      async restart() {
+        docker('restart', '-t', '0', id);
+        await pgReady();
+        return port();
+      },
+      async restore() {
+        // 冷恢复使用另一容器和空数据卷，先下线原库，禁止误读源库。
+        const archive = docker(
+          'inspect',
+          '--format',
+          '{{range .Mounts}}{{if eq .Destination "/archive"}}{{.Name}}{{end}}{{end}}',
+          id
+        );
+        assert.match(archive, /^[a-f0-9]{64}$/);
+        execFileSync(
+          'docker',
+          ['exec', id, 'pg_dump', '-U', 'postgres', '-Fc', '-d', 'postgres', '-f', '/archive/sample.dump'],
+          { timeout: 600000 }
+        );
+
+        docker('stop', '-t', '5', id);
+        const copy = docker(
+          'run',
+          '-d',
+          '-p',
+          '127.0.0.1::5432',
+          '-v',
+          `${archive}:/archive:ro`,
+          '-e',
+          `POSTGRES_PASSWORD=${rootPassword}`,
+          'postgres:16-alpine'
+        );
+        assert.match(copy, /^[a-f0-9]{64}$/);
+        try {
+          await pgReady(copy);
+          docker(
+            'exec',
+            copy,
+            'createuser',
+            '-U',
+            'postgres',
+            '--no-inherit',
+            '--no-superuser',
+            '--no-createdb',
+            '--no-createrole',
+            'accthub_runtime'
+          );
+          execFileSync(
+            'docker',
+            [
+              'exec',
+              copy,
+              'pg_restore',
+              '-U',
+              'postgres',
+              '--exit-on-error',
+              '-d',
+              'postgres',
+              '/archive/sample.dump',
+            ],
+            { timeout: 600000 }
+          );
+
+          return {
+            port: docker('port', copy, '5432/tcp').split(':').at(-1),
+            close: () => docker('rm', '-f', '-v', copy),
+          };
+        } catch (e) {
+          docker('rm', '-f', '-v', copy);
+          throw e;
+        }
+      },
+    };
+  } catch (e) {
+    docker('rm', '-f', '-v', id);
+    throw e;
+  }
 }
+const cluster = process.env.ACCT_TEST_PG_BIN ? await temporaryDatabase() : await dockerCluster();
+const rootPassword = cluster.password,
+  runtime = secret();
 try {
-  await pgReady();
-  const root = `postgres://postgres:${rootPassword}@127.0.0.1:${port()}/postgres`;
+  const root = `postgres://postgres:${rootPassword}@127.0.0.1:${cluster.port}/postgres`;
   const url = root.replace(`postgres:${rootPassword}@`, `accthub_runtime:${runtime}@`);
   execFileSync(process.execPath, ['scripts/pg-migrate.mjs'], {
     stdio: 'inherit',
@@ -110,7 +198,7 @@ try {
   await exercise(root, url);
 } finally {
   await Promise.allSettled([...children].map(kill));
-  docker('rm', '-f', '-v', id);
+  cluster.close();
 }
 
 async function exercise(root: string, url: string) {
@@ -204,9 +292,7 @@ async function exercise(root: string, url: string) {
       await kill(worker);
     });
     const crash = Date.now();
-    docker('restart', '-t', '0', id);
-    await pgReady();
-    assert.equal(port(), new URL(url).port, '重启后数据库端口变化');
+    assert.equal(String(await cluster.restart()), new URL(url).port, '重启后数据库端口变化');
     for (const node of nodes) await until(node.ready, '数据库重启后接口未恢复');
     console.info('数据库恢复至双实例就绪耗时（毫秒）', Date.now() - crash);
     assert.equal((await send(0, 'orders', first)).id, order.id);
@@ -347,64 +433,13 @@ async function exercise(root: string, url: string) {
     };
     await verify(sql);
     const restore = Date.now();
-    // 冷恢复使用另一容器和空数据卷，先下线原库，禁止误读源库。
-    const archive = docker(
-      'inspect',
-      '--format',
-      '{{range .Mounts}}{{if eq .Destination "/archive"}}{{.Name}}{{end}}{{end}}',
-      id
-    );
-    assert.match(archive, /^[a-f0-9]{64}$/);
-    execFileSync(
-      'docker',
-      ['exec', id, 'pg_dump', '-U', 'postgres', '-Fc', '-d', 'postgres', '-f', '/archive/sample.dump'],
-      { timeout: 600000 }
-    );
     await Promise.all([...children].map(kill));
-    docker('stop', '-t', '5', id);
-    const copy = docker(
-      'run',
-      '-d',
-      '-p',
-      '127.0.0.1::5432',
-      '-v',
-      `${archive}:/archive:ro`,
-      '-e',
-      `POSTGRES_PASSWORD=${rootPassword}`,
-      'postgres:16-alpine'
-    );
-    assert.match(copy, /^[a-f0-9]{64}$/);
+    const copy = await cluster.restore();
     try {
-      await pgReady(copy);
-      docker(
-        'exec',
-        copy,
-        'createuser',
-        '-U',
-        'postgres',
-        '--no-inherit',
-        '--no-superuser',
-        '--no-createdb',
-        '--no-createrole',
-        'accthub_runtime'
-      );
-      execFileSync(
-        'docker',
-        [
-          'exec',
-          copy,
-          'pg_restore',
-          '-U',
-          'postgres',
-          '--exit-on-error',
-          '-d',
-          'postgres',
-          '/archive/sample.dump',
-        ],
-        { timeout: 600000 }
-      );
+      assert(copy.port, '未分配恢复库端口');
       const newRoot = new URL(root);
-      newRoot.port = docker('port', copy, '5432/tcp').split(':').at(-1) ?? '';
+      newRoot.port = String(copy.port);
+      assert.notEqual(newRoot.port, new URL(root).port);
       const fresh = secret();
       execFileSync(process.execPath, ['scripts/pg-migrate.mjs'], {
         stdio: 'inherit',
@@ -421,7 +456,8 @@ async function exercise(root: string, url: string) {
         await restored.end();
       }
     } finally {
-      docker('rm', '-f', '-v', copy);
+      // 只有 Docker 另建容器。本机恢复库和源库由同一个临时目录统一回收。
+      if ('close' in copy) copy.close();
     }
     console.log('任务接管、双库账本与恢复后重放通过，备份到复核耗时（毫秒）', Date.now() - restore);
   } finally {
