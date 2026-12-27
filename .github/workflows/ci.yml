@@ -45,5 +45,7 @@ jobs:
         run: pnpm run build
       - name: 安装 Playwright Chromium
         run: pnpm exec playwright install chromium
+      - name: 新商城 PostgreSQL 并发与浏览器验收
+        run: pnpm run test:pg
       - name: 运行端到端测试
         run: pnpm run test:e2e

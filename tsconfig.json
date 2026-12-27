@@ -32,6 +32,9 @@
     "vite.config.ts",
     "vitest.config.ts",
     "playwright.config.ts",
-    "drizzle.config.ts"
+    "drizzle.config.ts",
+    "packages",
+    "apps",
+    "vitest.pg.config.ts"
   ]
 }
