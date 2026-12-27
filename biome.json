@@ -6,14 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": [
-      "**",
-      "!**/dist",
-      "!**/.wrangler",
-      "!**/migrations",
-      "!**/node_modules",
-      "!**/pnpm-lock.yaml"
-    ]
+    "includes": ["**", "!**/dist", "!**/.wrangler", "!**/node_modules", "!**/pnpm-lock.yaml"]
   },
   "formatter": {
     "enabled": true,

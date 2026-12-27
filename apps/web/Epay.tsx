@@ -33,7 +33,7 @@ const payment = z.object({
   fields: z.record(z.string(), z.string()),
 });
 
-export function Epay({ session, t, lang }: Props & { lang: string }) {
+export function Epay({ session, t, lang, shortfall }: Props & { lang: string; shortfall?: bigint }) {
   const [title, method, alipay, wechat, pay, verify, paid, pending] =
     labels[lang as keyof typeof labels] ?? labels.en;
   const client = useQueryClient();
@@ -84,7 +84,11 @@ export function Epay({ session, t, lang }: Props & { lang: string }) {
             if (!submit.isPending) submit.mutate(new FormData(e.currentTarget));
           }}
         >
-          <Amount label={t.amount} />
+          <Amount
+            key={String(shortfall)}
+            label={t.amount}
+            value={shortfall ? formatCny(shortfall) : undefined}
+          />
           <label>
             {method}
             <select name="channel">

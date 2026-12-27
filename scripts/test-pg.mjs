@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 
 import { setTimeout as wait } from 'node:timers/promises';
 
@@ -40,6 +41,16 @@ try {
     STORE_CARD_KEY: randomBytes(32).toString('hex'),
     ACCT_TEST_URL: `postgres://postgres:${password}@127.0.0.1:${port}/postgres`,
   };
+  if (
+    process.platform === 'win32' &&
+    process.env.LOCALAPPDATA &&
+    process.env.PLAYWRIGHT_BROWSERS_PATH &&
+    process.env.PLAYWRIGHT_BROWSERS_PATH !== '0' &&
+    !existsSync(process.env.PLAYWRIGHT_BROWSERS_PATH) &&
+    existsSync(`${process.env.LOCALAPPDATA}/ms-playwright`)
+  ) {
+    Object.assign(env, { PLAYWRIGHT_BROWSERS_PATH: `${process.env.LOCALAPPDATA}/ms-playwright` });
+  }
   for (let i = 0; i < 2; i++)
     execFileSync(process.execPath, ['scripts/pg-migrate.mjs'], {
       stdio: 'inherit',

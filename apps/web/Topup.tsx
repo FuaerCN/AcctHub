@@ -72,7 +72,7 @@ const result = z.object({ state, url: checkout.nullish() });
 
 import { Alipay } from './Alipay';
 import { Epay } from './Epay';
-export function Topup(props: Props & { lang: string }) {
+export function Topup(props: Props & { lang: string; shortfall?: bigint }) {
   return (
     <>
       <Alipay {...props} />
@@ -81,7 +81,7 @@ export function Topup(props: Props & { lang: string }) {
     </>
   );
 }
-function StripeTopup({ session, t, lang }: Props & { lang: string }) {
+function StripeTopup({ session, t, lang, shortfall }: Props & { lang: string; shortfall?: bigint }) {
   const [title, pay, verify, paid, pending, unknown, expired, resume, hint] =
     words[lang as keyof typeof words] ?? words.en;
   const client = useQueryClient();
@@ -137,7 +137,11 @@ function StripeTopup({ session, t, lang }: Props & { lang: string }) {
             if (!busy) create.mutate(new FormData(e.currentTarget));
           }}
         >
-          <Amount label={t.amount} />
+          <Amount
+            key={String(shortfall)}
+            label={t.amount}
+            value={shortfall ? formatCny(shortfall < 500n ? 500n : shortfall) : undefined}
+          />
           <button type="submit" disabled={busy}>
             {pay}
           </button>

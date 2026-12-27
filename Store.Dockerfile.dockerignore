@@ -8,6 +8,7 @@
 !packages/**
 !scripts/
 !scripts/pg-migrate.mjs
+!scripts/reconcile.ts
 **/*.test.ts
 **/dist
 **/node_modules

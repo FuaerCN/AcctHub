@@ -69,6 +69,8 @@ export default {
   saved: 'Saved',
   keep: 'Copy and store the code securely now.',
   CONFLICT: 'Duplicate or changed record. Refresh and try again.',
+  FULFILLMENT_LIMIT: 'The store has reached its delivery limit. Try again later.',
+  REVIEW_REQUIRED: 'Pending review. You can request a refund while you wait.',
   RATE_LIMITED: 'Too many requests. Try again later.',
   FORBIDDEN: 'Permission denied',
   market: 'Digital goods',
@@ -109,6 +111,7 @@ export default {
   issueCoupon: 'Create coupon',
   COUPON: 'Coupon invalid or exhausted.',
   orderSearch: 'Product or order ID',
+  findOffer: 'Try annual budget CNY 100',
   search: 'Search',
   next: 'Next',
   previous: 'Previous',
@@ -133,6 +136,11 @@ export default {
   stopTrading: 'Pause trading',
   resumeTrading: 'Resume trading',
   tradeReason: 'Reason',
+  shortfall: 'Amount needed',
+  fund: 'Add funds',
+  continueBuy: 'Continue purchase',
+  fundNote:
+    'Funding does not reserve stock or place an order. Confirm after payment. Your balance remains available if sold out.',
   PAUSED:
     'Pausing stops new orders, procurement, withdrawal requests and approvals. Existing orders can still be claimed or refunded if eligible.',
   STALE: 'Data changed. Refresh and try again.',

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { z } from 'zod';
 import { formatCny } from '../../packages/money';
+import { Audit } from './Audit';
 import { ok, type Person } from './auth';
 import { Amount, amount, Notice, type Props, post } from './fields';
 import { Member } from './Member';
@@ -290,6 +291,7 @@ export function Finance({ session, t, user, lang }: Props & { user: Person; lang
       </div>
       {user.role === 'admin' && (
         <>
+          <Audit session={session} t={t} lang={lang} />
           <Reports t={t} session={session} lang={lang} />
           <Returns t={t} session={session} lang={lang} />
           <Reversal t={t} session={session} lang={lang} />

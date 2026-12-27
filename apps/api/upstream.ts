@@ -2,6 +2,7 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import type { Actor } from '../../packages/store/index.ts';
+import { BudgetExceeded, budgetInput, setBudget } from '../../packages/upstream/budget.ts';
 import {
   overview,
   products,
@@ -24,6 +25,13 @@ export function installUpstream(app: Hono<{ Variables: { actor: Actor } }>, db: 
     if (c.get('actor').role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
     await next();
   });
+  app.post('/api/upstream/budget', async (c) => {
+    const input = budgetInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    return (await setBudget(db, c.get('actor'), input.data))
+      ? c.json({ ok: true })
+      : c.json({ code: 'STALE' }, 409);
+  });
   app.get('/api/upstream', async (c) => {
     const { tenant } = c.get('actor');
     return c.json({
@@ -43,12 +51,22 @@ export function installUpstream(app: Hono<{ Variables: { actor: Actor } }>, db: 
       .pick({ requestId: true, sku: true, cents: true })
       .safeParse(await c.req.json().catch(() => null));
     if (!cmd.success) return c.json({ code: 'INVALID' }, 400);
-    return c.json(await sourceOne(db, c.get('actor'), cmd.data));
+    try {
+      return c.json(await sourceOne(db, c.get('actor'), cmd.data));
+    } catch (error) {
+      if (error instanceof BudgetExceeded) return c.json({ code: 'RATE_LIMITED' }, 429);
+      throw error;
+    }
   });
   app.post('/api/upstream', async (c) => {
     const parsed = request.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ code: 'INVALID' }, 400);
-    return c.json(await purchase(db, c.get('actor'), parsed.data));
+    try {
+      return c.json(await purchase(db, c.get('actor'), parsed.data));
+    } catch (error) {
+      if (error instanceof BudgetExceeded) return c.json({ code: 'RATE_LIMITED' }, 429);
+      throw error;
+    }
   });
   app.post('/api/upstream/:requestId/recover', async (c) => {
     const id = z.uuid().toLowerCase().safeParse(c.req.param('requestId'));

@@ -72,7 +72,7 @@ const receipt = z.object({
     .nullable(),
 });
 
-export function Alipay({ session, t, lang }: Props & { lang: string }) {
+export function Alipay({ session, t, lang, shortfall }: Props & { lang: string; shortfall?: bigint }) {
   const [title, create, help, check, paid, pending, closed, unknown] =
     labels[lang as keyof typeof labels] ?? labels.en;
   const client = useQueryClient();
@@ -108,7 +108,11 @@ export function Alipay({ session, t, lang }: Props & { lang: string }) {
             if (!submit.isPending) submit.mutate(new FormData(e.currentTarget));
           }}
         >
-          <Amount label={t.amount} />
+          <Amount
+            key={String(shortfall)}
+            label={t.amount}
+            value={shortfall ? formatCny(shortfall) : undefined}
+          />
           <button type="submit" disabled={submit.isPending}>
             {create}
           </button>

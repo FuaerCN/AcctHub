@@ -7,7 +7,7 @@ import { afterAll, expect, it, vi } from 'vitest';
 import { installIdentity } from '../../apps/api/identity.ts';
 import { installUpstream } from '../../apps/api/upstream.ts';
 import { issueSession } from '../identity/index.ts';
-import { balance } from '../ledger/index.ts';
+import { balance, post } from '../ledger/index.ts';
 import type { Actor } from '../store/index.ts';
 
 const url = process.env.ACCT_TEST_URL;
@@ -67,6 +67,8 @@ it('模拟上游采购响应丢失，按原号并发查单只入库一次，密�
   });
   vi.stubGlobal('fetch', gateway);
   expect((await request(other, '')).status).toBe(403);
+  expect((await request(other, '/budget', { version: 0, cents: '60' })).status).toBe(403);
+  expect((await request(token, '/budget', { version: 0, cents: '60' })).status).toBe(200);
   expect((await request(token, '/products/no')).status).toBe(404);
   expect(gateway).not.toHaveBeenCalled();
   expect(await (await request(token, '/products/supplier')).json()).toEqual([product]);
@@ -136,4 +138,72 @@ it('模拟上游采购响应丢失，按原号并发查单只入库一次，密�
   expect(await (await request(token, '/route', routed)).json()).toMatchObject({ state: 'imported' });
   expect(target).toEqual([`${backup}/api/reseller/v1/orders`]);
   expect(await balance(db, tenant, 'upstream_wallet')).toBe(60n);
+  expect(await (await request(token, '')).json()).toMatchObject({
+    budget: { spent: '60', held: '0', remaining: '0' },
+  });
+  expect((await request(token, '/route', { ...routed, requestId: randomUUID() })).status).toBe(429);
+  expect(target).toHaveLength(1);
+});
+
+it('日额度并发预占，跨日未决保留，明确失败释放，管理员改额需版本且互不跨店', async () => {
+  const tenant = randomUUID(),
+    buyer = randomUUID(),
+    a = randomUUID(),
+    b = randomUUID(),
+    remoteSku = randomUUID(),
+    other = randomUUID();
+  await db.execute(sql`insert into tenants(tenant,slug) values(${tenant},${tenant}),(${other},${other})`);
+  await db.execute(sql`insert into accounts(tenant,buyer,email,role,password_hash) values
+ (${tenant},${buyer},'admin@demo.test','admin','disabled'),(${other},${buyer},'admin@demo.test','admin','disabled')`);
+  const token = await issueSession(db, tenant, buyer);
+  const origin = 'https://supplier.invalid',
+    source = 'primary',
+    key = `ah_${randomBytes(32).toString('hex')}`;
+  vi.stubEnv('UPSTREAM_SOURCES', JSON.stringify([{ tenant, id: source, origin, key }]));
+  vi.stubEnv('UPSTREAM_ROUTES', '[]');
+  vi.stubEnv('STORE_CARD_KEY', randomBytes(32).toString('hex'));
+  await db.execute(sql`insert into offers(tenant,sku,title,price,cost,available,kind) values
+ (${tenant},${a},'A',100,30,0,'card'),(${tenant},${b},'B',100,30,0,'card')`);
+  // 昨日已入库不再占用，昨日未决仍占用十分钱。
+  const previous = randomUUID();
+  await db.execute(sql`insert into upstream_orders(tenant,request_id,actor,source,origin,remote_sku,sku,cents,state,created_at,imported_at,remote_id)
+ values(${tenant},${previous},${buyer},${source},${origin},${remoteSku},${a},100,'imported',now()-interval '2 days',now()-interval '2 days',gen_random_uuid()),
+ (${tenant},gen_random_uuid(),${buyer},${source},${origin},${remoteSku},${a},10,'review',now()-interval '2 days',null,null)`);
+  await post(db, tenant, `upstream:${previous}`, 'inventory', 'upstream_wallet', 100n);
+  const gateway = vi.fn(async () => Response.json({ code: 'SOLD_OUT' }, { status: 409 }));
+  vi.stubGlobal('fetch', gateway);
+  const buy = (sku: string) =>
+    request(token, '', { requestId: randomUUID(), source, sku, remoteSku, cents: '30' });
+  expect((await buy(b)).status).toBe(429);
+  expect(gateway).not.toHaveBeenCalled();
+  expect((await request(token, '/budget', { version: 0, cents: 'abc' })).status).toBe(400);
+  expect((await request(token, '/budget', { version: 0, cents: '40' })).status).toBe(200);
+  expect((await request(token, '/budget', { version: 0, cents: '80' })).status).toBe(409);
+  expect(await (await request(await issueSession(db, other, buyer), '')).json()).toMatchObject({
+    budget: { cents: '0', held: '0', spent: '0', version: 0 },
+  });
+  expect(await (await buy(b)).json()).toMatchObject({ state: 'rejected' });
+  expect(await (await request(token, '')).json()).toMatchObject({
+    budget: { cents: '40', remaining: '30', held: '10', spent: '0' },
+  });
+  const c = randomUUID();
+  await db.execute(
+    sql`insert into offers(tenant,sku,title,price,cost,available,kind) values(${tenant},${c},'C',100,30,0,'card')`
+  );
+  gateway.mockImplementation(async () => {
+    throw new Error('上游响应中断');
+  });
+  const results = await Promise.all([buy(b), buy(c)]);
+  expect(results.map((r) => r.status).sort()).toEqual([200, 429]);
+  expect(gateway).toHaveBeenCalledTimes(2);
+  expect(await (await request(token, '')).json()).toMatchObject({
+    budget: { held: '40', remaining: '0', spent: '0' },
+  });
+  expect(
+    await db.execute(sql`select request_id from upstream_orders where tenant=${tenant} and state='unknown'`)
+  ).toHaveLength(1);
+  expect((await request(token, '/budget', { version: 1, cents: '0' })).status).toBe(200);
+  expect(await (await request(token, '')).json()).toMatchObject({
+    budget: { version: 2, cents: '0', held: '40', remaining: '0' },
+  });
 });

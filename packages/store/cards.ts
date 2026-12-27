@@ -48,7 +48,7 @@ export async function reveal(
     sku: string;
   }>(sql`select c.sealed,p.sku from purchases p join stock_cards c
  on c.tenant=p.tenant and c.sku=p.sku and c.order_id=p.id
- where p.tenant=${tenant} and p.buyer=${buyer} and p.id=${id} and p.state='claimed' and not exists(select 1 from order_reversals r where r.tenant=p.tenant and r.order_id=p.id) and p.channel=${channel}`);
+ where p.tenant=${tenant} and p.buyer=${buyer} and p.id=${id} and p.state='claimed' and not exists(select 1 from order_reversals r where r.tenant=p.tenant and r.order_id=p.id) and not exists(select 1 from seat_terms s where s.tenant=p.tenant and s.order_id=p.id and s.expires_at<=clock_timestamp()) and p.channel=${channel}`);
   if (!row) return null;
   const data = Buffer.from(row.sealed, 'base64');
   const cipher = createDecipheriv('aes-256-gcm', key(), data.subarray(0, 12));

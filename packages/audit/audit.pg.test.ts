@@ -1,0 +1,72 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { Hono } from 'hono';
+import postgres from 'postgres';
+import { afterAll, expect, it } from 'vitest';
+import { installAudit } from '../../apps/api/audit.ts';
+import { auditCsv } from '../../apps/web/Audit.tsx';
+import type { Actor } from '../store/index.ts';
+
+if (!process.env.ACCT_TEST_URL) throw new Error('仅隔离测试库');
+const client = postgres(process.env.ACCT_TEST_URL);
+const db = drizzle(client);
+afterAll(() => client.end());
+it('审计只允许同租户管理员查看，分页按微秒和业务标识稳定排序，异常样本和导出不暴露自由文本', async () => {
+  const tenant = randomUUID(),
+    other = randomUUID(),
+    buyer = randomUUID(),
+    actor = randomUUID();
+  await db.execute(sql`INSERT INTO tenants(tenant,slug) VALUES(${tenant},${tenant}),(${other},${other})`);
+  await db.execute(
+    sql`INSERT INTO accounts(tenant,buyer,email,password_hash) VALUES(${tenant},${buyer},'private@test.org','测试'),(${tenant},${actor},'admin@test.org','测试')`
+  );
+  await db.execute(sql`INSERT INTO member_actions(tenant,request_id,actor,buyer,version,action,cents,reason,created_at)
+ SELECT ${tenant},gen_random_uuid(),${actor},${buyer},i,'credit',i,'=private','2026-02-01 00:00:00.123456+00' FROM generate_series(1,101) i`);
+  const samples = {
+    wallets: [`wallet:${buyer}`],
+    events: ['voucher:private', '=private'],
+    extra: ['private'],
+  };
+  await db.execute(sql`INSERT INTO finance_alerts(tenant,checked_at,issues,samples) VALUES
+ (${tenant},'2026-02-01 12:00Z',3,${JSON.stringify(samples)}::jsonb),(${other},'2026-02-01 12:00Z',99,'{}'),(${tenant},'2026-02-02 00:00Z',4,'{}')`);
+  await db.execute(sql`INSERT INTO withdrawals(tenant,buyer,request_id,cents,state,created_at,reviewer,reviewed_at,approved_by,approved_at,payer,paid_at,reference)
+  VALUES(${tenant},${buyer},gen_random_uuid(),301,'paid','2026-02-04 01:00Z',${actor},'2026-02-04 02:00Z',${actor},'2026-02-04 02:00Z',${actor},'2026-02-04 03:00Z','private')`);
+  await db.execute(sql`INSERT INTO site_changes(tenant,actor,before_change,after_change,changed_at)
+   VALUES(${tenant},${actor},'{}','{"brand":"private","version":2}','2026-02-04 04:00Z')`);
+  const app = new Hono<{ Variables: { actor: Actor } }>();
+  app.use('/api/*', async (c, next) => {
+    c.set('actor', { tenant, buyer: actor, role: c.req.header('member') ? 'member' : 'admin' });
+    await next();
+  });
+  installAudit(app, db);
+  const url = '/api/audit?from=2026-02-01&to=2026-02-02';
+  expect((await app.request(url, { headers: { member: '1' } })).status).toBe(403);
+  expect((await app.request(`${url}&before=bad`)).status).toBe(400);
+  expect((await app.request(`${url}&tenant=${other}`)).status).toBe(400);
+  const review = await (await app.request(`/api/audit?from=2026-02-04&to=2026-02-05&id=${actor}`)).json();
+  expect(review).toMatchObject({
+    items: [{ action: 'brand' }, { action: 'pay', cents: '301' }, { action: 'approve', target: buyer }],
+  });
+  expect(JSON.stringify(review)).not.toContain('private');
+  const result = await app.request(url);
+  expect(result.status).toBe(200);
+  expect(result.headers.get('cache-control')).toContain('no-store');
+  type Page = { items: { key: string }[]; next: string | null };
+  const page = (await result.json()) as Page;
+  expect(page.items).toHaveLength(100);
+  expect(page.items[0]).toMatchObject({ action: 'issues', detail: '3', samples: [buyer] });
+  expect(JSON.stringify(page)).not.toContain('private');
+  const last = (await (
+    await app.request(`${url}&before=${encodeURIComponent(String(page.next))}`)
+  ).json()) as Page;
+  expect(last.next).toBeNull();
+  expect(new Set([...page.items, ...last.items].map((x) => x.key)).size).toBe(102);
+  expect(await (await app.request(`${url}&group=alert&id=${actor}`)).json()).toEqual({
+    items: [],
+    next: null,
+  });
+});
+it('CSV 引号、换行及公式前缀均按文本转义', () => {
+  expect(auditCsv([['  =1', '\t+2', '"x,y"', 'a\nb']])).toBe(`"'  =1","' +2","""x,y""","a b"`);
+});

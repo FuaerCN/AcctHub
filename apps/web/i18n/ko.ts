@@ -69,6 +69,8 @@ export default {
   saved: '저장됨',
   keep: '지금 복사한 뒤 안전하게 보관하세요.',
   CONFLICT: '중복되거나 변경된 기록입니다. 새로고침하세요.',
+  FULFILLMENT_LIMIT: '상점의 발급 한도에 도달했습니다. 잠시 후 다시 시도하세요.',
+  REVIEW_REQUIRED: '검토 중입니다. 승인 후 수령할 수 있으며 대기 중 환불이 가능합니다.',
   RATE_LIMITED: '잠시 후 다시 시도하세요.',
   FORBIDDEN: '권한이 없습니다',
   market: '디지털 상품',
@@ -109,6 +111,7 @@ export default {
   issueCoupon: '쿠폰 생성',
   COUPON: '쿠폰이 유효하지 않습니다.',
   orderSearch: '상품명 또는 주문 번호',
+  findOffer: '예시 연간 예산 100 CNY',
   search: '검색',
   next: '다음',
   previous: '이전',
@@ -131,6 +134,11 @@ export default {
   stopTrading: '거래 중지',
   resumeTrading: '거래 재개',
   tradeReason: '변경 사유',
+  shortfall: '부족한 금액',
+  fund: '충전하기',
+  continueBuy: '구매 계속',
+  fundNote:
+    '충전은 재고를 예약하거나 자동 구매하지 않습니다. 입금 후 구매를 확정하세요. 품절 시 잔액은 유지됩니다.',
   PAUSED:
     '중지 중에는 신규 주문, 매입, 출금 신청 및 승인이 제한됩니다. 기존 주문은 수령 및 조건부 환불이 가능합니다.',
   STALE: '내용이 변경되었습니다. 새로 고침하세요.',

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { z } from 'zod';
 import { formatCny } from '../../packages/money';
-import { type Props, post } from './fields';
+import { Amount, amount, Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
 type Words = {
@@ -98,8 +98,58 @@ const labels: Record<string, Words> = {
   },
 };
 const state = z.enum(['unknown', 'imported', 'rejected', 'review']);
+const limits: Record<string, string[]> = {
+  'zh-CN': [
+    '每日采购额度（元）',
+    '今日入库',
+    '待确认占用',
+    '可用额度',
+    '额度不足，请核对待确认订单或调整额度。',
+    '按 UTC 结算，0 停止新采购。未决订单跨日占用额度，确认后计入入库日，明确拒绝后释放。',
+  ],
+  'zh-TW': [
+    '每日採購額度（元）',
+    '今日入庫',
+    '待確認佔用',
+    '可用額度',
+    '額度不足，請核對待確認訂單或調整額度。',
+    '按 UTC 結算，0 停止新採購。未決訂單跨日佔用額度，確認後計入入庫日，明確拒絕後釋放。',
+  ],
+  en: [
+    'Daily purchase limit (CNY)',
+    'Imported today',
+    'On hold',
+    'Available',
+    'Insufficient budget. Check pending orders or change the limit.',
+    'UTC day. Zero stops new purchases. Pending orders stay on hold across days until rejected or counted on the day of import.',
+  ],
+  ja: [
+    '1日の仕入れ上限（元）',
+    '本日の入庫',
+    '保留中',
+    '利用可能額',
+    '上限不足です。未確定注文を確認するか上限を変更してください。',
+    'UTC 基準です。0 で新規仕入れを停止します。未確定分は翌日以降も保留し、拒否で解除、入庫時にその日の分として計上します。',
+  ],
+  ko: [
+    '일일 구매 한도 (위안)',
+    '오늘 입고',
+    '확인 대기',
+    '사용 가능',
+    '한도가 부족합니다. 대기 주문을 확인하거나 한도를 변경하세요.',
+    'UTC 기준입니다. 0이면 신규 구매가 중지됩니다. 미확정 주문은 다음 날에도 한도를 차지하며 거절 시 해제되고 입고 시 해당 날짜에 반영됩니다.',
+  ],
+};
 const result = z.object({ requestId: z.uuid(), state });
 const overview = z.object({
+  budget: z.object({
+    version: z.number(),
+    day: z.string(),
+    cents: z.string(),
+    spent: z.string(),
+    held: z.string(),
+    remaining: z.string(),
+  }),
   routes: z.array(z.object({ sku: z.uuid(), choices: z.array(z.object({ source: z.string() })) })),
   sources: z.array(z.string()),
   local: z.array(z.object({ sku: z.uuid(), title: z.string(), cost: z.string() })),
@@ -120,11 +170,25 @@ const money = (cents: string) => `¥${formatCny(BigInt(cents))}`;
 type Cmd = { requestId: string; sku: string; remoteSku: string; source: string; cents: string };
 export function Upstream({ session, t, lang }: Props & { lang: string }) {
   const w = labels[lang] ?? labels.en;
+  const [daily, spent, heldLabel, available, limited, note] = limits[lang] ?? limits.en;
   const [provider, setProvider] = useState('');
   const client = useQueryClient();
   const list = useQuery({
     queryKey: ['upstream'],
     queryFn: ({ signal }) => api(overview, session, '/upstream', { signal }),
+    refetchInterval: 60000,
+  });
+  const update = useMutation({
+    mutationFn: ({ form, version }: { form: FormData; version: number }) =>
+      api(
+        z.object({ ok: z.literal(true) }),
+        session,
+        '/upstream/budget',
+        post({ cents: amount(form), version })
+      ),
+    onSettled: async () => {
+      await list.refetch();
+    },
   });
   const source = provider || list.data?.sources[0] || '';
   const remote = useQuery({
@@ -148,7 +212,41 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
   return (
     <article>
       <h2>{w.title}</h2>
-      {error && <p role="alert">{t[issue(error)]}</p>}
+      {error && <p role="alert">{issue(error) === 'RATE_LIMITED' ? limited : t[issue(error)]}</p>}
+      {data && (
+        <>
+          <p>
+            {data.budget.day} UTC · {daily} {money(data.budget.cents)}
+          </p>
+          <strong>
+            {available} {money(data.budget.remaining)}
+          </strong>
+          <p>
+            {spent} {money(data.budget.spent)} · {heldLabel} {money(data.budget.held)}
+          </p>
+          <small>{note}</small>
+          <form
+            className="inline"
+            key={data.budget.version}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const form = new FormData(e.currentTarget);
+              if (
+                window.confirm(
+                  `${daily} · ${money(data.budget.cents)} → ¥${String(form.get('cents'))}\n${note}`
+                )
+              )
+                update.mutate({ form, version: data.budget.version });
+            }}
+          >
+            <Amount label={daily} value={formatCny(BigInt(data.budget.cents))} />
+            <button type="submit" disabled={update.isPending || action.isPending || !!list.error}>
+              {t.save}
+            </button>
+          </form>
+          <Notice result={update} t={t} />
+        </>
+      )}
       <button
         type="button"
         className="plain"
@@ -176,13 +274,19 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
                   <p>{label}</p>
                   <button
                     type="button"
-                    disabled={action.isPending || held || !!list.error}
+                    disabled={
+                      action.isPending ||
+                      held ||
+                      !!list.error ||
+                      update.isPending ||
+                      BigInt(data.budget.remaining) < BigInt(item.cost)
+                    }
                     onClick={() => {
                       if (window.confirm([w.ask, label].join('\n')))
                         action.mutate({ sku, cents: item.cost, requestId: crypto.randomUUID() });
                     }}
                   >
-                    {w.buy}
+                    {BigInt(data.budget.remaining) < BigInt(item.cost) ? limited : w.buy}
                   </button>
                 </article>
               );
@@ -216,6 +320,8 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
                     const sku = String(new FormData(e.currentTarget).get('sku'));
                     if (
                       !action.isPending &&
+                      !update.isPending &&
+                      BigInt(data.budget.remaining) >= BigInt(p.price) &&
                       window.confirm(
                         `${w.ask}\n${p.title} · ${money(p.price)} → ${targets.find((v) => v.sku === sku)?.title}`
                       )
@@ -248,12 +354,14 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
                       !p.available ||
                       !targets.length ||
                       pending ||
+                      update.isPending ||
+                      BigInt(data.budget.remaining) < BigInt(p.price) ||
                       action.isPending ||
                       !!remote.error ||
                       !!list.error
                     }
                   >
-                    {w.buy}
+                    {BigInt(data.budget.remaining) < BigInt(p.price) ? limited : w.buy}
                   </button>
                 </form>
               );

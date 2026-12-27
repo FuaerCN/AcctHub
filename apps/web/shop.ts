@@ -39,6 +39,8 @@ const errors = [
   'PAUSED',
   'DUPLICATE',
   'NOT_FOUND',
+  'FULFILLMENT_LIMIT',
+  'REVIEW_REQUIRED',
   'RATE_LIMITED',
   'FORBIDDEN',
 ] as const;

@@ -8,6 +8,7 @@ import { quote } from '../money/index.ts';
 import { reserveCard } from './cards.ts';
 
 import { Conflict } from './conflict.ts';
+import { checkLimit, flagOrder, needsReview } from './fulfillment.ts';
 import { priceWithCoupon } from './promotions.ts';
 
 type Db = PostgresJsDatabase;
@@ -57,6 +58,9 @@ export async function buy(
       )
         throw new Conflict('REQUEST_CHANGED');
       return {
+        ...(prior.state === 'reserved' && (await needsReview(tx, tenant, prior.id))
+          ? { reviewPending: true }
+          : {}),
         id: prior.id,
         group_id: prior.group_id,
         state: prior.state,
@@ -66,6 +70,7 @@ export async function buy(
         title: prior.title,
       };
     }
+    await checkLimit(tx, tenant, 'reserve');
     const [item] = await tx.execute<{
       warranty_days: number;
       kind: 'license' | 'card';
@@ -74,7 +79,7 @@ export async function buy(
       cost: string;
       available: number;
     }>(
-      sql`select warranty_days,kind,title,(case when ${channel === 'reseller'} then resale_price(tenant,${buyer},price,cost) else price end)::text as price,cost::text,available from offers where (not ${channel === 'reseller'} or cost<=price) and published and restricted=${Boolean(pricing)} and tenant=${tenant} and sku=${input.sku} for update`
+      sql`select warranty_days,kind,title,(case when ${channel === 'reseller'} then resale_price(tenant,${buyer},price,cost) when ${!group && !bundle && !pricing} then retail_price(tenant,${buyer},price,cost,member_bps) else price end)::text as price,cost::text,available from offers where (not ${channel === 'reseller'} or cost<=price) and published and restricted=${Boolean(pricing)} and tenant=${tenant} and sku=${input.sku} for update`
     );
     if (!item?.available) throw new Conflict('SOLD_OUT');
     if (
@@ -126,8 +131,10 @@ export async function buy(
     if (item.kind === 'card') await reserveCard(tx, tenant, input.sku, order.id, pricing?.selection);
     await plan(tx, tenant, buyer, order.id, total, BigInt(item.cost));
     await post(tx, tenant, `reserve:${order.id}`, `wallet:${buyer}`, 'unearned', total);
+    const reviewPending =
+      channel === 'store' && !group && !bundle && !pricing && (await flagOrder(tx, tenant, order.id, total));
     await enqueue(tx, tenant, `reserved:${order.id}`, { orderId: order.id, state: order.state });
-    return order;
+    return reviewPending ? { ...order, reviewPending: true } : order;
   });
 }
 
@@ -193,11 +200,17 @@ export async function finish(
       }
       await post(tx, tenant, `refund:${id}`, 'unearned', `wallet:${buyer}`, BigInt(order.price));
     } else {
+      if (await needsReview(tx, tenant, id)) throw new Conflict('REVIEW_REQUIRED');
+      // 卡密领取快照会读取商品。与下单保持先商品再账本的加锁顺序。
+      if (order.kind === 'card')
+        await tx.execute(sql`select 1 from offers where tenant=${tenant} and sku=${order.sku} for share`);
       await post(tx, tenant, `sale:${id}`, 'unearned', 'sales', BigInt(order.price));
       if (BigInt(cost) > 0n) await post(tx, tenant, `cost:${id}`, 'cost_of_sales', 'inventory', BigInt(cost));
+      // 分销与组合购买已在外层事务锁定账本。超额则连同凭证、库存和余额一起回滚。
+      await checkLimit(tx, tenant, 'claim');
     }
     await tx.execute(
-      sql`update purchases set state=${target},finished_at=now() where id=${id} and tenant=${tenant}`
+      sql`update purchases set state=${target},finished_at=clock_timestamp() where id=${id} and tenant=${tenant}`
     );
     if (target === 'claimed') await settle(tx, tenant, id);
     await enqueue(tx, tenant, `${target}:${id}`, { orderId: id, state: target });

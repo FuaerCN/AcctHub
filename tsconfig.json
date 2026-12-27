@@ -16,25 +16,7 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
     "noImplicitOverride": true,
-    "paths": {
-      "@shared/*": ["./shared/*"],
-      "@web/*": ["./src/*"],
-      "@worker/*": ["./worker/*"]
-    },
-    "types": ["@cloudflare/workers-types", "node", "vite/client"]
+    "types": ["node", "vite/client"]
   },
-  "include": [
-    "shared",
-    "src",
-    "worker",
-    "scripts",
-    "tests",
-    "vite.config.ts",
-    "vitest.config.ts",
-    "playwright.config.ts",
-    "drizzle.config.ts",
-    "packages",
-    "apps",
-    "vitest.pg.config.ts"
-  ]
+  "include": ["apps", "packages", "scripts", "vitest*.config.ts"]
 }

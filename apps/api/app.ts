@@ -6,23 +6,29 @@ import { grantAgent } from '../../packages/identity/agents.ts';
 import { type Actor, buy, Conflict, finish } from '../../packages/store/index.ts';
 import { snapshot } from '../../packages/store/read.ts';
 import { installAlipay, installAlipayWebhook } from './alipay.ts';
+import { installAudit } from './audit.ts';
 import { installBranches } from './branches.ts';
 import { installBundles } from './bundles.ts';
 import { installCatalog } from './catalog.ts';
 import { installContent, installPublicContent } from './content.ts';
 import { installEpay, installEpayWebhook } from './epay.ts';
 import { installFinance } from './finance.ts';
+import { installFulfillment } from './fulfillment.ts';
+import { installFx } from './fx.ts';
 import { installGroup } from './group.ts';
+import { installHooks } from './hooks.ts';
 import { installIdentity } from './identity.ts';
 import { installLocales } from './locales.ts';
 import { installMail } from './mail.ts';
 import { installOidc } from './oidc.ts';
+import { installOperations } from './operations.ts';
 import { installPayments, installWebhook } from './payments.ts';
 import { installPricing } from './pricing.ts';
 import { installPromotions } from './promotions.ts';
 import { installReferrals } from './referrals.ts';
 import { installKeys, installReseller } from './reseller.ts';
 import { installReturns } from './returns.ts';
+import { installSeats } from './seats.ts';
 import { installPublicSites, installSites } from './sites.ts';
 import { installSupport } from './support.ts';
 import { installUpstream } from './upstream.ts';
@@ -37,7 +43,13 @@ export function createApp(db: PostgresJsDatabase) {
   installMail(app, db);
   installOidc(app, db);
   installPublicContent(app, db);
+  installFx(app);
   installIdentity(app, db);
+  installSeats(app, db);
+  installFulfillment(app, db);
+  installAudit(app, db);
+  installOperations(app, db);
+  installHooks(app, db);
   installContent(app, db);
   installBranches(app, db);
   installLocales(app, db);
@@ -69,7 +81,8 @@ export function createApp(db: PostgresJsDatabase) {
   installCatalog(app, db);
   installPromotions(app, db);
   app.onError((err, c) => {
-    if (err instanceof Conflict) return c.json({ code: err.message }, 409);
+    if (err instanceof Conflict)
+      return c.json({ code: err.message }, err.message === 'FULFILLMENT_LIMIT' ? 429 : 409);
     const cause = err.cause;
     if (cause instanceof Error && 'constraint_name' in cause && cause.constraint_name === 'trading_paused')
       return c.json({ code: 'PAUSED' }, 409);

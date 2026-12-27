@@ -10,6 +10,7 @@ import { createApp } from '../apps/api/app.ts';
 import { processNext } from '../packages/jobs/timeline.ts';
 import { balance, reconcile } from '../packages/ledger/index.ts';
 import { drainMail } from '../packages/mail/index.ts';
+import { configureLimit } from '../packages/store/fulfillment.ts';
 import { fixture } from './store-fixture.ts';
 
 if (!process.env.ACCT_TEST_URL) throw new Error('仅支持独立测试库');
@@ -30,8 +31,13 @@ try {
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const errors: string[] = [];
+    const closed = () => expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 15000 });
     page.on('response', (r) => {
-      if (r.status() >= 500) errors.push([r.status(), new URL(r.url()).pathname].join(' '));
+      if (r.status() >= 500) {
+        const failure = [r.status(), new URL(r.url()).pathname].join(' ');
+        console.error(failure);
+        errors.push(failure);
+      }
     });
     page.on('pageerror', (e) => errors.push(e.message));
     page.setDefaultTimeout(6000);
@@ -63,12 +69,12 @@ try {
     await page.reload();
     await page.getByRole('button', { name: '重试', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: '重试', exact: true }).click();
-    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await closed();
     await expect(page.getByRole('button', { name: '申请退款', exact: true })).toHaveCount(1);
     for (const name of ['申请退款', '购买', '领取授权']) {
       await page.getByRole('button', { name, exact: true }).click();
       await page.getByRole('dialog').getByRole('button', { name, exact: true }).click();
-      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await closed();
     }
     await expect(page.getByText('复制授权编号')).toBeVisible();
     await page.reload();
@@ -93,7 +99,7 @@ try {
     await page.fill('input[name=reason]', '维护结束');
     await page.getByRole('button', { name: '恢复交易', exact: true }).click();
     await expect(page.getByText('暂停交易', { exact: true }).first()).toBeVisible();
-    await page.fill('#voucher-form [name=cents]', '6.50');
+    await page.fill('#voucher-form [name=cents]', '12.90');
     await page.click('#voucher-form button');
     const code = await page.locator('#voucher-code').textContent();
     if (!code) throw new Error('未生成兑换码');
@@ -113,9 +119,33 @@ try {
     await page.fill('[name=email]', 'guest@example.com');
     await page.fill('[name=password]', password);
     await page.click('#auth-submit');
+    await page.getByRole('button', { name: '购买', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '前往充值' }).click();
+    await page.reload();
+    await expect(page.locator('#funding')).toContainText('12.90');
     await page.fill('#redeem-form input', code);
     await page.click('#redeem-form button');
-    await expect(page.locator('#redeem-form [role=status]')).toContainText('6.50');
+    await expect(page.locator('#redeem-form [role=status]')).toContainText('12.90');
+    await expect(page.getByRole('button', { name: '申请退款', exact: true })).toHaveCount(0);
+    const [admin] = await db.execute<{ buyer: string }>(
+      sql`select buyer from accounts where tenant=${tenant} and role='admin'`
+    );
+    const policy = { minutes: 60, capacity: 1, version: 0, reviewCents: '1000' };
+    expect(await configureLimit(db, { tenant, buyer: admin.buyer }, policy)).toBe(true);
+    await page.click('#resume-buy');
+    await page.getByRole('dialog').getByRole('button', { name: '购买', exact: true }).click();
+    await closed();
+    await expect(page.getByText('店铺已达发货上限，请稍后再试。', { exact: true })).toBeVisible();
+    expect(
+      await configureLimit(db, { tenant, buyer: admin.buyer }, { ...policy, capacity: 0, version: 1 })
+    ).toBe(true);
+    await page.getByRole('button', { name: '购买', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '购买', exact: true }).click();
+    await expect(page.locator('.order').filter({ hasText: '待审核' })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: '领取授权', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: '申请退款', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '申请退款', exact: true }).click();
+    await closed();
     await expect(page.locator('#nav-manage')).toHaveCount(0);
     expect(new URL(page.url()).searchParams.has('invite')).toBe(false);
     await page.click('#logout');
@@ -150,7 +180,7 @@ try {
     }
     expect(errors).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    for (let i = 0; i < 4; i++) expect(await processNext(db, tenant)).toBe('done');
+    for (let i = 0; i < 6; i++) expect(await processNext(db, tenant)).toBe('done');
     expect(await balance(db, tenant, 'unearned')).toBe(0n);
     expect(await balance(db, tenant, 'sales')).toBe(1290n);
     expect(await reconcile(db, tenant)).toHaveLength(0);

@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { z } from 'zod';
-import { Notice, type Props } from './fields';
+import { Notice, type Props, post } from './fields';
 import { Locales } from './Locales';
 import { api, issue } from './shop';
 
 type Words = {
   site: string;
+  member: string;
   notice: string;
   category: string;
   description: string;
@@ -16,6 +18,7 @@ type Words = {
 const words: Record<string, Words> = {
   'zh-CN': {
     site: '店铺品牌',
+    member: '会员价让利（毛利百分比）',
     notice: '店铺公告',
     category: '商品分类',
     description: '商品说明',
@@ -25,6 +28,7 @@ const words: Record<string, Words> = {
   },
   'zh-TW': {
     site: '店鋪品牌',
+    member: '會員價折讓（毛利百分比）',
     notice: '店鋪公告',
     category: '商品分類',
     description: '商品說明',
@@ -34,6 +38,7 @@ const words: Record<string, Words> = {
   },
   en: {
     site: 'Store name',
+    member: 'Member discount (% of margin)',
     notice: 'Announcement',
     category: 'Category',
     description: 'Description',
@@ -43,6 +48,7 @@ const words: Record<string, Words> = {
   },
   ja: {
     site: '店舗名',
+    member: '会員割引（粗利の割合）',
     notice: 'お知らせ',
     category: 'カテゴリー',
     description: '商品説明',
@@ -52,6 +58,7 @@ const words: Record<string, Words> = {
   },
   ko: {
     site: '매장 이름',
+    member: '회원 할인 (매출총이익 기준)',
     notice: '공지사항',
     category: '분류',
     description: '상품 설명',
@@ -59,6 +66,48 @@ const words: Record<string, Words> = {
     hidden: '비공개',
     domain: '설정된 도메인',
   },
+};
+const display: Record<string, string[]> = {
+  'zh-CN': [
+    '规格组名',
+    '规格名称',
+    '展示顺序（数字小的优先）',
+    '精选',
+    '相同组名会合并展示。每个规格单独定价和扣库存，请在商品名称中保留规格信息。两项留空可取消分组。',
+    '请同时填写组名与规格名，且同组规格名不能重复。',
+  ],
+  'zh-TW': [
+    '規格群組',
+    '規格名稱',
+    '顯示順序（數字小的優先）',
+    '精選',
+    '同名群組合併顯示。各規格獨立計價及扣庫存，請在商品名稱保留規格。兩項留空可取消分組。',
+    '請同時填寫群組與規格名稱，同組規格名稱不能重複。',
+  ],
+  en: [
+    'Variant group',
+    'Option name',
+    'Display order (lowest first)',
+    'Featured',
+    'Matching group names share a card. Each SKU keeps its price and stock. Include the option in the product title. Clear both fields to ungroup.',
+    'Enter both fields and choose a unique option name within this group.',
+  ],
+  ja: [
+    'バリエーショングループ',
+    '仕様名',
+    '表示順（昇順）',
+    'おすすめ',
+    '同じグループをまとめて表示します。価格と在庫は個別です。商品名にも仕様を含めてください。両方を空欄にすると解除できます。',
+    '両方を入力してください。同グループの仕様名は重複できません。',
+  ],
+  ko: [
+    '옵션 그룹',
+    '옵션 이름',
+    '표시 순서 (작은 숫자 우선)',
+    '추천',
+    '동일 그룹은 한 카드로 표시됩니다. 옵션별 가격과 재고는 독립적입니다. 상품명에도 옵션을 표시하세요. 두 항목을 비우면 그룹이 해제됩니다.',
+    '두 항목을 모두 입력하세요. 같은 그룹 내 옵션 이름은 중복될 수 없습니다.',
+  ],
 };
 const schema = z.object({
   slug: z.string(),
@@ -73,6 +122,11 @@ const schema = z.object({
       description: z.string(),
       version: z.int(),
       category: z.string(),
+      memberBps: z.number(),
+      family: z.string(),
+      variant: z.string(),
+      priority: z.number(),
+      featured: z.boolean(),
       published: z.boolean(),
     })
   ),
@@ -80,6 +134,8 @@ const schema = z.object({
 const path = '/manage/site';
 type Info = Props & { lang: string };
 export function Sites({ session, t, lang }: Info) {
+  const [familyLabel, variantLabel, priorityLabel, featuredLabel, instructions, invalid] =
+    display[lang] ?? display.en;
   const w = words[lang] ?? words.en;
   const client = useQueryClient();
   const site = useQuery({
@@ -134,29 +190,99 @@ export function Sites({ session, t, lang }: Info) {
               {t.save}
             </button>
           </form>
+          <Batch session={session} t={t} lang={lang} offers={data.offers} />
+          <datalist id="display-families">
+            {[...new Set(data.offers.map((o) => o.family).filter(Boolean))].map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
           {data.offers.map((o) => (
             <details key={o.sku}>
               <summary>
-                {o.title} · {o.published ? w.published : w.hidden}
+                {o.featured ? '★ ' : ''}
+                {o.title} {o.variant} · {o.published ? w.published : w.hidden}
               </summary>
               <form
                 key={o.version}
                 onSubmit={(e) => {
                   e.preventDefault();
                   const f = new FormData(e.currentTarget);
+                  const family = String(f.get('family')).trim(),
+                    variant = String(f.get('variant')).trim();
+                  if (
+                    Boolean(family) !== Boolean(variant) ||
+                    (family &&
+                      data.offers.some(
+                        (item) =>
+                          item.sku !== o.sku &&
+                          item.family === family &&
+                          item.variant.toLowerCase() === variant.toLowerCase()
+                      ))
+                  ) {
+                    window.alert(invalid);
+                    return;
+                  }
                   update.mutate({
                     type: 'product',
+                    family,
+                    variant,
+                    priority: Number(f.get('priority')),
+                    featured: f.has('featured'),
                     version: o.version,
                     sku: o.sku,
                     category: f.get('category'),
                     description: f.get('description'),
+                    memberBps: Math.round(Number(f.get('member')) * 100),
                     published: f.has('published'),
                   });
                 }}
               >
                 <label>
+                  {w.member}
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    name="member"
+                    step=".01"
+                    defaultValue={o.memberBps / 100}
+                    required
+                  />
+                </label>
+                <label>
                   {w.category}
                   <input name="category" maxLength={50} defaultValue={o.category} />
+                </label>
+                <small>{instructions}</small>
+                <div className="inline">
+                  <label>
+                    {familyLabel}
+                    <input list="display-families" name="family" maxLength={60} defaultValue={o.family} />
+                  </label>
+                  <label>
+                    {variantLabel}
+                    <input name="variant" maxLength={50} defaultValue={o.variant} />
+                  </label>
+                </div>
+                <label>
+                  {priorityLabel}
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    max={9999}
+                    name="priority"
+                    defaultValue={o.priority}
+                  />
+                </label>
+                <label>
+                  <input
+                    style={{ width: 'auto' }}
+                    type="checkbox"
+                    name="featured"
+                    defaultChecked={o.featured}
+                  />{' '}
+                  {featuredLabel}
                 </label>
                 <label>
                   {w.description}
@@ -189,5 +315,235 @@ export function Sites({ session, t, lang }: Info) {
       )}
       <Notice t={t} result={update} />
     </article>
+  );
+}
+const bulkLabels: Record<string, string[]> = {
+  'zh-CN': [
+    '批量上下架',
+    '选择筛选结果',
+    '清空',
+    '上架',
+    '下架',
+    '预检库存',
+    '待变更',
+    '维持现状',
+    '库存或销售规则不一致',
+    '有拼团进行中',
+    '每批最多 100 件商品。零库存上架会显示售罄，专属商品仍按专属规则销售。',
+    '确认整批操作',
+  ],
+  'zh-TW': [
+    '批次上下架',
+    '選擇篩選結果',
+    '清空',
+    '上架',
+    '下架',
+    '預檢庫存',
+    '待變更',
+    '維持現狀',
+    '庫存或銷售規則不一致',
+    '有拼團進行中',
+    '每批最多 100 件商品。零庫存上架會顯示售罄，專屬商品仍按專屬規則銷售。',
+    '確認整批操作',
+  ],
+  en: [
+    'Bulk publishing',
+    'Select results',
+    'Clear',
+    'Publish',
+    'Unlist',
+    'Check inventory',
+    'Changes',
+    'Unchanged',
+    'Inventory or rule mismatch',
+    'Group in progress',
+    'Up to 100 products. Empty stock is shown as sold out. Special sales retain their rules.',
+    'Confirm batch',
+  ],
+  ja: [
+    '一括公開設定',
+    '検索結果を選択',
+    '解除',
+    '公開',
+    '非公開',
+    '在庫を確認',
+    '変更件数',
+    '変更なし',
+    '在庫または販売ルールの不整合',
+    '共同購入進行中',
+    '最大100件です。在庫ゼロは売り切れ表示になり、限定商品には専用ルールが適用されます。',
+    '一括操作を確定',
+  ],
+  ko: [
+    '일괄 게시',
+    '검색 결과 선택',
+    '초기화',
+    '게시',
+    '게시 취소',
+    '재고 확인',
+    '변경 예정',
+    '변경 없음',
+    '재고 또는 판매 규칙 불일치',
+    '공동 구매 진행 중',
+    '한 번에 최대 100개입니다. 재고 없음은 품절로 표시되며 전용 상품은 기존 규칙을 유지합니다.',
+    '일괄 작업 확인',
+  ],
+};
+const report = z.object({
+  changed: z.number(),
+  blocked: z.boolean(),
+  items: z.array(
+    z.object({
+      sku: z.uuid(),
+      available: z.number(),
+      changed: z.boolean(),
+      restricted: z.boolean(),
+      groupOpen: z.boolean(),
+      invalidCards: z.boolean(),
+      invalidRule: z.boolean(),
+    })
+  ),
+});
+type BatchInput = { published: boolean; apply: boolean; items: { sku: string; version: number }[] };
+function Batch({ session, t, lang, offers }: Info & { offers: z.infer<typeof schema>['offers'] }) {
+  const [title, select, clear, show, hide, check, total, same, anomaly, group, help, confirm] =
+    bulkLabels[lang] ?? bulkLabels.en;
+  const w = words[lang] ?? words.en;
+  const client = useQueryClient();
+  const [filter, setFilter] = useState('');
+  const [published, setPublished] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const run = useMutation({
+    mutationFn: (input: BatchInput) => api(report, session, `${path}/batch`, post(input)),
+    onSuccess: async (_, input) => {
+      if (!input.apply) return;
+      setSelected([]);
+      await Promise.all(
+        ['manage', 'public', 'store', 'groups', 'pricing', 'bundles'].map((key) =>
+          client.invalidateQueries({ queryKey: [key] })
+        )
+      );
+    },
+  });
+  const bySku = new Map(offers.map((o) => [o.sku, o]));
+  const found = offers.filter((o) =>
+    [o.sku, o.category, o.title, o.family, o.variant].some((field) =>
+      field.toLowerCase().includes(filter.trim().toLowerCase())
+    )
+  );
+  function change(next: string[]) {
+    run.reset();
+    setSelected(next);
+  }
+  const preview = run.variables?.apply ? undefined : run.data;
+  const stale = run.variables?.items.some((row) => bySku.get(row.sku)?.version !== row.version);
+  const action = published ? show : hide;
+  return (
+    <details>
+      <summary>{title}</summary>
+      <p>{help}</p>
+      <input
+        type="search"
+        placeholder={t.search}
+        aria-label={t.search}
+        value={filter}
+        disabled={run.isPending}
+        onChange={(e) => setFilter(e.target.value)}
+      />
+      <div className="inline">
+        <button
+          className="plain"
+          type="button"
+          disabled={run.isPending || !found.length || found.length > 100}
+          onClick={() => change(found.map((o) => o.sku))}
+        >
+          {select} · {found.length}
+        </button>
+        <button className="plain" type="button" disabled={run.isPending} onClick={() => change([])}>
+          {clear} · {selected.length}
+        </button>
+      </div>
+      <div style={{ maxHeight: 240, overflowY: 'auto' }}>
+        {found.map((o) => (
+          <label key={o.sku} style={{ display: 'block', overflowWrap: 'anywhere' }}>
+            <input
+              type="checkbox"
+              style={{ width: 'auto' }}
+              checked={selected.includes(o.sku)}
+              disabled={run.isPending || (!selected.includes(o.sku) && selected.length >= 100)}
+              onChange={(e) =>
+                change(e.target.checked ? [...selected, o.sku] : selected.filter((sku) => sku !== o.sku))
+              }
+            />{' '}
+            {o.title} {o.variant} · {o.published ? w.published : w.hidden} · {o.sku.slice(0, 8)}
+          </label>
+        ))}
+      </div>
+      <div className="inline">
+        <select
+          aria-label={title}
+          value={String(published)}
+          disabled={run.isPending}
+          onChange={(e) => {
+            run.reset();
+            setPublished(e.target.value === 'true');
+          }}
+        >
+          <option value="false">{hide}</option>
+          <option value="true">{show}</option>
+        </select>
+        <button
+          type="button"
+          disabled={run.isPending || !selected.length}
+          onClick={() =>
+            run.mutate({
+              published,
+              apply: false,
+              items: selected.map((sku) => ({ sku, version: bySku.get(sku)?.version ?? 0 })),
+            })
+          }
+        >
+          {check} · {selected.length}
+        </button>
+      </div>
+      {run.isPending && <p>{t.busy}</p>}
+      {run.error && <p role="alert">{t[issue(run.error)]}</p>}
+      {run.variables?.apply && run.isSuccess && (
+        <p role="status">
+          {t.saved} · {run.data.changed}
+        </p>
+      )}
+      {preview && (
+        <>
+          <h3>
+            {action} · {total} {preview.changed}
+          </h3>
+          <div style={{ maxHeight: 240, overflowY: 'auto' }}>
+            {preview.items.map((r) => (
+              <p key={r.sku}>
+                {bySku.get(r.sku)?.title} · {r.sku.slice(0, 8)} · {r.changed ? action : same} · {t.stock}{' '}
+                {r.available}
+                {!r.available && ` · ${t.SOLD_OUT}`}
+                {r.restricted && ` · ${t.pricingTitle}`}
+                {r.groupOpen && ` · ${group}`}
+                {(r.invalidCards || r.invalidRule) && <strong> · {anomaly}</strong>}
+              </p>
+            ))}
+          </div>
+          {stale && <p role="alert">{t.STALE}</p>}
+          {preview.blocked && <p role="alert">{anomaly}</p>}
+          <button
+            type="button"
+            disabled={run.isPending || stale || preview.blocked || preview.changed === 0}
+            onClick={() => {
+              if (run.variables && window.confirm(`${confirm} · ${action} × ${preview.changed}`))
+                run.mutate({ ...run.variables, apply: true });
+            }}
+          >
+            {confirm} · {action}
+          </button>
+        </>
+      )}
+    </details>
   );
 }

@@ -1,80 +1,82 @@
-# 运维与财务巡检指南
+# PostgreSQL 商城运维与对账
 
-AcctHub 内置只读 SQL 账本巡检脚本、D1 备份校验脚本与紧急止损开关，帮助维护者在生产环境下零侵入定位对账偏差、滞留履约与投递故障。
+先按[开店与服务配置](postgres-store.md)部署独立 PostgreSQL 16 集群。公网域名参照[HTTPS 入口](postgres-edge.md)。以下命令在仓库根目录使用 PowerShell 7，针对 `compose.postgres.yaml`。使用边缘入口的环境需保持原有 Compose 叠加参数，不能另外启动一套默认服务。
 
----
+## 发布检查
 
-## 1. 一键账本一致性与状态巡检（`operational-check.mjs`）
+1. 留存当前镜像标识、代码版本、配置版本和数据库备份，确认能在隔离环境恢复。迁移按文件序号与摘要核对，不允许降级。发现来源不明的历史支付单时先核实商户，禁止给旧单批量填入默认商户。
+2. 在隔离环境执行 `pnpm run check` 和 `pnpm run test:pg`。检查服务使用的镜像一致，`migrate` 正常退出，`api` 和 `jobs` 均在运行。
+3. 用以下只读命令核对容器状态与 API 连接。日志可能包含业务编号，限制访问和保留范围。
 
-`scripts/operational-check.mjs` 通过单条只读 `SELECT` 在同一数据库快照内汇总全库异常（不读取明文卡密、隐私邮箱或内部错误正文，仅统计分类通道与计数）：
-
-| 检查项                 | 含义说明                                                                                         |
-| :--------------------- | :----------------------------------------------------------------------------------------------- |
-| `wallet_drift`         | `users.balance` / `promo_balance` 与对应流水汇总存在净差额（按分对比，即便正负互抵也会逐户报警） |
-| `duplicate_event`      | 同业务引用发生重复记账、重复返佣或同交易号重复付款/重复退款                                      |
-| `refund_overdue`       | 处于处理中/待查询状态的退款单超过阈值仍未终态（默认阈值 60 分钟）                                |
-| `order_undelivered`    | 已付款或待上游履约订单超过阈值仍未交付（默认阈值 15 分钟）                                       |
-| `delivery_mail_failed` | 发卡或补发相关邮件投递处于失败或长期重试异常状态                                                 |
-
-### 执行方式
-
-```bash
-# 对本地 D1 持久化目录巡检
-node scripts/operational-check.mjs --local
-
-# 对只读导出 SQLite 快照文件巡检（推荐大促后安全离线核对）
-node scripts/operational-check.mjs --snapshot ./backups/prod-snapshot.sqlite
-
-# 对远端 staging / production D1 巡检（需提前登录 wrangler）
-node scripts/operational-check.mjs --remote --env production
-
-# 自定义超时告警阈值（单位：分钟）
-node scripts/operational-check.mjs --remote --env production --refund-minutes 30 --delivery-minutes 10
+```powershell
+$stack = @('-f', 'compose.postgres.yaml')
+docker compose @stack ps -a
+docker compose @stack logs --tail 80 migrate api jobs
+docker compose @stack exec -T api node -e "fetch('http://127.0.0.1:3100/readyz').then(async r=>{console.log(r.status,await r.text());if(!r.ok)process.exitCode=1})"
 ```
 
-**返回码**：
+`/readyz` 检查数据库连接、运行角色 `accthub_runtime`、订单读取与凭证插入权限，以及是否禁止直接改余额。返回 503 时暂停引流。返回 200 仍需检查任务、真实渠道配置与公网路由。探针不验证证书、邮件、渠道、构建版本或账本是否平衡。
 
-- `0`：`status: "passed"`，所有指标正常且零漂移；
-- `1`：`status: "blocked"`，输出脱敏 `findings` 列表，需介入排查处理；
-- `2`：参数错误、D1 查询异常或结构不完整。
+## 巡检与积压
 
----
+手动巡检使用 `docker compose -f compose.postgres.yaml exec -T api node scripts/reconcile.ts`。复用任务巡检，会更新水位和记录异常。发现差异、跳过占用中的店铺或执行失败时返回非零退出码。正被其他巡检占用的店铺会跳过，核对输出中的 checked 数与各店最近巡检时间。
 
-## 2. D1 数据备份导出与回滚核验
+[任务进程](../apps/jobs/main.ts) 启动后分别运行各循环。下表是一次执行结束后到下次开始的目标间隔，不能当作处理完成时限。
 
-### 定期导出 D1 逻辑备份（SQL）
+| 间隔          | 处理内容                       | 需要关注                                       |
+| ------------- | ------------------------------ | ---------------------------------------------- |
+| 空闲时约 1 秒 | 订单时间线                     | `jobs` 中的超时租约、`dead` 与 `unknown`       |
+| 5 秒          | 邮件、出站 Webhook             | 到期未处理数量是否持续增长，投递端是否可达     |
+| 15 秒         | 未成团退款、到货提醒           | 已过截止时间仍开放的团与反复失败日志           |
+| 30 秒         | 各 Stripe 商户的充值补查       | 没有关联收银单的未知请求、`review_needed` 标记 |
+| 60 秒         | Stripe 退款复核、席位到期提醒  | 冻结款长期未决、临近到期的通知                 |
+| 15 分钟       | 按租户核对余额、订单及业务凭证 | 管理页最近巡检为空、超过 35 分钟或异常数大于零 |
 
-```bash
-pnpm exec wrangler d1 export accthub-db-prod --remote --env production --output ./backups/prod-$(date +%Y%m%d).sql
+管理员从财务期间页查看最近结果与十批异常，从操作审计按异常分类筛选历史批次。样本只用于定位，数量以 `issues` 为准。异常持久化并写任务日志，需由部署方另接告警。任务执行失败不会推进该租户的巡检时间。
+
+以下查询只返回租户、数量与状态。通过受控的只读连接执行，按需限制到目标租户。`ready` 不一定是积压，需结合到期时间与连续观测判断。
+
+```sql
+SELECT t.slug, f.checked_at, f.issues,
+       f.checked_at IS NULL OR f.checked_at < now() - interval '35 minutes' AS stale
+FROM tenants t LEFT JOIN finance_status f USING (tenant)
+ORDER BY f.checked_at NULLS FIRST;
+
+WITH queues AS (
+  SELECT tenant, 'timeline' AS queue, status, available_at AS due FROM jobs
+  UNION ALL SELECT tenant::text, 'mail', status, due_at FROM mail_outbox
+  UNION ALL SELECT tenant::text, 'hook', status, due_at FROM hook_deliveries
+)
+SELECT tenant, queue, status, count(*) AS total, min(due) AS oldest
+FROM queues
+WHERE status IN ('dead','unknown') OR (status IN ('ready','leased') AND due <= now())
+GROUP BY tenant, queue, status ORDER BY tenant, queue, status;
+
+SELECT tenant, count(*) AS unresolved, min(created_at) AS oldest
+FROM stripe_returns WHERE resolved_at IS NULL GROUP BY tenant;
 ```
 
-### 二进制快照一致性校验（`operational-rollback.mjs`）
+Webhook 表会捕获订单事件。核对积压前先确认 `STORE_HOOKS` 中配置的租户和起始时点 `since`，未启用或早于起始时点的事件不会投递。收件端按事件 ID 去重，不能依赖到达顺序。投递失败进入 `dead` 后，可在管理页核对目标和代次再发起重试。邮件过期或达到重试上限会清除密文，找回码应重新申请。
 
-在执行停机切换或灾难还原后，可使用 `scripts/operational-rollback.mjs` 对切换前与回滚后的两个本地持久化或导出的只读 SQLite 二进制快照文件做 SHA-256 严格字节级一致比对（亦可将 `operational-check.mjs --snapshot` 直接指向此类 `.sqlite` 快照做离线只读对账）：
+## 财务口径与异常处置
 
-```bash
-node scripts/operational-rollback.mjs ./backups/before-change.sqlite ./backups/after-rollback.sqlite
-```
+- 按 UTC 入账日汇总，界面截止日包含当天，接口截止日不包含当天，最多 366 天。销售额已扣已领取撤销。报表利润为净销售减销售成本、质保成本、充值码费用和净佣金，未包含完整税费与银行费用。不得再次从利润扣钱包退款、采购或提现。
+- 先确定租户、订单或充值 ID、事件时间和最近巡检批次。检查原业务记录、关联凭证、余额投影及外部回执。异常未复现时也需核对时间窗口。不得删除凭证、直接改余额、重写迁移记录或通过重复充值掩盖差异。
+- **普通订单**。未领取时先核对当前状态，再按原因退款。拼团等待成团或系统超时退款。已领取商品例外撤销会退钱包、追回佣金并保留历史成本，不能收回已泄露的凭据。
+- **Stripe**。创建收银单响应丢失时使用原请求号，在允许恢复的时间内重试。超过恢复窗口或长时间未确认时核实商户、模式、会话与支付流水。原路退款先冻结钱包，未知结果仅查原退款。超过 24 小时未决会被巡检列出，未找到退款不代表可解冻。
+- **支付宝与易支付**。核对原商户、订单金额和回调结果，可由用户主动查单。不要把 Stripe 的后台查单规则套用到这些渠道。
+- **USDT**。逐笔独立核对网络、代币合约、收款地址、金额、归属、区块时间、确认数和事件序号。仅凭哈希不能确认到账。系统没有自动链上核验。
+- **提现与采购**。登记打款前核对实际支付及唯一回执。已批准提现只有确认未付款后才拒绝。采购遇到 `unknown` 或 `review` 时核对原上游请求，不因查不到订单就改源重购。
 
-输出为 `{ "status": "unchanged" }` 且退出码 `0` 时，表示数据字节级完全一致。
+## 暂停与恢复
 
----
+管理员在交易开关记录原因并提交当前版本，暂停新订单、采购、提现申请和审批。暂停不取消已发出的外部请求，不阻断充值回调、已有订单领取与退款或已完成打款的登记。交付上限单独配置，所有渠道按店铺统计首次领取，预留只预检，领取时复核。`capacity=0` 表示无限额，不能用于停发。
 
-## 3. 紧急止损与运维后台处理路径
+需要全面停写时由运维隔离入口及后台任务，记录中断时间、在途操作与待重试通知。恢复前先核对停机窗口内的外部收付，再逐步启用服务和交易，复查巡检与队列。
 
-当遇到上游大面积故障、恶意盗刷攻击或支付渠道异常时，管理员可通过管理后台「安全风控」或对应接口立即止损：
+## 备份与恢复演练
 
-1. **暂停自动发卡（`hold_delivery`）**：用户仍可下单支付，但系统暂停自动出卡与向上游采购，全部进入待审核队列（同时触发 3 封紧急邮件告警至管理员）。
-2. **紧急维护闭店（`maintenance`）**：全站停止新建订单，保护库存与资金账本现场。
-3. **单渠道/单货源熔断**：在后台「支付设置」或「上游货源」中直接停用故障通道，无需重启或重新部署 Worker。
-4. **出站邮件队列积压排查**：如发现 `delivery_mail_failed`，可在后台「邮件通知」检查服务商 API Key 状态，并直接点击单封测试发信验证连通性；待 Cron 周期自动重放投递。
-
----
-
-## 4. 线上构建健康巡检
-
-每次部署完成后建议例行运行一次轻量线上探测，确保静态页面、接口健康状态及生产沙盒路由屏蔽均正常：
-
-```bash
-node scripts/release-health.mjs --env production --url https://your-domain.example.com
-```
+- 分别保管数据库备份、角色与授权、对应版本镜像、应用配置、卡密与验证器和邮件密钥。备份不应写入仓库或公开目录。使用边缘入口时另备份证书卷。
+- 在隔离网络的新集群演练恢复。先准备对应角色与权限，恢复数据和迁移记录，确认与目标镜像一致。保持外部收付、发信和 Webhook 隔离，避免历史任务重发。禁止在演练库连接真实商户。
+- 对比迁移摘要、各租户订单状态数、凭证笔数与金额、钱包余额、未决采购与退款。验证受限账号权限和样本凭据可解密，记录恢复耗时、备份时间与缺口。历史备份无法自动反映后续外部支付，切回前需逐笔补核。
+- 未提供一键历史数据迁入或生产回滚。应用镜像与迁移不匹配时，不能通过直接替换旧镜像或删除数据卷回退。

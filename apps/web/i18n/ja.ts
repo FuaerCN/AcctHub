@@ -69,6 +69,8 @@ export default {
   saved: '保存しました',
   keep: '今すぐコピーし、安全に保管してください。',
   CONFLICT: 'データが重複または変更されています。更新してください。',
+  FULFILLMENT_LIMIT: '店舗の配布上限に達しました。しばらくしてからお試しください。',
+  REVIEW_REQUIRED: '審査中です。承認後に受け取れます。審査中も返金できます。',
   RATE_LIMITED: '時間をおいてお試しください。',
   FORBIDDEN: '権限がありません',
   market: 'デジタルストア',
@@ -109,6 +111,7 @@ export default {
   issueCoupon: 'クーポン発行',
   COUPON: '使用できないクーポンです。',
   orderSearch: '商品名・注文番号',
+  findOffer: '例 年間 予算 100 CNY',
   search: '検索',
   next: '次へ',
   previous: '前へ',
@@ -131,6 +134,11 @@ export default {
   stopTrading: '取引停止',
   resumeTrading: '取引再開',
   tradeReason: '変更理由',
+  shortfall: '不足額',
+  fund: '入金する',
+  continueBuy: '購入を続ける',
+  fundNote:
+    '入金しても在庫確保や自動購入はされません。入金後に購入を確定してください。売り切れ時は残高が残ります。',
   PAUSED:
     '停止中は新規注文、仕入れ、出金申請と承認を停止します。既存の注文は受け取りと条件付き返金が可能です。',
   STALE: '内容が変更されました。再読み込みしてください。',

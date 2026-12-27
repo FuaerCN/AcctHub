@@ -1,62 +1,53 @@
-# 架构与工程规范
+# 商城架构与工程边界
 
-AcctHub 采用面向边缘运行时优化的全栈分层架构：**React 19 + Vite 6 + TanStack Query v5 + Hono 4 + Drizzle ORM + Zod 4 + Cloudflare Workers / D1**。
+本文适用于 `apps/` 与 `packages/` 中的 PostgreSQL 商城。系统以独立账号、独立账套和新接口运行。没有旧库读取、余额导入、双写或会话互认。功能差异见[功能对照](features.md)，调用方式见[接口参考](api-reference.md)。
 
----
+## 运行拓扑
 
-## 1. 全栈分层模型
+`compose.postgres.yaml` 将同一应用镜像用于迁移、API 和后台任务。PostgreSQL 16 持有交易事实和任务状态。可选的 [HTTPS 入口](postgres-edge.md) 按域名转发到 API。
 
-仓库按照“契约共享 + 后端垂直域三层分离 + 前端功能切片”划分：
+| 入口                                                                             | 职责与边界                                                                                                                                          |
+| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [apps/web](../apps/web)                                                          | React 页面，Vite 构建。TanStack Query 管理请求和刷新，客户端展示的价格与库存不决定成交结果                                                          |
+| [apps/api/app.ts](../apps/api/app.ts)                                            | Hono 组合路由。先挂载自带鉴权的分销、支付通知和公开入口，再挂会话校验及受保护业务。生产进程由 [main.ts](../apps/api/main.ts) 提供静态文件和就绪探针 |
+| [apps/jobs/main.ts](../apps/jobs/main.ts)                                        | 处理订单时间线、拼团超时、邮件与通知、Stripe 补查和财务巡检。单独运行，停止后 API 仍可能就绪                                                        |
+| [packages/database](../packages/database)                                        | 顺序 SQL 迁移，包含唯一键、外键、状态保护触发器和运行角色授权。业务模块通过 Drizzle 与 postgres.js 访问                                             |
+| [packages/contracts](../packages/contracts)、[packages/money](../packages/money) | 商品与订单契约、金额解析与显示。其他业务的参数约束见对应路由与领域模块                                                                              |
 
-| 层级             | 目录                                                       | 职责与核心约束                                                                                                                                               |
-| :--------------- | :--------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 共享真相源       | `shared/constants/`、`shared/contracts/`、`shared/domain/` | 唯一请求/响应 Zod Schema、DTO 类型、错误码（5 语种）与无副作用领域纯函数（金额精度、质保期、价格与语言回退）。**严禁导入 React 或 Hono 运行时依赖**。        |
-| 后端数据库建模   | `worker/db/schema/`、`migrations/`                         | Drizzle ORM 表结构定义与官方 SQLite 迁移文件，受 `migrations/manifest.json` SHA-256 校验保护。禁止在业务请求中动态执行 `CREATE/ALTER TABLE`。                |
-| 后端基础设施     | `worker/infra/`、`worker/middleware/`                      | 加解密原语、脱敏日志、HTTP 安全头、Turnstile 验证、CORS、限流、Outbox 队列、租户解析与统一多语种错误处理中间件。                                             |
-| 后端业务域       | `worker/domains/<domain>/`                                 | 按领域拆分 `*.repo.ts`（纯 Drizzle ORM）、`*.service.ts`（状态机/事务/原子防双花编排）、`*.routes.ts`（极薄 Hono HTTP 接入）。**路由层严禁直接操作数据库**。 |
-| 沙盒演示数据     | `worker/db/seeds/`                                         | 仅在 `APP_ENV=development` 且 `SANDBOX_MODE=true` 生效，生产与预发环境零执行。                                                                               |
-| 前端接口与状态   | `src/api/`、`src/queries/`                                 | 按业务域拆分的 HTTP 客户端与 TanStack Query v5 `useQuery` / `useMutation` 及失效键管理，严格复用 `@shared/*` 类型。                                          |
-| 前端功能界面     | `src/features/`、`src/components/`、`src/pages/`           | 容器与展示组件，禁止直接在 `src/features/`、`src/components/`、`src/pages/` 发起裸 `fetch()` 调用；富文本统一经 `DOMPurify` 清洗。                           |
-| 按域懒加载国际化 | `src/i18n/locales/`、`src/i18n/namespaces/`                | 全站支持 5 语种（共 23 个业务命名空间）按需加载，由静态守卫脚本校验词条键集合 100% 对称。                                                                    |
+租户由店铺标识与登录身份确定。绑定域名通过 `SITE_HOSTS` 匹配，未绑定入口可选择店铺。会话持有者每次请求都要通过账户、有效期与停用状态检查。分销密钥单独确定所属代理。租户隔离依赖应用查询范围、业务唯一键和关联约束，同一运行角色可访问多个租户。分店拥有独立账户、商品和账本，父子关系只描述开店来源。
 
----
+## 交易边界
 
-## 2. 自动化架构守卫（`arch-guard`）
+1. **普通购买**由 [store](../packages/store/index.ts) 处理。同租户、买家和请求号定位购买意图。先检查重放，再锁定商品，核对价格、优惠和库存。订单快照、卡密占用、扣库、钱包预收、分佣计划与时间线任务在一个事务内提交。
+2. **领取或退款**共用订单行锁。`reserved` 只能转入 `claimed` 或 `refunded`。领取确认收入、成本和分佣。未领取退款退回钱包并归还库存，成本变化另记差额。已领取后例外退款追加 `order_reversals`，展示为 `revoked`，原订单与历史成本保留。
+3. **组合与活动**复用交易能力。套餐和专属定价结账在同一事务内完成子单购买与领取。拼团先占用库存与余额，未成团展示为 `forming`，成团后可领取，超时由任务退回。分销请求单独标记渠道，不能通过普通订单接口读取分销卡密。
+4. **外部收付**与订单解耦。充值确认只增加钱包余额。渠道订单绑定商户并核验金额和业务归属。Stripe 原路退款先提交冻结凭证，再调用渠道并复核。采购先写本地意图，后调用上游。外部响应丢失时依据原请求核实，不能把超时直接判为失败。
 
-每次执行 `pnpm run arch:check`（以及 `pnpm run check`），`scripts/arch-guard.mjs` 会扫描 `shared/`、`src/` 与 `worker/` 下的全部源码：
+## 账本与核对
 
-1. **模块粒度软评估（不阻断）**：当单文件超过 `600` 行时输出软提醒，由开发者结合内聚性与职责边界权衡是否需要拆分，避免机械碎片化拆分。
-2. **零裸 SQL 红线**：全仓剥离注释后禁止出现任意大小写 `.prepare(`，数据读写 100% 使用 Drizzle ORM。
-3. **后端路由分层校验**：`worker/domains/<domain>/*.routes.ts` 禁止导入数据库连接或任何 `drizzle-orm`（含纯类型导入）。
-4. **后端服务层隔离校验**：`worker/domains/<domain>/*.service.ts` 禁止运行时导入 `drizzle-orm`（仅放行纯类型 `import type`），表查询与表达式下沉至 `*.repo.ts`。
-5. **前端通信分层校验**：`src/features/`、`src/components/`、`src/pages/` 禁止直接调用裸 `fetch()`，必须走 `src/api/` 与 `src/queries/`。
-6. **共享层纯净度校验**：`shared/` 禁止导入 `react` 或 `hono`。
-7. **5 语种键对称检查**：`src/i18n/locales/` 及 `src/i18n/namespaces/*/` 中的 `zh-CN.ts`、`zh-TW.ts`、`en.ts`、`ja.ts`、`ko.ts` 必须具有完全一致的词条键列表。
-8. **前端零硬编码 UI 中文**：除 `src/i18n/` 与测试代码外，`src/` 下的代码正文严禁出现未收口中文字符串。
+[账本](../packages/ledger/index.ts) 使用人民币整数分。每个 `(tenant,event)` 对应一条含借方、贷方和相同正金额的不可变凭证。`ledger_lines` 按账户展开，余额为贷减借。触发器按固定账户顺序更新 `ledger_balances`，钱包不得为负。运行账号不能直接修改余额投影。更正通过另记凭证完成。
 
----
+| 事件            | 借方                               | 贷方                                             |
+| --------------- | ---------------------------------- | ------------------------------------------------ |
+| 渠道充值        | 渠道清算                           | 买家钱包                                         |
+| 预收            | 买家钱包                           | 预收款                                           |
+| 领取            | 预收款、销售成本分别记账           | 销售收入、库存分别记账                           |
+| 分佣            | 佣金费用                           | 受益人钱包                                       |
+| 未领取退款      | 预收款                             | 买家钱包                                         |
+| 已领取撤销      | 销售收入                           | 买家钱包                                         |
+| 退佣与抵扣      | 先记代理应收，抵扣时借代理钱包     | 先冲减佣金费用，抵扣时贷代理应收                 |
+| Stripe 原路退款 | 先借买家钱包，确认时借退款待核对款 | 先贷退款待核对款，成功贷清算，明确失败贷买家钱包 |
 
-## 3. 数据库迁移与 Schema 治理
+[财务核对](../packages/finance/reconcile.ts) 从订单、分佣计划、提现、渠道记录等独立推导应有凭证，并从账本复算余额。巡检保存异常批次，期间报表按入账时间汇总。外部银行流水及链上事实仍需另行核实。
 
-- 所有建表与索引修改须同步体现在 `worker/db/schema/` 与 `migrations/*.sql`，并通过 `scripts/migration-manifest.mjs` 与 `scripts/baseline-schema.mjs` 验证结构一致性；
-- 本地测试环境通过 `vitest.d1.config.ts` 与 `node:sqlite` 直接回放 `migrations/` 权威建表文件，确保测试与线上 D1 DDL 100% 等价；
-- 远端预发与生产执行 `node scripts/migrate-db.mjs --remote --env <staging|production>` 前会自动比对线上表结构，检测到 Schema 漂移时立即拒绝危险迁移。
+## 可靠性与访问控制
 
----
+- 订单与时间线任务同事务落库。后台领取任务时使用租约和代次，邮件与出站通知各有投递记录。远端可能收到重复或乱序通知，须按事件 ID 去重。
+- 口令使用 scrypt。会话保存摘要。卡密使用 AES-256-GCM 加密，按租户和内容计算指纹。卡密、验证器和邮件密钥独立保管。当前卡密格式没有在线多版本轮换流程。
+- [审计查询](../packages/audit/index.ts) 从已有业务表投影可展示字段，不能还原数据源未记录的操作者或变更历史。外币参考价只参与页面展示。
 
-## 4. 资金并发与密码学原语设计
+## 变更与验证
 
-- **CAS 条件并发控制**：订单扣库（`status = 'available'`）、钱包扣减（`balance >= ?`）、优惠券核销与支付状态流转（`status = 'pending' -> 'paid'`）全部采用条件 `UPDATE` + 受影响行数校验（`changes > 0`）。
-- **凭证与卡密加密存储**：
-  - 使用 `DATA_ENCRYPTION_KEYS`（支持多版本 JSON KeyRing `{"active":"v1","keys":{"v1":"..."}}`）基于 AES-256-GCM 对支付密钥、上游秘钥、邮件秘钥与卡密内容进行加密；
-  - 使用 `DATA_FINGERPRINT_KEY` 生成独立盲索引，用于代理 API Key 或防重复录入校验；
-  - 所有对外响应体、审计日志与错误堆栈均实施脱敏，不会回吐解密明文或商户私钥。
-- **金额运算精度**：金额统一使用 `shared/domain/money.ts` 中的精确舍入辅助函数，现金保留 2 位小数，USDT 唯一尾数保留 4 位小数。
+`scripts/pg-migrate.mjs` 在事务级互斥锁内核对连续序号和摘要。已应用文件只能追加后续迁移修正。新增表需明确运行权限。`scripts/store-guard.mjs` 校验模块导入边界，新增业务目录或跨模块引用时同步更新。新增状态应同时核对交易、重放、财务核对、通知、五语界面及测试。
 
----
-
-## 5. 5 语种国际化约定
-
-- 支持语种枚举定义于 `shared/constants/enums.ts`：`zh-CN`、`zh-TW`、`en`、`ja`、`ko`；
-- 数据库运营字段（商品名称、副标题、Markdown 说明、分类、公告等）通过 `translations_json` 配合 `shared/domain/i18n.ts` 的 `resolveLocalizedField` 实现 `目标语种 → en → zh-CN` 三级回退；
-- 后端接口错误信息通过 `shared/constants/error-codes.ts` 绑定多语种映射，根据请求 `X-Lang` 或 `Accept-Language` 自动本地化输出。
+执行 `pnpm run check` 和 `pnpm run test:pg`。后者单独构建商城，使用隔离 PostgreSQL 和浏览器流程。模拟渠道测试不证明真实商户、邮件或域名已可用。部署与故障处理见[运维指南](operations.md)。

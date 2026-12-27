@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { post } from '../ledger/index.ts';
 import { addCards } from '../store/cards.ts';
 import { type Actor, Conflict } from '../store/index.ts';
+import { BudgetExceeded, budget, lockBudget } from './budget.ts';
 
 type Db = PostgresJsDatabase;
 const provider = z.strictObject({
@@ -58,7 +59,7 @@ export async function overview(db: Db, tenant: string) {
   );
   const orders = await db.execute(sql`SELECT ${columns},remote_id AS "remoteId",created_at AS "createdAt"
  FROM upstream_orders WHERE tenant=${tenant} ORDER BY (state in ('unknown','review')) DESC,created_at DESC LIMIT 100`);
-  return { local, orders };
+  return { local, orders, budget: await budget(db, tenant) };
 }
 
 async function call(source: Provider, path: string, body?: unknown) {
@@ -111,8 +112,17 @@ async function get(db: Db, tenant: string, id: string, lock = false) {
 // 只在外部下单前选源。发单后仅按原号核查，绝不转移至其他来源。
 export async function sourceOne(db: Db, actor: Actor, cmd: Pick<Input, 'sku' | 'requestId' | 'cents'>) {
   const { tenant } = actor;
-  const [prior] = await db.execute<Intent>(
-    sql`select ${columns},remote_id from upstream_orders where tenant=${tenant} and request_id=${cmd.requestId}`
+  // 同一快照判断重放与预算，不能因已提交的原单占满预算而阻断核对。
+  const prior = await db.transaction(
+    async (tx) => {
+      const [existing] = await tx.execute<Intent>(
+        sql`select ${columns},remote_id from upstream_orders where tenant=${tenant} and request_id=${cmd.requestId}`
+      );
+      if (!existing && BigInt((await budget(tx, tenant)).remaining) < BigInt(cmd.cents))
+        throw new BudgetExceeded();
+      return existing;
+    },
+    { isolationLevel: 'repeatable read', accessMode: 'read only' }
   );
   if (prior) {
     if (!prior.routed || prior.sku !== cmd.sku || prior.cents !== cmd.cents)
@@ -137,11 +147,20 @@ export async function purchase(db: Db, actor: Actor, input: Input, routed = fals
   if (!/^[0-9a-f]{64}$/i.test(process.env.STORE_CARD_KEY ?? '')) throw new Conflict('UNAVAILABLE');
   const { tenant, buyer } = actor;
   const source = config(tenant, input.source);
-  const created = await db.execute(sql`
+  // 租户内先锁额度再写入意图。超额时整笔回滚，网络调用在提交后执行。
+  const created = await db.transaction(async (tx) => {
+    await lockBudget(tx, tenant);
+    const inserted = await tx.execute(sql`
  INSERT INTO upstream_orders (tenant,request_id,actor,source,origin,remote_sku,sku,cents,routed)
  SELECT tenant,${input.requestId},${buyer},${source.id},${source.origin},${input.remoteSku},sku,cost,${routed}
  FROM offers WHERE tenant=${tenant} AND sku=${input.sku} AND kind='card' AND cost=${input.cents}
  ON CONFLICT DO NOTHING RETURNING request_id`);
+    if (inserted.length) {
+      const current = await budget(tx, tenant);
+      if (BigInt(current.spent) + BigInt(current.held) > BigInt(current.cents)) throw new BudgetExceeded();
+    }
+    return inserted;
+  });
   if (
     !created.length &&
     !(
@@ -187,7 +206,7 @@ async function sync(db: Db, tenant: string, intent: Intent, first: boolean) {
     : await call(source, `orders/${remoteRequest}`);
   const parsed = receipt.safeParse(result?.data);
   const failure = z
-    .object({ code: z.enum(['SOLD_OUT', 'PRICE_CHANGED', 'INSUFFICIENT', 'UNAUTHORIZED', 'INVALID']) })
+    .strictObject({ code: z.enum(['SOLD_OUT', 'PRICE_CHANGED', 'INSUFFICIENT', 'UNAUTHORIZED', 'INVALID']) })
     .safeParse(result?.data);
   return db.transaction(async (tx) => {
     const row = await get(tx, tenant, requestId, true);
@@ -198,7 +217,14 @@ async function sync(db: Db, tenant: string, intent: Intent, first: boolean) {
      WHERE tenant=${tenant} AND request_id=${requestId}`);
       return { requestId, state };
     };
-    if (first && result && [400, 401, 409].includes(result.status) && failure.success)
+    if (
+      first &&
+      row.state === 'unknown' &&
+      result &&
+      failure.success &&
+      result.status ===
+        (failure.data.code === 'INVALID' ? 400 : failure.data.code === 'UNAUTHORIZED' ? 401 : 409)
+    )
       return update('rejected');
     if (result?.status !== 200) return { requestId, state: row.state };
     if (

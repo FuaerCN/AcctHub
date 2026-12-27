@@ -16,7 +16,7 @@ const rules = {
     'packages/ledger',
     'packages/jobs',
   ],
-  'apps/web': ['packages/contracts', 'packages/money'],
+  'apps/web': ['packages/fx', 'packages/contracts', 'packages/money'],
   'packages/support': ['packages/ledger'],
   'packages/reseller': ['packages/store'],
   'packages/payments': ['packages/ledger', 'packages/money'],
@@ -30,12 +30,22 @@ const rules = {
   'packages/locales': [],
   'packages/returns': ['packages/ledger', 'packages/payments'],
   'packages/branches': ['packages/identity'],
+  'packages/audit': [],
+  'packages/operations': ['packages/store'],
+  'packages/fx': [],
+  'packages/seats': ['packages/mail'],
+  'packages/hooks': [],
   'packages/content': ['packages/mail'],
   'packages/mail': [],
   'packages/referrals': ['packages/finance', 'packages/store'],
   'packages/epay': ['packages/ledger', 'packages/money'],
   'packages/pricing': ['packages/store'],
   'apps/api': [
+    'packages/fx',
+    'packages/seats',
+    'packages/audit',
+    'packages/operations',
+    'packages/hooks',
     'packages/branches',
     'packages/content',
     'packages/oidc',
@@ -61,6 +71,8 @@ const rules = {
     'packages/contracts',
   ],
   'apps/jobs': [
+    'packages/seats',
+    'packages/hooks',
     'packages/content',
     'packages/returns',
     'packages/mail',
@@ -70,6 +82,15 @@ const rules = {
     'packages/finance',
   ],
 };
+const checked = new Set();
+function verifyGraph(owner, path = []) {
+  if (checked.has(owner)) return;
+  if (!Object.hasOwn(rules, owner) || path.includes(owner))
+    throw new Error(['业务依赖图无效', ...path, owner].join(' → '));
+  for (const dependency of rules[owner]) verifyGraph(dependency, [...path, owner]);
+  checked.add(owner);
+}
+for (const owner of Object.keys(rules)) verifyGraph(owner);
 for (const root of ['packages', 'apps']) {
   for (const file of readdirSync(root, { recursive: true })) {
     if (!/\.tsx?$/.test(file) || /\.test\.ts$/.test(file)) continue;
@@ -77,9 +98,7 @@ for (const root of ['packages', 'apps']) {
     const owner = `${root}/${file.split(/[\\/]/)[0]}`;
     if (!Object.hasOwn(rules, owner)) throw new Error(`未声明业务边界 ${owner}`);
     const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest);
-    for (const node of source.statements) {
-      if (!(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) || !node.moduleSpecifier) continue;
-      const ref = node.moduleSpecifier.text;
+    function check(ref) {
       if (ref.startsWith('.')) {
         const target = relative('.', resolve(dirname(path), ref))
           .replaceAll('\\', '/')
@@ -96,6 +115,17 @@ for (const root of ['packages', 'apps']) {
         throw new Error(`禁止外部依赖 ${path} → ${ref}`);
       }
     }
+    function visit(node) {
+      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier)
+        check(node.moduleSpecifier.text);
+      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        if (!node.arguments.length || !ts.isStringLiteralLike(node.arguments[0]))
+          throw new Error(`动态依赖必须明确路径 ${path}`);
+        check(node.arguments[0].text);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
   }
 }
 const keys = await Promise.all(

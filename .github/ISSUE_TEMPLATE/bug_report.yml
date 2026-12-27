@@ -30,9 +30,9 @@ body:
     attributes:
       label: 运行环境
       options:
-        - 本地开发沙盒 (development)
-        - Cloudflare Staging
-        - Cloudflare Production
+        - 本地开发
+        - Docker Staging
+        - Docker Production
     validations:
       required: true
   - type: textarea

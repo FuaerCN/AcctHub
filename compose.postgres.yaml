@@ -45,6 +45,8 @@ services:
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_ORIGIN: ${OIDC_ORIGIN:-}
+      FX_SOURCE_URL: ${FX_SOURCE_URL:-}
+      FX_MAX_AGE_SECONDS: ${FX_MAX_AGE_SECONDS:-86400}
       LOCALE_AI: ${LOCALE_AI:-}
       SITE_HOSTS: ${SITE_HOSTS:-}
       STORE_MFA_KEY: ${STORE_MFA_KEY:-}
@@ -69,6 +71,9 @@ services:
       - "127.0.0.1:${STORE_PORT:-3100}:3100"
   jobs:
     <<: *runtime
+    environment:
+      <<: *env
+      STORE_HOOKS: ${STORE_HOOKS:-[]}
     command: ["node", "apps/jobs/main.ts"]
 volumes:
   data:

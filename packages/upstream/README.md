@@ -13,6 +13,11 @@
 
 所有接口仅允许管理员通过站内会话访问。
 
+店铺首次使用时每日额度为 0，需在采购页设置额度才能购买。额度按 UTC 自然日计算，预占随本地采购意图在外部下单前提交。可用额度为每日额度扣除当日入库金额和所有待确认及待核查金额，最低为 0。未确认订单跨日保持占用，明确拒绝即释放，成功入库后计入确认日。调低额度不会撤销既有采购或阻止原单核对。
+
+- `POST /api/upstream/budget` 提交每日人民币分字符串 `cents` 和当前配置版本 `version`。初始版本为 0，每次调整会记录操作者和新版本。
+- `GET /api/upstream` 的 `budget` 返回 UTC 日期 `day`、版本 `version`、日额度 `cents`、当日入库 `spent`、待确认占用 `held` 及可用额度 `remaining`。超额下单返回 HTTP 429。
+
 - `GET /api/upstream` 返回本租户源名称、本地卡密商品及最近采购，优先显示待确认和需复核记录。
 - `GET /api/upstream/products/:source` 读取该源上游分销协议商品目录，仅列出卡密商品。
 - `POST /api/upstream` 提交 `requestId`、`source`、`remoteSku`、`sku`、`cents`。请求号及两端商品标识使用 UUID，采购单价为整数分字符串。调用方须为同一次购买持久保留原请求号。

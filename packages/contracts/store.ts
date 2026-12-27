@@ -12,6 +12,12 @@ const product = z.object({
   price: cents,
 });
 const offer = product.extend({
+  retail: cents.optional(),
+  family: z.string().optional(),
+  variant: z.string().optional(),
+  featured: z.boolean().optional(),
+  priority: z.number().optional(),
+  serviceDays: z.number().optional(),
   translations: z
     .partialRecord(
       z.enum(['en', 'zh-CN', 'zh-TW', 'ko', 'ja']),
@@ -24,6 +30,7 @@ const offer = product.extend({
 });
 export const order = product.extend({
   id: z.uuid(),
+  reviewPending: z.boolean().optional(),
   group_id: z.uuid().nullable().optional(),
   state: z.enum(['reserved', 'claimed', 'refunded', 'revoked', 'forming']),
 });

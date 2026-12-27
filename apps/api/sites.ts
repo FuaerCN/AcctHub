@@ -1,5 +1,6 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
+import { batch, batchCommand } from '../../packages/sites/batch.ts';
 import { changes, edit, mappedSlug, settings, slugSchema, storefront } from '../../packages/sites/index.ts';
 import { changeTrading, pauseCommand, trading } from '../../packages/sites/pause.ts';
 import type { Actor } from '../../packages/store/index.ts';
@@ -21,6 +22,16 @@ export function installPublicSites(app: App, db: PostgresJsDatabase) {
   });
 }
 export function installSites(app: App, db: PostgresJsDatabase) {
+  app.post('/api/manage/site/batch', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const input = batchCommand.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    const result = await batch(db, actor, input.data);
+    if (!result) return c.json({ code: 'STALE' }, 409);
+    if (input.data.apply && result.blocked) return c.json({ code: 'CONFLICT' }, 409);
+    return c.json(result);
+  });
   app.get('/api/manage/trading', async (c) => {
     const a = c.get('actor');
     if (a.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);

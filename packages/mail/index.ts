@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 type Db = PostgresJsDatabase;
 type Subject = { tenant: string; buyer: string };
-type Kind = 'registered' | 'changed' | 'reset' | 'restock';
+type Kind = 'registered' | 'changed' | 'reset' | 'restock' | 'expiry';
 function config() {
   const key = process.env.STORE_MAIL_KEY,
     from = process.env.MAIL_FROM,
@@ -28,6 +28,7 @@ export function enabled() {
 
 const text = {
   'zh-CN': {
+    expiry: '您的合租席位即将到期。以下为商品、订单和到期时间（UTC）。',
     restock: '您订阅的商品已补货，库存以店铺当前显示为准。',
     guest: '游客登录码，15 分钟内有效，请勿转发。',
     registered: '账号已注册',
@@ -35,6 +36,7 @@ const text = {
     reset: '请在15分钟内输入以下一次性找回码。如非本人操作，请忽略。',
   },
   'zh-TW': {
+    expiry: '您的合租席位即將到期。以下為商品、訂單與到期時間（UTC）。',
     restock: '您訂閱的商品已補貨，庫存以商店目前顯示為準。',
     guest: '訪客登入碼，15 分鐘內有效，請勿轉發。',
     registered: '帳號已註冊',
@@ -42,6 +44,7 @@ const text = {
     reset: '請在15分鐘內輸入以下一次性重設碼。如非本人操作，請忽略。',
   },
   en: {
+    expiry: 'Your shared seat expires soon. Item, order and expiry time (UTC) follow.',
     restock: 'Your item is back in stock. Check the store for current availability.',
     guest: 'Guest sign-in code. Expires in 15 minutes. Do not share it.',
     registered: 'Account registered',
@@ -49,6 +52,7 @@ const text = {
     reset: 'Enter this one-time reset code within 15 minutes. Ignore if not requested.',
   },
   ja: {
+    expiry: '共有席の期限が近づいています。商品、注文番号、有効期限（UTC）をご確認ください。',
     restock: 'ご希望の商品が再入荷しました。最新の在庫は店舗でご確認ください。',
     guest: 'ゲストログインコード。有効期限は15分です。共有しないでください。',
     registered: 'アカウント登録完了',
@@ -56,6 +60,7 @@ const text = {
     reset: '15分以内に再設定コードを入力してください。心当たりがない場合は無視してください。',
   },
   ko: {
+    expiry: '공유 좌석 이용 기간이 곧 만료됩니다. 상품, 주문 번호 및 만료 시각(UTC)을 확인하세요.',
     restock: '신청하신 상품이 재입고되었습니다. 현재 재고는 매장에서 확인하세요.',
     guest: '게스트 로그인 코드입니다. 15분간 유효하며 공유하지 마세요.',
     registered: '계정 등록 완료',
@@ -63,13 +68,20 @@ const text = {
     reset: '15분 안에 일회용 재설정 코드를 입력하세요. 요청하지 않았다면 무시하세요.',
   },
 };
-export async function notify(db: Db, { tenant, buyer }: Subject, kind: Kind, code = '', lang = 'zh-CN') {
+export async function notify(
+  db: Db,
+  { tenant, buyer }: Subject,
+  kind: Kind,
+  code = '',
+  lang = 'zh-CN',
+  notAfter?: string
+) {
   const cfg = config();
   if (!cfg) return false;
   const [account] = await db.execute<{ email: string; slug: string }>(
     sql`SELECT email,slug FROM accounts JOIN tenants USING(tenant) WHERE tenant=${tenant} AND buyer=${buyer}`
   );
-  await enqueue(db, tenant, buyer, account, kind, code, lang, cfg);
+  await enqueue(db, tenant, buyer, account, kind, code, lang, cfg, notAfter);
   return true;
 }
 export async function sendGuestCode(
@@ -91,7 +103,8 @@ async function enqueue(
   kind: Kind | 'guest',
   code: string,
   lang: string,
-  cfg: NonNullable<ReturnType<typeof config>>
+  cfg: NonNullable<ReturnType<typeof config>>,
+  notAfter?: string
 ) {
   const message = Object.hasOwn(text, lang) ? text[lang as keyof typeof text] : text['zh-CN'];
   const id = randomUUID(),
@@ -111,7 +124,7 @@ async function enqueue(
     cipher.getAuthTag(),
   ]).toString('base64');
   await db.execute(sql`INSERT INTO mail_outbox(id,tenant,buyer,kind,sealed,expires_at)
- VALUES(${id},${tenant},${buyer},${kind},${sealed},clock_timestamp()+CASE WHEN ${kind}::text in ('reset','guest') THEN interval '15 minutes' ELSE interval '12 hours' END)`);
+ VALUES(${id},${tenant},${buyer},${kind},${sealed},least(${notAfter ?? null}::timestamptz,clock_timestamp()+CASE WHEN ${kind}::text in ('reset','guest') THEN interval '15 minutes' ELSE interval '12 hours' END))`);
 }
 export async function cancelReset(db: Db, { tenant, buyer }: Subject) {
   await db.execute(sql`DELETE FROM password_resets WHERE tenant=${tenant} AND buyer=${buyer}`);

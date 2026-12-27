@@ -73,6 +73,7 @@ it('可信域名选择唯一商店，只有本站管理员能发布，变更同�
     version: 1,
     description: '说明',
     category: '授权',
+    memberBps: 2500,
     published: true,
   };
   const writes = await Promise.all([
@@ -87,6 +88,8 @@ it('可信域名选择唯一商店，只有本站管理员能发布，变更同�
     announcement: '质保七日',
     offers: [{ sku: a.sku, description: '说明', category: '授权' }],
   });
+  expect(before.offers[0]).toMatchObject({ price: '100' });
+  expect(await (await request('/store', a.member)).json()).toMatchObject({ offers: [{ price: '80' }] });
   expect(before.offers[0]).not.toHaveProperty('cost');
   expect((await request('/manage/site', a.admin, { ...visible, published: false, version: 2 })).status).toBe(
     200

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { formatCny } from '../../packages/money';
 import { Access, Account, ok, usePerson } from './auth';
 import { Articles, ManageContent, StockAlert } from './Content';
+import { FxPrice } from './Fx';
 import { post } from './fields';
 import { Group } from './Group';
 import initial from './i18n/zh-CN';
@@ -13,17 +14,23 @@ import { Card, Manage, Redeem } from './manage';
 import { History } from './orders';
 import { Pricing } from './Pricing';
 import { FilterOffers, useStorefront } from './PublicShop';
+import { SeatSettings, Seats, Term } from './Seats';
 import { type Action, api, issue, pendingOrder, useShop } from './shop';
 import { Topup } from './Topup';
 import { Usdt } from './Usdt';
 import './style.css';
 
+const FulfillmentSettings = React.lazy(() =>
+  import('./Fulfillment').then((m) => ({ default: m.FulfillmentSettings }))
+);
 const Finance = React.lazy(() => import('./finance').then((m) => ({ default: m.Finance })));
 const Reseller = React.lazy(() => import('./Reseller').then((m) => ({ default: m.Reseller })));
 const Support = React.lazy(() => import('./Support').then((m) => ({ default: m.Support })));
 const Upstream = React.lazy(() => import('./Upstream').then((m) => ({ default: m.Upstream })));
 const Sites = React.lazy(() => import('./Sites').then((m) => ({ default: m.Sites })));
 const Branches = React.lazy(() => import('./Branches').then((m) => ({ default: m.Branches })));
+const Hooks = React.lazy(() => import('./Hooks').then((m) => ({ default: m.Hooks })));
+const Operations = React.lazy(() => import('./Operations').then((m) => ({ default: m.Operations })));
 const Trading = React.lazy(() => import('./Trading').then((m) => ({ default: m.Trading })));
 const Referral = React.lazy(() => import('./Referral').then((m) => ({ default: m.Referral })));
 const languages = { 'zh-CN': '简体中文', 'zh-TW': '繁體中文', en: 'English', ja: '日本語', ko: '한국어' };
@@ -196,14 +203,18 @@ function Shell({ t, lang, setLang, session, changed, enter }: SessionProps) {
             {tab === 'manage' && user.role === 'admin' && (
               <>
                 <main>
+                  <Operations session={session} t={t} lang={lang} />
                   <Trading t={t} session={session} />
                 </main>
                 <Manage session={session} t={t} />
                 <main>
+                  <FulfillmentSettings session={session} t={t} lang={lang} />
+                  <SeatSettings session={session} t={t} lang={lang} />
                   <Sites t={t} session={session} lang={lang} />
                   <ManageContent t={t} session={session} lang={lang} />
                   <Pricing t={t} session={session} admin lang={lang} />
                   <Group t={t} session={session} admin lang={lang} />
+                  <Hooks session={session} t={t} lang={lang} />
                   <Upstream t={t} session={session} lang={lang} />
                 </main>
               </>
@@ -217,6 +228,7 @@ function Shell({ t, lang, setLang, session, changed, enter }: SessionProps) {
             {tab === 'account' && (
               <main>
                 {user.role !== 'member' && <Branches t={t} session={session} lang={lang} user={user} />}
+                <Seats t={t} session={session} lang={lang} />
                 <Referral t={t} session={session} lang={lang} user={user} />
               </main>
             )}
@@ -271,6 +283,8 @@ function Shop({
   const { store, action, refresh } = useShop(session, pendingKey);
   const site = useStorefront(slug);
   const [cmd, setCmd] = useState<Action | undefined>(() => pendingOrder(pendingKey));
+  const draftKey = JSON.stringify(['accthub.checkout', slug, email]);
+  const [draft, setDraft] = useState(() => pendingOrder(draftKey));
   const [latest, setLatest] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const { data } = store;
@@ -291,8 +305,18 @@ function Shop({
         ? check.data.price
         : null;
   const needsQuote = cmd?.kind === 'buy' && Boolean(coupon.trim()) && !applied;
+  function gap(value: string) {
+    return BigInt(value) - BigInt(data?.balance ?? '0');
+  }
+  const remainder = draft?.kind === 'buy' ? gap(draft.expectedCents ?? draft.item.price) : 0n;
+  const shortfall =
+    cmd?.kind === 'buy' && !unknown && !needsQuote && data ? gap(applied ?? cmd.item.price) : 0n;
+  function clearDraft() {
+    setDraft(undefined);
+    sessionStorage.removeItem(draftKey);
+  }
   function ask(next: Action) {
-    setCoupon('');
+    setCoupon(next.kind === 'buy' ? (next.coupon ?? '') : '');
     check.reset();
     action.reset();
     setCmd(next);
@@ -300,6 +324,24 @@ function Shop({
   }
   function submit() {
     if (!cmd || action.isPending || needsQuote) return;
+    if (cmd.kind === 'buy' && shortfall > 0n) {
+      sessionStorage.setItem(
+        draftKey,
+        JSON.stringify({
+          title: cmd.item.title,
+          kind: cmd.item.kind,
+          sku: cmd.item.sku,
+          expectedCents: applied ?? cmd.item.price,
+          coupon: applied ? coupon.trim().toUpperCase() : undefined,
+          requestId: cmd.requestId,
+        })
+      );
+      setDraft(pendingOrder(draftKey));
+      dialog.current?.close();
+      document.getElementById('funding')?.scrollIntoView({ block: 'center' });
+      return;
+    }
+    if (cmd.kind === 'buy' && draft?.kind === 'buy' && draft.requestId === cmd.requestId) clearDraft();
     action.mutate(
       cmd.kind === 'buy' && applied ? { ...cmd, coupon: coupon.trim(), expectedCents: applied } : cmd,
       {
@@ -352,8 +394,35 @@ function Shop({
             </p>
           </section>
           {site.data?.paused && <p role="alert">{t.PAUSED}</p>}
+          <div id="funding">
+            {draft?.kind === 'buy' && !unknown && (
+              <article>
+                <h2>
+                  {draft.item.title} · {price(draft.expectedCents ?? draft.item.price)}
+                </h2>
+                <p>{t.fundNote}</p>
+                {remainder > 0n ? (
+                  <strong>
+                    {t.shortfall} · {price(remainder.toString())}
+                  </strong>
+                ) : (
+                  <button id="resume-buy" type="button" disabled={blocked} onClick={() => ask(draft)}>
+                    {t.continueBuy}
+                  </button>
+                )}
+                <button type="button" className="plain" onClick={clearDraft}>
+                  {t.cancel}
+                </button>
+              </article>
+            )}
+          </div>
           <Redeem t={t} session={session} />
-          <Topup t={t} session={session} lang={lang} />
+          <Topup
+            t={t}
+            session={session}
+            lang={lang}
+            shortfall={remainder > 0n && remainder <= 99999999n ? remainder : undefined}
+          />
           <Usdt t={t} session={session} lang={lang} />
           {!admin && active && (
             <>
@@ -370,6 +439,8 @@ function Shop({
                   <article key={item.sku}>
                     <Ticket />
                     <h3>{item.title}</h3>
+                    {item.options}
+                    <Term days={item.serviceDays} />
                     {item.category && <small>{item.category}</small>}
                     {item.description && (
                       <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.description}</p>
@@ -378,7 +449,11 @@ function Shop({
                       {t[item.kind]} · {t.stock} · {item.available}
                     </small>
                     <div className="between">
-                      <b>{price(item.price)}</b>
+                      <b>
+                        {item.retail && item.retail !== item.price && <del>{price(item.retail)} </del>}
+                        {price(item.price)}
+                        <FxPrice cents={item.price} />
+                      </b>
                       <button
                         type="button"
                         disabled={blocked || site.data?.paused || item.available <= 0}
@@ -400,7 +475,8 @@ function Shop({
                 <div>
                   <b>{item.title}</b>
                   <small>
-                    {price(item.price)} · {item.group_id && t.groups} {t[item.state]}
+                    {price(item.price)} · {item.group_id && t.groups}{' '}
+                    {item.reviewPending && item.state === 'reserved' ? t.pending : t[item.state]}
                   </small>
                   <code>{item.id}</code>
                 </div>
@@ -423,9 +499,11 @@ function Shop({
                         {t.refund}
                       </button>
                     )}
-                    <button type="button" disabled={blocked} onClick={() => ask({ kind: 'claim', item })}>
-                      {item.kind === 'card' ? t.claimCard : t.claim}
-                    </button>
+                    {!item.reviewPending && (
+                      <button type="button" disabled={blocked} onClick={() => ask({ kind: 'claim', item })}>
+                        {item.kind === 'card' ? t.claimCard : t.claim}
+                      </button>
+                    )}
                   </div>
                 )}
               </article>
@@ -458,7 +536,7 @@ function Shop({
                   <input
                     name="coupon"
                     value={coupon}
-                    disabled={blocked || check.isPending}
+                    disabled={blocked || check.isPending || !!cmd.coupon}
                     aria-label={t.coupon}
                     placeholder={t.couponHint}
                     maxLength={32}
@@ -494,6 +572,13 @@ function Shop({
                     : t.confirmClaim
                   : t.confirmRefund}
             </p>
+            {shortfall > 0n && (
+              <p>
+                {t.shortfall} · {price(shortfall.toString())}
+                <br />
+                {t.fundNote}
+              </p>
+            )}
             {unknown && <p role="alert">{t.unknown}</p>}
             <div className="buttons">
               <button
@@ -507,11 +592,13 @@ function Shop({
               <button type="button" disabled={action.isPending || needsQuote} onClick={submit}>
                 {action.isPending
                   ? t.busy
-                  : unknown
-                    ? t.retry
-                    : cmd.kind === 'claim' && cmd.item.kind === 'card'
-                      ? t.claimCard
-                      : t[cmd.kind]}
+                  : shortfall > 0n
+                    ? t.fund
+                    : unknown
+                      ? t.retry
+                      : cmd.kind === 'claim' && cmd.item.kind === 'card'
+                        ? t.claimCard
+                        : t[cmd.kind]}
               </button>
             </div>
           </>

@@ -1,0 +1,92 @@
+import { sql } from 'drizzle-orm';
+import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
+import { z } from 'zod';
+import { MAX_CENTS } from '../money/index.ts';
+import { Conflict } from './conflict.ts';
+import type { Actor } from './index.ts';
+
+export const limitInput = z.strictObject({
+  version: z.int().min(0).max(2147483646),
+  minutes: z.int().min(1).max(1440),
+  capacity: z.int().min(0).max(1000000),
+  reviewCents: z
+    .string()
+    .regex(/^(0|[1-9]\d{0,18})$/)
+    .pipe(z.string().refine((v) => BigInt(v) <= MAX_CENTS)),
+});
+type Limit = z.infer<typeof limitInput>;
+function lock(tx: Db, tenant: string) {
+  return tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`fulfillment:${tenant}`},0))`);
+}
+export async function configureLimit(db: Db, { tenant, buyer }: Actor, input: Limit) {
+  return db.transaction(async (tx) => {
+    await lock(tx, tenant);
+    const rows =
+      await tx.execute(sql`INSERT INTO fulfillment_limits(tenant,version,actor,minutes,capacity,review_cents)
+ SELECT ${tenant},${input.version + 1},${buyer},${input.minutes},${input.capacity},${input.reviewCents}
+ WHERE ${input.version}::integer=(SELECT coalesce(max(version),0) FROM fulfillment_limits WHERE tenant=${tenant})
+ RETURNING version`);
+    return rows.length === 1;
+  });
+}
+export async function fulfillment(db: Db, tenant: string) {
+  const [row] = await db.execute<Limit & { used: number }>(sql`
+ SELECT version,minutes,capacity,review_cents::text AS "reviewCents",
+ (SELECT count(*)::int FROM purchases p WHERE p.tenant=r.tenant AND p.state='claimed'
+ AND p.finished_at>statement_timestamp()-r.minutes*interval '1 minute') AS used
+ FROM fulfillment_limits r WHERE tenant=${tenant} ORDER BY version DESC LIMIT 1`);
+  return row ?? { version: 0, minutes: 60, capacity: 0, used: 0, reviewCents: '0' };
+}
+
+export async function checkLimit(tx: Db, tenant: string, stage: 'reserve' | 'claim') {
+  // 预留仅做预检。领取与改限额共用事务锁，拿锁后以新语句快照复核各渠道已交付数。
+  if (stage === 'claim') await lock(tx, tenant);
+  const [full] = await tx.execute(sql`
+ SELECT 1 FROM (SELECT minutes,capacity FROM fulfillment_limits WHERE tenant=${tenant} ORDER BY version DESC LIMIT 1) r
+ WHERE r.capacity>0 AND EXISTS(
+ SELECT 1 FROM purchases WHERE tenant=${tenant} AND state='claimed'
+ AND finished_at>statement_timestamp()-r.minutes*interval '1 minute'
+ OFFSET greatest(0,r.capacity-1) LIMIT 1)`);
+  if (full) throw new Conflict('FULFILLMENT_LIMIT');
+}
+
+export async function flagOrder(tx: Db, tenant: string, id: string, total: bigint) {
+  await lock(tx, tenant);
+  const rows = await tx.execute(sql`INSERT INTO fulfillment_reviews(tenant,order_id,version)
+ SELECT tenant,${id},version FROM (
+ SELECT tenant,version,review_cents FROM fulfillment_limits WHERE tenant=${tenant} ORDER BY version DESC LIMIT 1
+ ) r WHERE review_cents>0 AND review_cents<=${total.toString()} RETURNING order_id`);
+  return rows.length === 1;
+}
+export const pendingReview = sql`state='reserved' AND EXISTS(
+ SELECT FROM fulfillment_reviews r LEFT JOIN fulfillment_approvals a USING(tenant,order_id)
+ WHERE r.tenant=purchases.tenant AND r.order_id=purchases.id AND a.order_id IS NULL)`;
+export async function needsReview(tx: Db, tenant: string, id: string) {
+  const [row] = await tx.execute(
+    sql`SELECT FROM purchases WHERE tenant=${tenant} AND id=${id} AND ${pendingReview}`
+  );
+  return !!row;
+}
+export async function reviews(db: Db, { tenant, buyer }: Actor, page: number) {
+  const items =
+    await db.execute(sql`SELECT p.id,p.title,p.price::text,p.created_at AS created,p.buyer=${buyer} AS own,
+ l.review_cents::text AS threshold FROM fulfillment_reviews r
+ JOIN fulfillment_limits l ON l.tenant=r.tenant AND l.version=r.version
+ JOIN purchases p ON p.tenant=r.tenant AND p.id=r.order_id
+ LEFT JOIN fulfillment_approvals a ON a.tenant=r.tenant AND a.order_id=r.order_id
+ WHERE r.tenant=${tenant} AND p.state='reserved' AND a.order_id IS NULL
+ ORDER BY r.requested_at,r.order_id LIMIT 21 OFFSET ${page * 20}`);
+  return { items: items.slice(0, 20), more: items.length > 20 };
+}
+export async function approve(db: Db, { tenant, buyer, role }: Actor, id: string) {
+  if (role !== 'admin') return false;
+  return db.transaction(async (tx) => {
+    const [row] = await tx.execute(sql`SELECT FROM purchases WHERE tenant=${tenant} AND id=${id}
+ AND buyer<>${buyer} AND state='reserved' FOR UPDATE`);
+    if (!row) return false;
+    const rows = await tx.execute(sql`INSERT INTO fulfillment_approvals(tenant,order_id,actor)
+ SELECT tenant,order_id,${buyer} FROM fulfillment_reviews WHERE tenant=${tenant} AND order_id=${id}
+ ON CONFLICT DO NOTHING RETURNING order_id`);
+    return rows.length === 1;
+  });
+}

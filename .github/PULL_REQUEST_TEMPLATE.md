@@ -17,7 +17,5 @@
 - [ ] `pnpm run lint`（0 error, 0 warning）
 - [ ] `pnpm run typecheck`（0 error）
 - [ ] `pnpm run arch:check`（架构守卫全数通过）
-- [ ] `pnpm run test` 与 `vitest.d1.config.ts` 全部通过
-- [ ] `pnpm run build` 生产构建成功
-- [ ] 如涉及核心前端流程或跨层改动，已运行 `pnpm run test:e2e`
-- [ ] 新增代码注释与更新文档均使用简体中文
+- [ ] `pnpm run test` 包含构建、单测、数据库迁移重放、集成测试和浏览器回归
+- [ ] 说明资金、订单及部署变更的验证范围和未验证项

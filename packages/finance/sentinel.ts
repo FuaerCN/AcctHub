@@ -36,5 +36,5 @@ export async function runSentinel(db: PostgresJsDatabase) {
     }
   }
   if (failures) throw new Error(`有 ${failures} 个租户未完成账本巡检`);
-  return { checked, alerts };
+  return { checked, alerts, skipped: tenants.length - checked };
 }

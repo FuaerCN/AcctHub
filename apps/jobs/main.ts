@@ -4,12 +4,14 @@ import postgres from 'postgres';
 import { dispatchRestock } from '../../packages/content/index.ts';
 import { runSentinel } from '../../packages/finance/sentinel.ts';
 import { expireGroups } from '../../packages/group/index.ts';
+import { dispatchHooks } from '../../packages/hooks/index.ts';
 import { schedule } from '../../packages/jobs/schedule.ts';
 import { dueTenants, processNext } from '../../packages/jobs/timeline.ts';
 import { drainMail } from '../../packages/mail/index.ts';
 import { gateways } from '../../packages/payments/index.ts';
 import { recoverTopups } from '../../packages/payments/recover.ts';
 import { recoverReturns } from '../../packages/returns/index.ts';
+import { dispatchExpiry } from '../../packages/seats/index.ts';
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error('缺少 DATABASE_URL');
@@ -18,6 +20,8 @@ const db = drizzle(client);
 const controller = new AbortController();
 const providers = gateways();
 const loops = [
+  schedule('expiry', 60000, controller.signal, () => dispatchExpiry(db)),
+  schedule('hooks', 5000, controller.signal, () => dispatchHooks(db)),
   schedule('restock', 15000, controller.signal, () => dispatchRestock(db)),
   schedule('mail', 5000, controller.signal, () => drainMail(db)),
   schedule('groups', 15000, controller.signal, () => expireGroups(db)),
