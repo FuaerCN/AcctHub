@@ -27,7 +27,7 @@ UNION SELECT max(version) FROM card_rotations GROUP BY tenant;
 
 ## 日结单
 
-财务页上传完整 JSON，或仅为 jobs 配置 STATEMENT_FEEDS 数组，每项包含 tenant、channel、url、token。任务每小时向 HTTPS 地址发起 GET，带 Bearer 令牌及 day、channel 参数，拉取上一个 UTC 自然日。相同内容在 12 小时内跳过重复自动核对。失败时检查任务日志，跨日缺口需人工补传。
+财务页上传完整 JSON，或仅为 jobs 配置 STATEMENT_FEEDS 数组，每项包含 tenant、channel、url、token。任务每小时向 HTTPS 地址发起 GET，带 Bearer 令牌及 day、channel 参数，拉取上一个 UTC 自然日。仅当最近一批也是自动核对，且本地和渠道两侧流水均未变化时，12 小时内跳过重复记录。失败时检查任务日志，跨日缺口需人工补传。
 
 ```json
 {

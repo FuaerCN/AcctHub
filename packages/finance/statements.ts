@@ -42,17 +42,20 @@ export async function compare(db: Db, input: z.infer<typeof statement>, actor: s
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${[day, tenant, channel].join(':')},0))`
     );
-    const hash = digest(JSON.stringify(rows));
-    if (!actor) {
-      const [prior] = await tx.execute(
-        sql`select 1 from statement_checks where tenant=${tenant} and day=${day} and channel=${channel} and actor is null and checked_at>now()-interval '12 hours' and digest=${hash}`
-      );
-      if (prior) return;
-    }
     const local =
       await tx.execute<Line>(sql`select merchant,kind,receipt,cents::text from (${sources[channel]}) t where tenant=${tenant}
  and at>=${day}::date::timestamp at time zone 'UTC' and at<(${day}::date+1)::timestamp at time zone 'UTC' limit 10001`);
     if (local.length > 10000) throw new RangeError('单日超过核对上限');
+    // 渠道补单、撤回修订和本地迟到入账均需重算。顺序变化不影响对账。
+    const canonical = (items: Line[]) =>
+      items.map((r) => JSON.stringify([r.merchant, r.kind, r.receipt, r.cents])).sort();
+    const hash = digest(JSON.stringify([canonical(local), canonical(rows)]));
+    if (!actor) {
+      const [prior] = await tx.execute(
+        sql`select digest,actor from statement_checks where tenant=${tenant} and day=${day} and channel=${channel} and checked_at>now()-interval '12 hours' order by checked_at desc limit 1`
+      );
+      if (prior?.actor === null && prior.digest === hash) return;
+    }
     const external = new Map(rows.map((r) => [ref(r), r.cents]));
     const issues: { code: string; key: string }[] = [];
     for (const row of local) {

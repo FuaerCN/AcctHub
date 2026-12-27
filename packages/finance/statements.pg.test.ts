@@ -44,8 +44,17 @@ it('渠道核对去重、日界线、金额与双向缺失，外部不完整日�
       pullStatements(db, async () => Response.json({ ...input, complete: false }))
     ).rejects.toThrow();
     await Promise.all([1, 2].map(() => pullStatements(db, async () => Response.json(input))));
+    const revised = { ...input, rows: [] };
+    await pullStatements(db, async () => Response.json(revised));
+    await pullStatements(db, async () => Response.json(input));
+    expect((await recentChecks(db, tenant)).slice(0, 3).map((r) => r.issues)).toEqual([0, 1, 0]);
+    await db.execute(
+      sql`insert into topups(tenant,buyer,request_id,cents,live,state,session_id,payment_id,paid_at,merchant) values(${tenant},${buyer},gen_random_uuid(),500,false,'paid',gen_random_uuid()::text,gen_random_uuid()::text,${day}::date::timestamp at time zone 'UTC',${merchant})`
+    );
+    await pullStatements(db, async () => Response.json(input));
     const results = await recentChecks(db, tenant);
-    expect(results).toHaveLength(7);
+    expect(results).toHaveLength(10);
+    expect(results[0].issues).toBe(1);
     expect(JSON.stringify(results)).not.toContain(receipt);
   } finally {
     vi.unstubAllEnvs();
