@@ -1,5 +1,7 @@
 # 独立归档与空库恢复
 
+[文档目录](README.md) · [项目首页](../README.md)
+
 在受控运维机上运行 `scripts/backup.mjs`。该工具只依赖 Node 24 标准库和 PostgreSQL 16 命令行工具。可通过 Docker 使用数据库容器中的工具。归档使用 [pg_dump 自定义格式](https://www.postgresql.org/docs/16/app-pgdump.html)，仅包含指定数据库，不包含集群角色、密钥环、环境配置、域名证书和镜像。另行保存这些材料及对应版本。逻辑归档只保留转储快照，不能代替连续 WAL 归档。
 
 ## 配置

@@ -1,0 +1,5 @@
+**
+!scripts/
+scripts/**
+!scripts/key-custody.mjs
+!scripts/key-custody-p11.py

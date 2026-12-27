@@ -1,6 +1,10 @@
+![AcctHub](docs/assets/hero-banner.png)
+
 # AcctHub
 
 多租户数字商品商城。React 前端、Node.js API 和后台任务共用一套业务模块，PostgreSQL 保存交易、库存、复式账本及待处理任务。
+
+[文档目录](docs/README.md) · [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [版本变化](CHANGELOG.md) · [Apache-2.0](LICENSE)
 
 ## 首次使用
 
@@ -24,13 +28,14 @@ pnpm exec playwright install chromium firefox webkit
 pnpm run check
 ```
 
-全量检查含 Biome、TypeScript、模块依赖、五语主词典、单测、站点入口、生产构建、临时库迁移重放、集成测试和[多浏览器回归](docs/browser.md)。只跑浏览器可用 `pnpm run test:e2e`。外部服务使用模拟响应。
+可用 `pnpm run check:static` 快速检查格式、类型、模块依赖、翻译和仓库规范，再用 `pnpm run test:unit` 验证纯业务逻辑和工程脚本。提交前执行上面的完整检查，覆盖生产构建、临时库迁移重放、交易集成测试、演示流程与[浏览器回归](docs/browser.md)。
 
-自动选主与多站部署见[数据库仲裁](docs/quorum.md)和[双站接管](docs/regions.md)。密钥与灾备见[托管发布](docs/custody.md)及[独立归档](docs/archive.md)。
+## 运行隔离实验
 
-执行 `pnpm run test:stack` 验证双实例、内网 HTTPS 和密钥热更新，`pnpm run test:channels` 验证独立模拟服务，`pnpm run test:failover` 验证网络分区与数据库切换，`pnpm run test:resilience 3600` 进行一小时并发交易和冷恢复。各项均使用临时容器与合成数据，详见[隔离实验](scripts/lab/README.md)与[验收报告](docs/review.md)。
+在 Windows 上使用 PowerShell 7 串行启动所需实验。以下三组依次检查双实例和密钥热更新、独立模拟渠道、网络分区和主备切换。
 
-- [密钥轮换](docs/keys.md) · [关账](docs/closing.md) · [提现网关](docs/payout.md)
-- [架构与工程边界](docs/architecture.md) · [接口参考](docs/api-reference.md) · [运维与巡检](docs/operations.md)
-- [HTTPS 域名入口](docs/postgres-edge.md) · [上游采购](packages/upstream/README.md) · [业务回调](packages/hooks/README.md) · [第三方登录](packages/oidc/README.md)
-- [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [Apache-2.0](LICENSE)
+```powershell
+./scripts/lab/serial.ps1 -Tests stack,channels,failover
+```
+
+启动条件和全部实验见[隔离实验手册](scripts/lab/README.md)。本机演练只使用合成数据。生产切换前仍需独立验证渠道、托管设备与跨站恢复。

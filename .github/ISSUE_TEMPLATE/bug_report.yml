@@ -1,4 +1,4 @@
-name: 问题反馈 (Bug Report)
+name: 问题反馈
 description: 上报功能缺陷、接口异常或安全边界之外的 Bug
 title: "[Bug]: "
 labels: ["bug"]
@@ -18,9 +18,9 @@ body:
     id: reproduction
     attributes:
       label: 复现步骤
-      description: 请列出最小复现步骤、环境信息或对应接口请求/返回。
+      description: 请列出版本或提交号、最小复现步骤和脱敏后的结果。
       placeholder: |
-        1. 启动本地服务 pnpm run dev
+        1. 使用合成数据启动测试环境
         2. 进入 ...
         3. 执行 ... 后出现报错
     validations:

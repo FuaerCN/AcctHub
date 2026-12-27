@@ -1,5 +1,7 @@
 # 可选的 HTTPS 域名入口
 
+[文档目录](README.md) · [项目首页](../README.md)
+
 在 [PostgreSQL 商城](postgres-store.md) 的 Compose 部署上叠加 `compose.edge.yaml`。使用支持 `!reset` 的 Docker Compose。叠加后 API 的宿主机端口映射取消，只有 Caddy 发布 TCP 80 和 443。独立的 Node 容器离线生成配置，Caddy 只读挂载配置，在 API 就绪后才启动。
 
 ## 部署前

@@ -1,5 +1,7 @@
 # PostgreSQL 商城运维与对账
 
+[文档目录](README.md) · [项目首页](../README.md)
+
 先按[开店与服务配置](postgres-store.md)部署独立 PostgreSQL 16 集群。公网域名参照[HTTPS 入口](postgres-edge.md)。以下命令在仓库根目录使用 PowerShell 7，针对 `compose.postgres.yaml`。使用边缘入口的环境需保持原有 Compose 叠加参数，不能另外启动一套默认服务。
 
 ## 发布检查

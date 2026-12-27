@@ -13,7 +13,7 @@ const project = `acct${secret().slice(0, 12)}`;
 const dir = mkdtempSync(join(tmpdir(), project));
 const env = Object.fromEntries(
   Object.entries(process.env).filter(([key]) =>
-    /^(PATH|SystemRoot|TEMP|TMP|USERPROFILE|HOME|APPDATA|LOCALAPPDATA|ProgramData|ProgramFiles|DOCKER_CONFIG)$/i.test(
+    /^(GOMAXPROCS|GOMEMLIMIT|PATH|SystemRoot|TEMP|TMP|USERPROFILE|HOME|APPDATA|LOCALAPPDATA|ProgramData|ProgramFiles|DOCKER_CONFIG)$/i.test(
       key
     )
   )

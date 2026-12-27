@@ -4,7 +4,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN npm install -g pnpm@10.34.9 && pnpm install --frozen-lockfile --ignore-scripts
 COPY apps ./apps
 COPY packages ./packages
-RUN pnpm run build && pnpm prune --prod --ignore-scripts
+RUN RAYON_NUM_THREADS=2 pnpm run build && pnpm prune --prod --ignore-scripts
 
 FROM node:24.19.0-bookworm-slim
 WORKDIR /app

@@ -1,6 +1,7 @@
 name: AcctHub CI
 
 on:
+  workflow_dispatch:
   push:
     branches: ["main"]
   pull_request:
@@ -15,24 +16,41 @@ concurrency:
 
 jobs:
   verify:
-    name: 静态检查、架构守卫、全量测试与生产构建
+    name: 工程检查、交易回归与串行容灾演练
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     env:
       CI: "true"
+      PLAYWRIGHT_PROJECTS: chromium,firefox,webkit
+      GOMAXPROCS: "2"
+      GOMEMLIMIT: 128MiB
+      RAYON_NUM_THREADS: "2"
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .node-version
           cache: pnpm
+      - name: 检查本次新增提交
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/check-commit-msg.mjs --range "$BASE" "$HEAD"
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
+      - name: 静态检查与单元测试
+        run: |
+          pnpm run check:static
+          pnpm run test:unit
       - name: 安装浏览器
         run: pnpm exec playwright install --with-deps chromium firefox webkit
-      - name: 全量校验（含临时 PostgreSQL 和浏览器）
-        run: pnpm run check
+      - name: 临时数据库、生产构建与浏览器回归
+        run: pnpm run test:integration
       - name: 隔离镜像、双实例、证书及数据密钥轮换
         run: pnpm run test:stack
       - name: 中断恢复和并发交易
@@ -42,19 +60,6 @@ jobs:
       - name: 主备复制、网络分区与切换恢复
         run: pnpm run test:failover
 
-  recovery:
-    name: 三票仲裁、双站切换、托管密钥和异地恢复
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - name: 安装依赖
-        run: pnpm install --frozen-lockfile
       - name: 仲裁与联合故障
         run: pnpm run test:quorum
       - name: 控制进程冻结与看门狗断机

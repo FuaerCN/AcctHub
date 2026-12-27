@@ -7,11 +7,20 @@ dist/
 build/
 release/
 .vite/
-*.tsbuildinfo
 
 # 测试产物
 test-results/
 playwright-report/
+blob-report/
+coverage/
+.nyc_output/
+*.heapsnapshot
+*.cpuprofile
+*.trace.zip
+*.tsbuildinfo
+__pycache__/
+*.py[cod]
+.venv/
 
 # Cloudflare Wrangler 与本地 D1 / Miniflare 状态
 .wrangler/
@@ -21,8 +30,28 @@ wrangler.local.toml
 
 # 环境变量与密钥
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+secrets/
+backups/
+*.pg.enc
+*.backup
+*.dump
+*.sql.gz
+*.sql.zst
+*.sql.bz2
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+compose.override.yaml
+compose.override.yml
 
 # 日志
 logs/
@@ -32,6 +61,7 @@ pnpm-debug.log*
 yarn-debug.log*
 
 # AI 编辑器与临时工作目录
+.codex/
 .trae/
 .cursor/
 .claude/

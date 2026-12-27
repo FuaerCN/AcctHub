@@ -9,6 +9,7 @@ import postgres from 'postgres';
 import { inspect } from '../packages/finance/reconcile.ts';
 import { issueSession } from '../packages/identity/index.ts';
 import { balance, post } from '../packages/ledger/index.ts';
+import { Latency } from './latency.ts';
 import { temporaryDatabase } from './temporary-postgres.ts';
 
 const seconds = Number(process.argv[2] ?? 180);
@@ -79,6 +80,8 @@ async function dockerCluster() {
   await once(listener, 'close');
   const id = docker(
     'run',
+    '--memory=512m',
+    '--cpus=2',
     '-d',
     '-v',
     '/archive',
@@ -130,6 +133,8 @@ async function dockerCluster() {
         docker('stop', '-t', '5', id);
         const copy = docker(
           'run',
+          '--memory=512m',
+          '--cpus=2',
           '-d',
           '-p',
           '127.0.0.1::5432',
@@ -222,7 +227,8 @@ async function exercise(root: string, url: string) {
     const nodes = [await launch(url), await launch(url)];
     const ids = new Set<string>();
     let claimed = 0;
-    const times: number[] = [];
+    const times = new Latency(),
+      minute = new Latency();
     const interrupted = new Set<ChildProcess>();
     let retries = 0;
     async function send(i: number, path: string, body: object, measure = false) {
@@ -252,7 +258,11 @@ async function exercise(root: string, url: string) {
         remaining: string;
         version: number;
       };
-      if (measure) times.push(performance.now() - t);
+      if (measure) {
+        const ms = performance.now() - t;
+        times.add(ms);
+        minute.add(ms);
+      }
       if (!r.ok && !(r.status === 409 && data.code === 'ORDER_FINAL'))
         throw new Error(`${path} ${r.status} ${data.code}`);
       return data;
@@ -302,22 +312,22 @@ async function exercise(root: string, url: string) {
     let running = true;
     const started = performance.now();
     const deadline = started + seconds * 1000;
-    let sample = 0;
+
     let worstMinute = 0;
     let lastProgress = started;
     let longestGap = 0;
     const interval = setInterval(() => {
-      const slice = times.slice(sample).sort((a, b) => a - b);
-      sample = times.length;
-      worstMinute = Math.max(worstMinute, Math.round(slice[Math.floor(slice.length * 0.95)] ?? 0));
+      const p95 = minute.percentile(0.95);
+      minute.reset();
+      worstMinute = Math.max(worstMinute, p95);
       console.log(
         new Date().toISOString(),
         '压测采样',
         Math.round((performance.now() - started) / 1000),
         '秒，累计',
-        sample,
+        times.count,
         '请求，最近一分钟 P95 毫秒',
-        Math.round(slice[Math.floor(slice.length * 0.95)] ?? 0)
+        p95
       );
     }, 60000);
     let rotations = 0;
@@ -379,20 +389,19 @@ async function exercise(root: string, url: string) {
     const elapsed = performance.now() - started;
     longestGap = Math.max(longestGap, performance.now() - lastProgress);
     assert(longestGap < 60000, '超过一分钟没有启动新交易，本轮不计为连续负载');
-    times.sort((a, b) => a - b);
-    const p = (fraction: number) => Math.round(times[Math.floor((times.length - 1) * fraction)]);
+    worstMinute = Math.max(worstMinute, minute.percentile(0.95));
     console.log({
       seconds: Math.round(elapsed / 1000),
-      requests: times.length,
+      requests: times.count,
       worstMinute,
       longestGapMs: Math.round(longestGap),
       intervalMs,
       rotations,
       retries,
-      rps: Math.round((times.length * 1000) / elapsed),
-      p50: p(0.5),
-      p95: p(0.95),
-      p99: p(0.99),
+      rps: Math.round((times.count * 1000) / elapsed),
+      p50: times.percentile(0.5),
+      p95: times.percentile(0.95),
+      p99: times.percentile(0.99),
       orders: ids.size,
       claimed,
     });
@@ -404,6 +413,11 @@ async function exercise(root: string, url: string) {
     for (const worker of workers) assert(children.has(worker));
     const [{ n }] = await sql`select count(*)::int n from jobs where generation>1`;
     assert(n >= 1);
+    assert.equal(
+      (await sql`select issues from finance_status where tenant=${tenant}`)[0]?.issues,
+      0,
+      '未完成账本巡检'
+    );
     assert.equal((await sql`select 1 from finance_alerts where tenant=${tenant} limit 1`).length, 0);
     const verify = async (conn: ReturnType<typeof postgres>) => {
       const check = drizzle(conn);

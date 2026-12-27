@@ -1,5 +1,7 @@
 # 日结与关账隔离实验
 
+[文档目录](README.md) · [项目首页](../README.md)
+
 在项目根目录运行 `node scripts/lab/run.mjs settlement`。需要 Docker 和项目实验镜像所需的本地依赖。实验使用隔离网络、临时 PostgreSQL 16、内部 HTTPS 证书、独立日结服务、API 和后台任务，不访问真实 Stripe，也不向账户付款。
 
 ## 如何核实

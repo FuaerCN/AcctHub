@@ -4,6 +4,12 @@
   "description": "基于 PostgreSQL 的多租户数字商品商城与复式账本",
   "license": "Apache-2.0",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GXSZone/AcctHub.git"
+  },
+  "bugs": "https://github.com/GXSZone/AcctHub/issues",
+  "homepage": "https://github.com/GXSZone/AcctHub#readme",
   "type": "module",
   "packageManager": "pnpm@10.34.9",
   "engines": {
@@ -38,13 +44,16 @@
     "lint:fix": "biome check --write .",
     "typecheck": "tsc --noEmit",
     "arch:check": "node scripts/store-guard.mjs",
+    "check:repo": "node scripts/check-repo.mjs",
     "check:commit-msg": "node scripts/check-commit-msg.mjs",
     "audit:dependencies": "node scripts/dependency-audit.mjs",
-    "test:unit": "vitest run && node --test scripts/store-edge.test.mjs scripts/store-guard.test.mjs",
+    "test:unit": "vitest run && node --test --test-concurrency=1 scripts/store-edge.test.mjs scripts/store-guard.test.mjs scripts/engineering.test.mjs",
     "test:e2e": "pnpm run test:pg --browser-only",
     "test:pg": "pnpm run build && node scripts/test-pg.mjs",
-    "test": "pnpm run test:unit && pnpm run test:pg && pnpm run test:demo",
-    "check": "pnpm run lint && pnpm run typecheck && pnpm run arch:check && pnpm run test",
+    "test:integration": "pnpm run test:pg && pnpm run test:demo",
+    "test": "pnpm run test:unit && pnpm run test:integration",
+    "check:static": "pnpm run lint && pnpm run typecheck && pnpm run arch:check && pnpm run check:repo",
+    "check": "pnpm run check:static && pnpm run test",
     "demo:checkout": "node scripts/demo-checkout.ts",
     "test:demo": "node scripts/demo-browser.ts"
   },

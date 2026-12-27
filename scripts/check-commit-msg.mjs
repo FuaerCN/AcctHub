@@ -1,10 +1,11 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
 /**
  * Git 提交信息规范校验脚本
  *
  * 强制约束：
- * 1. 首行符合 Conventional Commits：type(scope)?: 描述
+ * 1. 首行符合 Conventional Commits：type(scope)? 可以带 ! 标记破坏性变更
  * 2. 禁止 UTF-8 BOM 字符与无意义短语
  * 3. 描述内容必须包含简体中文字符，且标题长度不超过 80 个字符
  */
@@ -24,7 +25,7 @@ const ALLOWED_TYPES = [
 ];
 
 const HEADER_PATTERN = new RegExp(
-  `^(${ALLOWED_TYPES.join('|')})(?:\\(([a-z0-9][a-z0-9._/-]*)\\))?:\\s+(.+)$`
+  `^(${ALLOWED_TYPES.join('|')})(?:\\(([a-z0-9][a-z0-9._/-]*)\\))?!?: (\\S.*)$`
 );
 
 /** 校验单条提交信息是否满足项目中文工程规范 */
@@ -43,16 +44,18 @@ export function validateCommitMessage(rawMessage) {
     .split(/\r?\n/)
     .filter((line) => !line.startsWith('#'));
 
-  const header = (lines[0] || '').trim();
-  if (!header) {
+  const header = lines[0] || '';
+  if (!header.trim()) {
     return { valid: false, errors: ['提交信息首行不能为空。'] };
   }
 
-  // 自动放行 Git 原生合并/回滚/变基临时提交
-  if (/^(Merge |Revert "|fixup! |squash! )/.test(header)) {
-    return { valid: true, errors: [] };
+  // 自动放行 Git 原生合并和回滚提交
+  if (/^(Merge |Revert ")/.test(header)) {
+    return { valid: errors.length === 0, errors };
   }
 
+  if (lines[1]?.trim()) errors.push('标题与正文之间须留空行。');
+  if (header.trim() !== header) errors.push('标题首尾不能有空白。');
   const match = header.match(HEADER_PATTERN);
   if (!match) {
     errors.push(
@@ -75,16 +78,25 @@ export function validateCommitMessage(rawMessage) {
   return { valid: errors.length === 0, errors };
 }
 
-const targetPath = process.argv[2];
-if (targetPath) {
-  const content = readFileSync(targetPath, 'utf8');
-  const result = validateCommitMessage(content);
-  if (!result.valid) {
-    console.error('\n❌ Git 提交信息校验失败：\n');
-    for (const err of result.errors) {
-      console.error(`  - ${err}`);
-    }
-    console.error('\n✅ 示例：feat(brand): 新增双卡叠放品牌标志与全场景预览图\n');
-    process.exit(1);
+function check(raw, ref) {
+  const { errors } = validateCommitMessage(raw);
+  if (errors.length) {
+    console.error(ref, errors.join(' '), '示例：fix(ledger): 修正退款凭证的入账顺序');
+    process.exitCode = 1;
   }
+}
+
+if (import.meta.main) {
+  const [, , target, base, head] = process.argv;
+  if (target === '--range') {
+    if (![base, head].every((value) => /^[0-9a-f]{40}$/.test(value)))
+      throw new Error('提交范围需要完整 Git 哈希');
+    const commits = execFileSync(
+      'git',
+      ['log', '--no-merges', '--format=%H%x00%B', '-z', `${base}..${head}`],
+      { encoding: 'utf8' }
+    ).split('\0');
+    for (let i = 0; i + 1 < commits.length; i += 2) check(commits[i + 1], commits[i].slice(0, 10));
+  } else if (target) check(readFileSync(target, 'utf8'), '提交信息');
+  else throw new Error('请提供提交消息文件或 --range 起点 终点');
 }

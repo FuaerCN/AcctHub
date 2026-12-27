@@ -26,7 +26,7 @@ try {
             $physical = [math]::Floor($os.FreePhysicalMemory / 1024)
             $virtual = [math]::Floor($os.FreeVirtualMemory / 1024)
             Write-Host "准备执行 $test，可用物理内存 $physical MiB，可用虚拟内存 $virtual MiB"
-            if ($physical -ge 4096 -and $virtual -ge 8192) { break }
+            if ($physical -ge 5120 -and $virtual -ge 8192) { break }
             if ([DateTime]::UtcNow -ge $deadline) { throw '可用内存不足，暂停实验' }
             Start-Sleep -Seconds 10
         }

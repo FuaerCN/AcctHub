@@ -46,6 +46,9 @@ export function start(name, net, containerImage, args = [], env = {}, flags = []
   if (extra && !detached) throw new Error('双网络仅支持常驻服务');
   const command = [
     extra ? 'create' : 'run',
+    // 仅约束隔离实验容器，不改变生产部署参数。
+    '--memory=512m',
+    '--cpus=2',
     '--name',
     id,
     '--network',

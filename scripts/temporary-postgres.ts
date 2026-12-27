@@ -72,6 +72,8 @@ export async function temporaryDatabase(demo = false) {
     id = run(
       'run',
       '--rm',
+      '--memory=512m',
+      '--cpus=2',
       ...(demo ? ['--pull=never'] : []),
       '-d',
       '--tmpfs',

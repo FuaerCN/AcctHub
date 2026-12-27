@@ -1,12 +1,14 @@
 # PostgreSQL 商城接口参考
 
+[文档目录](README.md) · [项目首页](../README.md)
+
 路由入口为 [apps/api/app.ts](../apps/api/app.ts)。下表路径按实际 URL 编写。冒号开头的片段需要替换，花括号中的动作择一，例如 `/api/orders/:id/{claim,refund}`。旧版参数、请求头和路径不兼容，业务替代关系见[功能对照](features.md)。
 
 ## 请求约定
 
 - 业务写入使用 JSON，金额字段 `price`、`cost`、`cents`、`expectedCents` 均为人民币分的十进制字符串。`bps` 为基点整数。业务 ID、SKU 和请求号通常为 UUID。按接口提交字段，禁止在客户端指定当前操作者与租户。
 - 站内会话用 `Authorization: Bearer <token>`，令牌为 64 位小写十六进制字符串，有效期 12 小时。代理分销密钥另有前缀。支付通知按渠道原始格式处理。
-- 常见错误体为 `{"code":"INVALID"}`。400 检查字段，401 重新验证身份，403 检查权限，404 检查归属或配置，409 读取具体业务码，429 放缓请求。`STALE` 需刷新版本，`PRICE_CHANGED` 需重新确认价格，`REQUEST_CHANGED` 表示原请求与当前意图不符。遇到超时或 `UNKNOWN` 先核对原单。
+- 常见错误体为 `{"code":"INVALID"}`。400 检查字段，401 重新验证身份，403 检查权限，404 检查归属或配置，409 读取具体业务码，429 放缓请求。503 `UNAVAILABLE` 时按 `Retry-After` 等待，写操作先查原单，重试时复用原业务请求号。`STALE` 需刷新版本，`PRICE_CHANGED` 需重新确认价格，`REQUEST_CHANGED` 表示原请求与当前意图不符。遇到超时或 `UNKNOWN` 先核对原单。
 - `requestId` 由调用方在首次发送前生成并保存。重试保持原请求体，不为同一次消费另发新号。不同业务各有重放规则，不能假设所有 POST 都可直接重试。
 
 ## 公开入口与身份

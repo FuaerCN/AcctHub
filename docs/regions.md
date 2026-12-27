@@ -1,5 +1,7 @@
 # 双站点应用故障切换实验
 
+[文档目录](README.md) · [项目首页](../README.md)
+
 在项目根目录执行 `node scripts/lab/regions.mjs`。需要可运行 Linux 容器的 Docker、项目镜像构建依赖、PostgreSQL 16 和 Caddy 2 镜像。脚本使用本次运行专属的内部网络和临时数据库，不发布宿主端口。正常结束或断言失败时自动清理实验容器、网络、临时镜像和证书。
 
 ## 拓扑

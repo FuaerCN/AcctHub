@@ -1,5 +1,7 @@
 # PostgreSQL 自动仲裁与写入隔离
 
+[文档目录](README.md) · [项目首页](../README.md)
+
 [数据库管理镜像](../deploy/ha/Dockerfile)使用 PostgreSQL 16 和 Patroni，连接外置三成员 etcd。每个应用站点一个 [HAProxy 写入口](../deploy/ha/haproxy.cfg)，上游为三台数据库。应用和任务只连接本站入口。原有单库 Compose 仅适用于单点部署，不能自行承担跨站切换。
 
 ## 写入与故障边界

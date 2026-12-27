@@ -1,5 +1,7 @@
 # Vault 托管与三组密钥热发布
 
+[文档目录](README.md) · [项目首页](../README.md)
+
 `scripts/key-custody.mjs` 是单次运行的 Linux 发布命令。它读取 [HashiCorp Vault KV v2 的最新秘密版本](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2#read-secret-version)，在本地校验三组材料及数据库引用，再切换只读文件。卡密、MFA 和邮件仍由应用进程本地加解密。本方案会把可导出的明文密钥载入发布进程和受控文件系统，不能满足密钥永不离开 HSM 的要求。
 
 ## 发布进程配置

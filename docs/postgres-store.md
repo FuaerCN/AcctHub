@@ -1,10 +1,12 @@
-# 方案 B 商城
+# 部署与首次开店
+
+[文档目录](README.md) · [项目首页](../README.md)
 
 使用独立 PostgreSQL 16 集群。API、任务进程和迁移器来自同一镜像。独立账号、会话和交易契约，禁止读取 D1、双写或把旧余额直接当作新系统期初余额。
 
 ## 首次开店
 
-通过密钥管理工具分别注入 STORE_PASSWORD、STORE_RUNTIME_PASSWORD、STORE_CARD_KEYS、STORE_MFA_KEYS。三个数据密钥环均为版本号到十六进制密钥的 JSON 对象，首次安装必须包含版本 1。[轮换说明](keys.md)介绍文件方式。每个版本、密码及验证器密钥分别使用不同的 32 字节随机数编码成 64 位十六进制。保管卡密与验证器密钥及数据库备份，重建容器时不要重新生成。另将首位管理员密码注入 ACCT_ADMIN_PASSWORD，长度 12 至 128 字符。不要将密钥写进仓库。
+通过密钥管理工具分别注入 STORE_PASSWORD、STORE_RUNTIME_PASSWORD、STORE_CARD_KEYS、STORE_MFA_KEYS。启用邮件密钥环时另配 STORE_MAIL_KEYS。数据密钥环均为版本号到十六进制密钥的 JSON 对象，首次安装必须包含版本 1。[轮换说明](keys.md)介绍文件方式。每个版本、密码及验证器密钥分别使用不同的 32 字节随机数编码成 64 位十六进制。保管卡密与验证器密钥及数据库备份，重建容器时不要重新生成。另将首位管理员密码注入 ACCT_ADMIN_PASSWORD，长度 12 至 128 字符。不要将密钥写进仓库。
 
 ```powershell
 docker compose -f compose.postgres.yaml up -d --build
