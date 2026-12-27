@@ -1,61 +1,196 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { BuyCommand, Order } from '../contracts/store.ts';
+import { plan, settle } from '../finance/index.ts';
 import { enqueue } from '../jobs/index.ts';
 import { post } from '../ledger/index.ts';
 import { quote } from '../money/index.ts';
+import { reserveCard } from './cards.ts';
+
+import { Conflict } from './conflict.ts';
+import { priceWithCoupon } from './promotions.ts';
 
 type Db = PostgresJsDatabase;
-export type Actor = { tenant: string; buyer: string };
+export type Actor = { tenant: string; buyer: string; role?: 'admin' | 'agent' | 'member' };
 export type Purchase = Order;
-export class Conflict extends Error {}
-const fields = sql`id,sku,title,price::text,state`;
 
-export async function buy(db: Db, actor: Actor, input: BuyCommand) {
+export { Conflict };
+
+const fields = sql`id,sku,kind,title,price::text,group_id,state`;
+
+export async function buy(
+  db: Db,
+  actor: Actor,
+  input: BuyCommand,
+  channel: 'store' | 'reseller' = 'store',
+  group?: { id: string; price: string },
+  bundle?: { id: string; price: string },
+  pricing?: { price: string; selection?: string }
+) {
   const { tenant, buyer } = actor;
   return db.transaction(async (tx) => {
     // 先确定请求归属。相同请求并发时，后到者在前一事务提交后重新读取。
     const key = JSON.stringify([tenant, buyer, input.requestId]);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key},0))`);
-    const [prior] = await tx.execute<Purchase>(
-      sql`select ${fields} from purchases where tenant=${tenant} and buyer=${buyer} and request_id=${input.requestId}`
+    const [prior] = await tx.execute<
+      Purchase & { channel: string; bundle_id: string | null; coupon: string | null }
+    >(
+      sql`select ${fields},channel,bundle_id,coupon from purchases where tenant=${tenant} and buyer=${buyer} and request_id=${input.requestId}`
     );
     if (prior) {
-      if (prior.sku !== input.sku || prior.price !== input.expectedCents)
+      if (
+        prior.state === 'claimed' &&
+        (await tx.execute(sql`select 1 from order_reversals where tenant=${tenant} and order_id=${prior.id}`))
+          .length
+      )
+        prior.state = 'revoked';
+      if (
+        prior.bundle_id !== (bundle?.id ?? null) ||
+        prior.channel !== channel ||
+        prior.group_id !== (group?.id ?? null)
+      )
         throw new Conflict('REQUEST_CHANGED');
-      return prior;
+      if (
+        prior.coupon !== (input.coupon ?? null) ||
+        prior.sku !== input.sku ||
+        prior.price !== input.expectedCents
+      )
+        throw new Conflict('REQUEST_CHANGED');
+      return {
+        id: prior.id,
+        group_id: prior.group_id,
+        state: prior.state,
+        price: prior.price,
+        sku: prior.sku,
+        kind: prior.kind,
+        title: prior.title,
+      };
     }
-    const [item] = await tx.execute<{ title: string; price: string; cost: string; available: number }>(
-      sql`select title,price::text,cost::text,available from offers where tenant=${tenant} and sku=${input.sku} for update`
+    const [item] = await tx.execute<{
+      warranty_days: number;
+      kind: 'license' | 'card';
+      title: string;
+      price: string;
+      cost: string;
+      available: number;
+    }>(
+      sql`select warranty_days,kind,title,price::text,cost::text,available from offers where published and restricted=${Boolean(pricing)} and tenant=${tenant} and sku=${input.sku} for update`
     );
     if (!item?.available) throw new Conflict('SOLD_OUT');
-    const { total } = quote(BigInt(item.price), 10000, 1);
+    if (
+      group &&
+      (channel !== 'store' ||
+        input.coupon ||
+        BigInt(group.price) < BigInt(item.cost) ||
+        BigInt(group.price) >= BigInt(item.price) ||
+        BigInt(group.price) <= 0n)
+    )
+      throw new Conflict('PRICE_CHANGED');
+    if (
+      bundle &&
+      (group ||
+        channel !== 'store' ||
+        input.coupon ||
+        BigInt(bundle.price) < BigInt(item.cost) ||
+        BigInt(bundle.price) > BigInt(item.price) ||
+        BigInt(bundle.price) <= 0n)
+    )
+      throw new Conflict('PRICE_CHANGED');
+    if (
+      pricing &&
+      (bundle ||
+        group ||
+        channel !== 'store' ||
+        input.coupon ||
+        BigInt(pricing.price) < BigInt(item.cost) ||
+        BigInt(pricing.price) > BigInt(item.price) ||
+        BigInt(pricing.price) <= 0n)
+    )
+      throw new Conflict('PRICE_CHANGED');
+    const total = pricing
+      ? BigInt(pricing.price)
+      : bundle
+        ? BigInt(bundle.price)
+        : group
+          ? BigInt(group.price)
+          : input.coupon
+            ? BigInt(await priceWithCoupon(tx, actor, input.sku, input.coupon, true))
+            : quote(BigInt(item.price), 10000, 1).total;
     if (total.toString() !== input.expectedCents) throw new Conflict('PRICE_CHANGED');
     const [order] =
-      await tx.execute<Purchase>(sql`insert into purchases(tenant,buyer,request_id,sku,title,price,cost)
- values(${tenant},${buyer},${input.requestId},${input.sku},${item.title},${item.price},${item.cost}) returning ${fields}`);
+      await tx.execute<Purchase>(sql`insert into purchases(bundle_id,group_id,channel,tenant,buyer,request_id,sku,kind,title,price,cost,warranty_days,coupon,discount)
+ values(${bundle?.id ?? null},${group?.id ?? null},${channel},${tenant},${buyer},${input.requestId},${input.sku},${item.kind},${item.title},${total.toString()},${item.cost},${item.warranty_days},${input.coupon ?? null},${(input.coupon ? BigInt(item.price) - total : 0n).toString()}) returning ${fields}`);
     await tx.execute(
-      sql`update offers set available=available-1 where tenant=${tenant} and sku=${input.sku}`
+      sql`update offers set version=version+1,available=available-1 where tenant=${tenant} and sku=${input.sku}`
     );
+    if (item.kind === 'card') await reserveCard(tx, tenant, input.sku, order.id, pricing?.selection);
+    await plan(tx, tenant, buyer, order.id, total, BigInt(item.cost));
     await post(tx, tenant, `reserve:${order.id}`, `wallet:${buyer}`, 'unearned', total);
     await enqueue(tx, tenant, `reserved:${order.id}`, { orderId: order.id, state: order.state });
     return order;
   });
 }
 
-export async function finish(db: Db, { tenant, buyer }: Actor, id: string, target: 'claimed' | 'refunded') {
+export async function finish(
+  db: Db,
+  { tenant, buyer }: Actor,
+  id: string,
+  target: 'claimed' | 'refunded',
+  channel: 'store' | 'reseller' = 'store',
+  groupId?: string
+) {
   return db.transaction(async (tx) => {
     const [order] = await tx.execute<Purchase & { cost: string }>(
-      sql`select ${fields},cost::text from purchases where tenant=${tenant} and buyer=${buyer} and id=${id} for update`
+      sql`select ${fields},cost::text from purchases where tenant=${tenant} and buyer=${buyer} and id=${id} and channel=${channel} for update`
     );
     if (!order) return null;
+    if (order.group_id) {
+      const [group] = await tx.execute<{ state: string }>(
+        sql`select state from group_sales where tenant=${tenant} and id=${order.group_id}`
+      );
+      if (
+        target === 'claimed'
+          ? group?.state !== 'formed'
+          : group?.state !== 'expired' || groupId !== order.group_id
+      )
+        throw new Conflict('ORDER_FINAL');
+    } else if (groupId) throw new Conflict('ORDER_FINAL');
     const { cost, ...result } = order;
+    if (
+      order.state === 'claimed' &&
+      (await tx.execute(sql`select 1 from order_reversals where tenant=${tenant} and order_id=${id}`)).length
+    )
+      throw new Conflict('ORDER_FINAL');
     if (order.state === target) return result;
     if (order.state !== 'reserved') throw new Conflict('ORDER_FINAL');
     if (target === 'refunded') {
-      await tx.execute(
-        sql`update offers set available=available+1 where tenant=${tenant} and sku=${order.sku}`
+      const [returned] = await tx.execute<{ cost: string }>(
+        sql`update offers set version=version+1,available=available+1 where tenant=${tenant} and sku=${order.sku} returning cost::text`
       );
+      // 未领取期间可能调过成本。回库按现价重估库存，保留原交易成本。
+      const delta = BigInt(returned.cost) - BigInt(cost);
+      if (delta !== 0n) {
+        await tx.execute(
+          sql`insert into stock_returns(tenant,order_id,current_cost) values (${tenant},${id},${returned.cost})`
+        );
+        await post(
+          tx,
+          tenant,
+          `restock:${id}`,
+          delta > 0n ? 'inventory' : 'inventory_adjustment',
+          delta > 0n ? 'inventory_adjustment' : 'inventory',
+          delta > 0n ? delta : -delta
+        );
+      }
+      await tx.execute(
+        sql`update coupons set remaining=remaining+1 where tenant=${tenant} and code=(select coupon from purchases where tenant=${tenant} and id=${id})`
+      );
+      if (order.kind === 'card') {
+        const released = await tx.execute(
+          sql`update stock_cards set order_id=null where tenant=${tenant} and order_id=${id} returning id`
+        );
+        if (released.length !== 1) throw new Error('卡密释放失败');
+      }
       await post(tx, tenant, `refund:${id}`, 'unearned', `wallet:${buyer}`, BigInt(order.price));
     } else {
       await post(tx, tenant, `sale:${id}`, 'unearned', 'sales', BigInt(order.price));
@@ -64,6 +199,7 @@ export async function finish(db: Db, { tenant, buyer }: Actor, id: string, targe
     await tx.execute(
       sql`update purchases set state=${target},finished_at=now() where id=${id} and tenant=${tenant}`
     );
+    if (target === 'claimed') await settle(tx, tenant, id);
     await enqueue(tx, tenant, `${target}:${id}`, { orderId: id, state: target });
     return { ...result, state: target };
   });

@@ -1,0 +1,60 @@
+name: accthub-pg
+x-runtime: &runtime
+  image: ${STORE_IMAGE:-accthub-pg:local}
+  environment: &env
+    DATABASE_URL: postgres://accthub_runtime:${STORE_RUNTIME_PASSWORD:?请配置随机运行密码}@db:5432/accthub
+    STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+    STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+    STORE_ORIGIN: ${STORE_ORIGIN:-}
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: accthub
+      POSTGRES_PASSWORD: ${STORE_PASSWORD:?请配置数据库初始密码}
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "accthub"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  migrate:
+    image: ${STORE_IMAGE:-accthub-pg:local}
+    build:
+      context: .
+      dockerfile: Store.Dockerfile
+    command: ["node", "scripts/pg-migrate.mjs"]
+    environment:
+      STORE_RUNTIME_PASSWORD: ${STORE_RUNTIME_PASSWORD}
+      DATABASE_URL: postgres://postgres:${STORE_PASSWORD}@db:5432/accthub
+    depends_on:
+      db:
+        condition: service_healthy
+  api:
+    <<: *runtime
+    environment:
+      <<: *env
+      USDT_NETWORKS: ${USDT_NETWORKS:-[]}
+      SITE_HOSTS: ${SITE_HOSTS:-}
+      STORE_MFA_KEY: ${STORE_MFA_KEY:-}
+      EPAY_PID: ${EPAY_PID:-}
+      EPAY_ORIGIN: ${EPAY_ORIGIN:-}
+      EPAY_PRIVATE_KEY: ${EPAY_PRIVATE_KEY:-}
+      EPAY_PUBLIC_KEY: ${EPAY_PUBLIC_KEY:-}
+      ALIPAY_APP_ID: ${ALIPAY_APP_ID:-}
+      ALIPAY_SELLER_ID: ${ALIPAY_SELLER_ID:-}
+      ALIPAY_PRIVATE_KEY: ${ALIPAY_PRIVATE_KEY:-}
+      ALIPAY_PUBLIC_KEY: ${ALIPAY_PUBLIC_KEY:-}
+      UPSTREAM_SOURCES: ${UPSTREAM_SOURCES:-[]}
+      STORE_CARD_KEY: ${STORE_CARD_KEY:?请配置六十四位十六进制卡密存储密钥}
+    ports:
+      - "127.0.0.1:${STORE_PORT:-3100}:3100"
+  jobs:
+    <<: *runtime
+    command: ["node", "apps/jobs/main.ts"]
+volumes:
+  data:

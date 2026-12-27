@@ -1,0 +1,107 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import postgres from 'postgres';
+import { afterAll, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { createApp } from '../../apps/api/app.ts';
+import { issueSession } from '../identity/index.ts';
+
+const url = process.env.ACCT_TEST_URL;
+if (!url) throw new Error('必须提供独立的测试数据库');
+const client = postgres(url);
+const db = drizzle(client);
+const app = createApp(db);
+afterAll(async () => {
+  vi.unstubAllEnvs();
+  await client.end();
+});
+async function fixture() {
+  const tenant = randomUUID(),
+    buyer = randomUUID(),
+    member = randomUUID(),
+    sku = randomUUID(),
+    slug = randomUUID();
+  await db.execute(sql`INSERT INTO tenants(tenant,slug) VALUES(${tenant},${slug})`);
+  await db.execute(sql`INSERT INTO accounts(tenant,buyer,email,role,password_hash)
+ VALUES (${tenant},${buyer},'admin@test.org','admin','-'),(${tenant},${member},'member@test.org','member','-')`);
+  await db.execute(
+    sql`INSERT INTO offers(tenant,sku,title,price,cost,available) VALUES (${tenant},${sku},'演示',100,20,3)`
+  );
+  return {
+    tenant,
+    slug,
+    sku,
+    admin: await issueSession(db, tenant, buyer),
+    member: await issueSession(db, tenant, member),
+  };
+}
+it('可信域名选择唯一商店，只有本站管理员能发布，变更同步到公开和登录列表', async () => {
+  const a = await fixture(),
+    b = await fixture();
+  const base = 'https://demo.invalid/api';
+  vi.stubEnv('SITE_HOSTS', JSON.stringify({ 'demo.invalid': a.slug }));
+  const request = (path: string, token?: string, body?: unknown, method = 'PATCH') =>
+    app.request(`${base}${path}`, {
+      headers: {
+        Authorization: `Bearer ${token ?? ''}`,
+        'Content-Type': 'application/json',
+        'X-Forwarded-Host': 'another.invalid',
+      },
+      method: body ? method : 'GET',
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  expect(await (await request('/site')).json()).toEqual({ slug: a.slug });
+  expect((await request(`/shops/${b.slug}`)).status).toBe(404);
+  expect((await request('/manage/site', b.admin)).status).toBe(401);
+  expect(
+    (
+      await request(
+        '/auth/register',
+        undefined,
+        { slug: b.slug, email: 'buyer@test.org', password: randomUUID() },
+        'POST'
+      )
+    ).status
+  ).toBe(403);
+  const brand = { type: 'brand', brand: '本站', announcement: '质保七日', version: 1 };
+  expect((await request('/manage/site', a.member, brand)).status).toBe(403);
+  expect((await request('/manage/site', a.admin, brand)).status).toBe(200);
+  const visible = {
+    type: 'product',
+    sku: a.sku,
+    version: 1,
+    description: '说明',
+    category: '授权',
+    published: true,
+  };
+  const writes = await Promise.all([
+    request('/manage/site', a.admin, visible),
+    request('/manage/site', a.admin, visible),
+  ]);
+  expect(writes.map((r) => r.status).sort()).toEqual([200, 409]);
+  const listing = z.looseObject({ offers: z.array(z.looseObject({ sku: z.uuid() })) });
+  const before = listing.parse(await (await request(`/shops/${a.slug}`)).json());
+  expect(before).toMatchObject({
+    brand: '本站',
+    announcement: '质保七日',
+    offers: [{ sku: a.sku, description: '说明', category: '授权' }],
+  });
+  expect(before.offers[0]).not.toHaveProperty('cost');
+  expect((await request('/manage/site', a.admin, { ...visible, published: false, version: 2 })).status).toBe(
+    200
+  );
+  expect(listing.parse(await (await request(`/shops/${a.slug}`)).json()).offers).toEqual([]);
+  expect(listing.parse(await (await request('/store', a.member)).json()).offers).toEqual([]);
+  expect(
+    (
+      await request(
+        '/orders',
+        a.member,
+        { sku: a.sku, expectedCents: '100', requestId: randomUUID() },
+        'POST'
+      )
+    ).status
+  ).toBe(409);
+  expect(await db.execute(sql`SELECT 1 FROM site_changes WHERE tenant=${a.tenant}`)).toHaveLength(3);
+});

@@ -1,15 +1,31 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
+import { runSentinel } from '../../packages/finance/sentinel.ts';
+import { expireGroups } from '../../packages/group/index.ts';
+import { schedule } from '../../packages/jobs/schedule.ts';
 import { dueTenants, processNext } from '../../packages/jobs/timeline.ts';
+import { gateway } from '../../packages/payments/index.ts';
+import { recoverTopups } from '../../packages/payments/recover.ts';
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error('缺少 DATABASE_URL');
-const client = postgres(url, { max: 2, connect_timeout: 5, connection: { statement_timeout: 15000 } });
+const client = postgres(url, { max: 6, connect_timeout: 5, connection: { statement_timeout: 15000 } });
 const db = drizzle(client);
+const controller = new AbortController();
+const provider = gateway();
+const loops = [
+  schedule('groups', 15000, controller.signal, () => expireGroups(db)),
+  schedule('finance', 900000, controller.signal, async () => {
+    const status = await runSentinel(db);
+    if (status.alerts) console.error(JSON.stringify({ task: 'finance', ...status }));
+  }),
+];
+if (provider) loops.push(schedule('topup', 30000, controller.signal, () => recoverTopups(db, provider)));
 let stopping = false;
 function stop() {
   stopping = true;
+  controller.abort();
 }
 process.once('SIGINT', stop);
 process.once('SIGTERM', stop);
@@ -32,5 +48,7 @@ try {
     if (idle && !stopping) await delay(1000);
   }
 } finally {
+  controller.abort();
+  await Promise.allSettled(loops);
   await client.end({ timeout: 5 });
 }

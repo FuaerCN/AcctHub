@@ -5,16 +5,35 @@ const cents = z
   .string()
   .regex(/^\d{1,19}$/)
   .pipe(z.string().refine((s) => BigInt(s) <= MAX_CENTS));
-const product = z.object({ sku: z.uuid(), title: z.string(), price: cents });
-const offer = product.extend({ available: z.number().int().nonnegative() });
-export const order = product.extend({ id: z.uuid(), state: z.enum(['reserved', 'claimed', 'refunded']) });
+const product = z.object({
+  kind: z.enum(['license', 'card']),
+  sku: z.uuid(),
+  title: z.string(),
+  price: cents,
+});
+const offer = product.extend({
+  category: z.string().optional(),
+  description: z.string().optional(),
+  available: z.number().int().nonnegative(),
+});
+export const order = product.extend({
+  id: z.uuid(),
+  group_id: z.uuid().nullable().optional(),
+  state: z.enum(['reserved', 'claimed', 'refunded', 'revoked', 'forming']),
+});
 export const catalog = z.object({ balance: cents, offers: z.array(offer), orders: z.array(order) });
 export type Offer = z.infer<typeof offer>;
 export type Order = z.infer<typeof order>;
 export const uuid = z.uuid().toLowerCase();
+export const coupon = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z0-9-]{4,32}$/);
 export const command = z.strictObject({
   sku: uuid,
   requestId: uuid,
+  coupon: coupon.optional(),
   expectedCents: z.string().regex(/^[1-9]\d{0,18}$/),
 });
 export type BuyCommand = z.infer<typeof command>;

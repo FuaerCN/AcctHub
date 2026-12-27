@@ -1,3 +1,5 @@
+> **方案 B 新版商城** · [PostgreSQL 独立安装、验证和替换范围](./docs/postgres-store.md)。以下 Workers 说明仅适用于旧系统。
+
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/logo-dark.svg" />

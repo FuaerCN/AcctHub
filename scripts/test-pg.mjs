@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { resolve } from 'node:path';
+
 import { setTimeout as wait } from 'node:timers/promises';
 
 const password = randomBytes(24).toString('hex');
@@ -15,8 +15,7 @@ const id = run(
   '127.0.0.1::5432',
   '-e',
   `POSTGRES_PASSWORD=${password}`,
-  '-v',
-  `${resolve('packages/database')}:/docker-entrypoint-initdb.d:ro`,
+
   'postgres:16-alpine'
 );
 try {
@@ -33,7 +32,17 @@ try {
     }
   }
   if (!ready) throw new Error('临时数据库启动失败');
-  const env = { ...process.env, ACCT_TEST_URL: `postgres://postgres:${password}@127.0.0.1:${port}/postgres` };
+  const env = {
+    ...process.env,
+    STORE_RUNTIME_PASSWORD: randomBytes(32).toString('hex'),
+    STORE_CARD_KEY: randomBytes(32).toString('hex'),
+    ACCT_TEST_URL: `postgres://postgres:${password}@127.0.0.1:${port}/postgres`,
+  };
+  for (let i = 0; i < 2; i++)
+    execFileSync(process.execPath, ['scripts/pg-migrate.mjs'], {
+      stdio: 'inherit',
+      env: { ...env, DATABASE_URL: env.ACCT_TEST_URL },
+    });
   execFileSync(
     process.execPath,
     ['node_modules/vitest/vitest.mjs', 'run', '--config', 'vitest.pg.config.ts'],
@@ -42,7 +51,9 @@ try {
       env,
     }
   );
-  execFileSync(process.execPath, ['scripts/store-browser.ts'], { stdio: 'inherit', env });
+  env.ACCT_TEST_URL = `postgres://accthub_runtime:${env.STORE_RUNTIME_PASSWORD}@127.0.0.1:${port}/postgres`;
+  if (!process.argv.includes('--db-only'))
+    execFileSync(process.execPath, ['scripts/store-browser.ts'], { stdio: 'inherit', env });
 } finally {
   run('rm', '-f', id);
 }

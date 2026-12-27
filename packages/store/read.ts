@@ -1,14 +1,6 @@
-import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Actor, Purchase } from './index.ts';
-export async function session(db: PostgresJsDatabase, token: string) {
-  const digest = createHash('sha256').update(token).digest('hex');
-  const [actor] = await db.execute<Actor>(
-    sql`select tenant,buyer from store_sessions where digest=${digest} and expires_at>statement_timestamp()`
-  );
-  return actor;
-}
 export async function snapshot(db: PostgresJsDatabase, { tenant, buyer }: Actor) {
   return await db.transaction(
     async (tx) => {
@@ -16,10 +8,10 @@ export async function snapshot(db: PostgresJsDatabase, { tenant, buyer }: Actor)
         sql`select cents::text as amount from ledger_balances where tenant=${tenant} and account=${`wallet:${buyer}`}`
       );
       const offers = await tx.execute<{ sku: string; title: string; price: string; available: number }>(
-        sql`select sku,title,price::text,available from offers where tenant=${tenant} order by title,sku`
+        sql`select sku,kind,title,price::text,category,description,available from offers where published and not restricted and tenant=${tenant} order by title,sku`
       );
       const orders = await tx.execute<Purchase>(
-        sql`select id,sku,title,price::text,state from purchases where tenant=${tenant} and buyer=${buyer} order by (state='reserved') desc,created_at desc,id desc limit 100`
+        sql`select id,sku,kind,title,price::text,group_id,case when state='reserved' and exists(select 1 from group_sales g where g.tenant=purchases.tenant and g.id=purchases.group_id and g.state='open') then 'forming' when exists(select 1 from order_reversals r where r.tenant=purchases.tenant and r.order_id=purchases.id) then 'revoked' else state end as state from purchases where channel='store' and tenant=${tenant} and buyer=${buyer} order by (state='reserved') desc,created_at desc,id desc limit 100`
       );
       return { balance: wallet?.amount ?? '0', offers, orders };
     },

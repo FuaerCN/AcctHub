@@ -19,7 +19,7 @@ try {
   await once(server, 'listening');
   const addr = server.address();
   if (!addr || typeof addr === 'string') throw new Error('未获取测试端口');
-  const { tenant, token } = await fixture(db);
+  const { tenant, slug, email, password } = await fixture(db);
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -31,14 +31,59 @@ try {
       await page.locator('select').selectOption(lang);
       await expect(page.locator('html')).toHaveAttribute('lang', lang);
     }
-    await page.fill('#token', token);
-    await page.getByRole('button', { name: '进入商店' }).click();
-    for (const name of ['购买', '申请退款', '购买', '领取授权']) {
+    await page.fill('[name=slug]', slug);
+    await expect(page.getByText('单人数字授权')).toBeVisible();
+    await page.fill('[name=email]', email);
+    await page.fill('[name=password]', password);
+    await page.click('#auth-submit');
+    await page.locator('#nav-store').click();
+    // 服务器已提交但浏览器未收到回执，刷新后只允许重试原请求。
+    await page.route('**/api/orders', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      await route.fetch();
+      await route.abort();
+    });
+    await page.getByRole('button', { name: '购买', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '购买', exact: true }).click();
+    await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
+    await page.unroute('**/api/orders');
+    await page.reload();
+    await page.getByRole('button', { name: '重试', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '重试', exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '申请退款', exact: true })).toHaveCount(1);
+    for (const name of ['申请退款', '购买', '领取授权']) {
       await page.getByRole('button', { name, exact: true }).click();
       await page.getByRole('dialog').getByRole('button', { name, exact: true }).click();
       await expect(page.getByRole('dialog')).toHaveCount(0);
     }
     await expect(page.getByText('复制授权编号')).toBeVisible();
+    await page.reload();
+    await page.click('#nav-finance');
+    await page.getByText('财务期间与巡检', { exact: true }).click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByText('导出 CSV', { exact: true }).click(),
+    ]);
+    const csv = await (await import('node:fs/promises')).readFile(await download.path(), 'utf8');
+    expect(csv.startsWith('\uFEFF')).toBe(true);
+    expect(csv).toContain('12.90');
+    await download.delete();
+    await page.click('#nav-manage');
+    await page.fill('#voucher-form [name=cents]', '6.50');
+    await page.click('#voucher-form button');
+    const code = await page.locator('#voucher-code').textContent();
+    if (!code) throw new Error('未生成兑换码');
+    await page.click('#logout');
+    await page.click('#register-mode');
+    await page.fill('[name=slug]', slug);
+    await page.fill('[name=email]', 'guest@example.com');
+    await page.fill('[name=password]', password);
+    await page.click('#auth-submit');
+    await page.fill('#redeem-form input', code);
+    await page.click('#redeem-form button');
+    await expect(page.locator('#redeem-form [role=status]')).toContainText('6.50');
+    await expect(page.locator('#nav-manage')).toHaveCount(0);
     expect(errors).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     for (let i = 0; i < 4; i++) expect(await processNext(db, tenant)).toBe('done');

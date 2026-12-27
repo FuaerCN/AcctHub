@@ -1,41 +1,39 @@
-# PostgreSQL 商城首批交付
+# 方案 B 商城
 
-当前仅用于本地验收。旧 Workers 仍是原发布入口。新商城使用独立空库、独立路由和独立会话，无双写、旧表读取或兼容 API。禁止将演示库用于生产。初始化 SQL 仅在空数据卷首次启动时运行。
+使用独立 PostgreSQL 16 集群。API、任务进程和迁移器来自同一镜像。独立账号、会话和交易契约，禁止读取 D1、双写或把旧余额直接当作新系统期初余额。项目根目录的 Workers 部署流程仍指向旧系统。
 
-## 一次性验收
+## 首次开店
 
-使用项目指定的 Node、pnpm 和已启动的 Docker。安装依赖及 Playwright Chromium 后执行以下命令。
-
-```powershell
-pnpm run arch:check
-pnpm run test:pg
-```
-
-测试脚本创建随机本地端口、内存数据目录和独立 PostgreSQL 16 容器，退出时删除本次容器。浏览器连接临时 Node 服务。常规 Vitest 单独覆盖金额内核。
-
-## 本机试用
-
-在 PowerShell 7 中执行。密码只在当前终端生成，请保留同一会话。如果使用已有演示卷，需使用首次初始化该卷时的密码。
+通过密钥管理工具分别注入 STORE_PASSWORD、STORE_RUNTIME_PASSWORD、STORE_CARD_KEY、STORE_MFA_KEY，四者各用不同的 32 字节随机数编码成 64 位十六进制。保管卡密与验证器密钥及数据库备份，重建容器时不要重新生成。另将首位管理员密码注入 ACCT_ADMIN_PASSWORD，长度 12 至 128 字符。不要将密钥写进仓库。
 
 ```powershell
-$env:STORE_PASSWORD = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
-$env:DATABASE_URL = "postgres://postgres:$($env:STORE_PASSWORD)@127.0.0.1:55432/accthub_demo"
-docker compose -f compose.store.yaml up -d --wait
-pnpm run store:build
-pnpm run store:demo
-pnpm run store:api
+docker compose -f compose.postgres.yaml up -d --build
+docker compose -f compose.postgres.yaml exec -T -e ACCT_ADMIN_PASSWORD api node packages/identity/create-tenant.ts main admin@example.org
+Remove-Item Env:ACCT_ADMIN_PASSWORD
 ```
 
-在 http://127.0.0.1:3100 输入演示脚本输出的一小时会话串。每次运行演示脚本都会新建独立租户、50 元测试余额和三份授权。另一个继承同一 DATABASE_URL 的终端可运行 `pnpm run store:jobs` 写入订单时间线。购买、退款和领取均由主事务完成，不依赖任务消费进度。结束时用 Ctrl+C 停止两个进程，执行 `docker compose -f compose.store.yaml down` 停库，卷默认保留。
+把示例邮箱替换为管理员邮箱。访问 [主店](http://127.0.0.1:3100/?shop=main) 登录。管理页先建商品草稿、补库存再上架。用独立会员账号兑换测试码验收购买、未领取退款和领取后的售后。严禁在真实账套中发放测试余额。关闭服务用 `docker compose -f compose.postgres.yaml down`，保留数据库卷。
 
-## 交易约定
+迁移器在单事务内持锁核对有序 SQL 和摘要，阻止迁移缺失、降级、改写。只有迁移器使用数据库管理账号。运行角色禁止直接修改账本余额投影。升级前先备份，在独立集群演练还原和对账。旧演示卷不适用于此入口。
 
-- 当前仅支持自营数字授权，每单一份。订单号作为账户绑定授权的标识，不能凭编号单独兑换。没有接入第三方商品或真实卡密。
-- 提交购买须携带看到的价格和唯一请求号。价格变化须重新确认。同一买家的同一请求号只能对应同一商品和价格，重试返回当前订单。结果不确定时在原弹窗重试，刷新后先核对订单。
-- 购买从钱包转至待履约款并占用名额。领取时确认销售收入及成交成本。未领取可原额退回钱包并释放名额。领取与退款竞争同一终态。该规则只适用于本地示范商品。
-- 账本按人民币分记账，单凭证一借一贷。分户余额和业务凭证分开核对。任务按到期时间和租户轮询，执行代次阻止旧任务提交。
-- 商城只展示最近一百笔，待领取优先。测试会话仅在当前页面内存中使用，退出清空本地状态。
+## 可选集成
 
-## 尚未切换的范围
+对外服务需配置 HTTPS 反向代理，保留原始 Host 并限制允许的域名。SITE_HOSTS 为小写域名到店铺标识的 JSON 对象，例如 `{"shop.example.org":"main"}`。未映射的主站可选择店铺。STORE_ORIGIN 为收银台返回的 HTTPS 站点源。以下收银台配置由整个实例共用，多商户独立收款不能使用这套配置代替。
 
-生产身份体系、代理和总控、外部支付与退款、分润提现、上游履约、营销、真实库存、会计期间、外部对账、正式数据库角色与迁移、备份恢复、容量与发布演练均未完成。旧系统仍承担原有功能。进入真实交易前需逐项验收，存量资金与未完成订单须单独核清。
+| 渠道      | 配置                                                                   | 接收通知                  |
+| --------- | ---------------------------------------------------------------------- | ------------------------- |
+| Stripe    | STRIPE_SECRET_KEY、STRIPE_WEBHOOK_SECRET                               | POST /api/webhooks/stripe |
+| 支付宝    | ALIPAY_APP_ID、ALIPAY_SELLER_ID、ALIPAY_PRIVATE_KEY、ALIPAY_PUBLIC_KEY | POST /api/webhooks/alipay |
+| 易支付 V2 | EPAY_ORIGIN、EPAY_PID、EPAY_PRIVATE_KEY、EPAY_PUBLIC_KEY               | GET /api/webhooks/epay    |
+
+UPSTREAM_SOURCES 是上游数组，每项包含本地 tenant UUID、来源 id、HTTPS origin 和上游分销 key。响应丢失时先核对原采购，不要直接切换供应商重复下单。
+
+## 验收
+
+使用项目固定的 Node、pnpm 和 Docker，安装锁定依赖和 Playwright Chromium 后运行 `pnpm run test:pg`。脚本启动临时数据库，连续执行两轮迁移，运行 PostgreSQL 集成测试，再以受限账号运行浏览器流程，最后移除临时容器。支付、上游与通知测试使用模拟外部服务。另执行 `pnpm run check` 检查仓库级约束。
+
+## 替换边界
+
+新版已覆盖多租户注册、两步验证、站点展示、商品及库存、阶梯价与限时价、口令与选号、组合与拼团、优惠券、充值和兑换、订单、领取、退款、质保、代理佣金与提现、分销接口、上游采购、财务报表与对账。金额以人民币分记账，业务退款与支付渠道原路退款分开处理。
+
+旧系统仍有未替换的业务，包括第三方登录、游客购买、独立商户收款与分润、渠道原路退款、上游自动切换、域名证书自动开通和 AI 翻译。切换前还需核对业务覆盖、真实渠道联调、备份恢复及未结订单处置。当前没有生产切换或历史资金导入脚本。

@@ -1,10 +1,11 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { afterAll, expect, it } from 'vitest';
+import { checkPurchases } from '../../packages/finance/reconcile.ts';
+import { createTenant, issueSession } from '../../packages/identity/index.ts';
 import { balance, post, reconcile } from '../../packages/ledger/index.ts';
-import { checkPurchases } from '../../packages/store/reconcile.ts';
 import { createApp } from './app.ts';
 
 if (!process.env.ACCT_TEST_URL) throw new Error('请使用隔离测试库');
@@ -14,14 +15,9 @@ const app = createApp(db);
 afterAll(() => client.end());
 
 async function setup(stock = 1, amount = 200n) {
-  const tenant = randomUUID(),
-    buyer = randomUUID(),
-    sku = randomUUID();
-  const token = randomBytes(32).toString('hex');
-  const digest = createHash('sha256').update(token).digest('hex');
-  await db.execute(
-    sql`insert into store_sessions values (${digest},${tenant},${buyer},now()+interval '1 hour')`
-  );
+  const { tenant, buyer } = await createTenant(db, randomUUID(), 'owner@test.local', randomUUID());
+  const sku = randomUUID();
+  const token = await issueSession(db, tenant, buyer);
   await db.execute(sql`insert into offers values (${tenant},${sku},'数字授权',200,75,${stock})`);
   await post(db, tenant, 'topup', 'cash', `wallet:${buyer}`, amount);
   const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
@@ -86,4 +82,14 @@ it('不同请求争最后一件，退款重放不多退，再购领取沿用成�
   expect(await checkPurchases(db, f.tenant)).toEqual([
     { event: `refund:${next}`, expected: null, actual: '200' },
   ]);
+});
+it('预留后调整成本再退回，库存按现价重估且不篡改成交成本', async () => {
+  const f = await setup();
+  const result = await f.buy();
+  const { id } = (await result.json()) as { id: string };
+  await db.execute(sql`update offers set cost=95 where tenant=${f.tenant}`);
+  expect((await f.send(`/${id}/refund`)).ok).toBe(true);
+  expect(await balance(db, f.tenant, 'inventory')).toBe(-20n);
+  const [snapshot] = await db.execute(sql`select cost::text from purchases where id=${id}`);
+  expect(snapshot.cost).toBe('75');
 });

@@ -1,20 +1,56 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { Hono } from 'hono';
+import { z } from 'zod';
 import { catalog, command, uuid } from '../../packages/contracts/store.ts';
+import { grantAgent } from '../../packages/identity/agents.ts';
 import { type Actor, buy, Conflict, finish } from '../../packages/store/index.ts';
-import { session, snapshot } from '../../packages/store/read.ts';
-
+import { snapshot } from '../../packages/store/read.ts';
+import { installAlipay, installAlipayWebhook } from './alipay.ts';
+import { installBundles } from './bundles.ts';
+import { installCatalog } from './catalog.ts';
+import { installEpay, installEpayWebhook } from './epay.ts';
+import { installFinance } from './finance.ts';
+import { installGroup } from './group.ts';
+import { installIdentity } from './identity.ts';
+import { installPayments, installWebhook } from './payments.ts';
+import { installPricing } from './pricing.ts';
+import { installPromotions } from './promotions.ts';
+import { installKeys, installReseller } from './reseller.ts';
+import { installPublicSites, installSites } from './sites.ts';
+import { installSupport } from './support.ts';
+import { installUpstream } from './upstream.ts';
 export function createApp(db: PostgresJsDatabase) {
   const app = new Hono<{ Variables: { actor: Actor } }>();
-  app.use('/api/*', async (c, next) => {
-    c.header('Cache-Control', 'no-store');
-    const token = c.req.header('Authorization')?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
-    if (!token) return c.json({ code: 'UNAUTHORIZED' }, 401);
-    const actor = await session(db, token);
-    if (!actor) return c.json({ code: 'UNAUTHORIZED' }, 401);
-    c.set('actor', actor);
-    await next();
+  installReseller(app, db);
+  installEpayWebhook(app, db);
+  installWebhook(app, db);
+  installAlipayWebhook(app, db);
+  installPublicSites(app, db);
+  installIdentity(app, db);
+  installSites(app, db);
+  installKeys(app, db);
+  installEpay(app, db);
+  installPayments(app, db);
+  installAlipay(app, db);
+  app.post('/api/agents', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const cmd = z
+      .strictObject({ email: z.string().trim().toLowerCase().pipe(z.email()) })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!cmd.success) return c.json({ code: 'INVALID' }, 400);
+    return (await grantAgent(db, actor, cmd.data.email))
+      ? c.json({ ok: true })
+      : c.json({ code: 'NOT_FOUND' }, 404);
   });
+  installFinance(app, db);
+  installSupport(app, db);
+  installBundles(app, db);
+  installPricing(app, db);
+  installGroup(app, db);
+  installUpstream(app, db);
+  installCatalog(app, db);
+  installPromotions(app, db);
   app.onError((err, c) => {
     if (err instanceof Conflict) return c.json({ code: err.message }, 409);
     const cause = err.cause;

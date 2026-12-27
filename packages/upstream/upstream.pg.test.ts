@@ -1,0 +1,89 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { Hono } from 'hono';
+import postgres from 'postgres';
+import { afterAll, expect, it, vi } from 'vitest';
+import { installIdentity } from '../../apps/api/identity.ts';
+import { installUpstream } from '../../apps/api/upstream.ts';
+import { issueSession } from '../identity/index.ts';
+import { balance } from '../ledger/index.ts';
+import type { Actor } from '../store/index.ts';
+
+const url = process.env.ACCT_TEST_URL;
+if (!url) throw new Error('缺少测试数据库');
+const client = postgres(url);
+const db = drizzle(client);
+const app = new Hono<{ Variables: { actor: Actor } }>();
+installIdentity(app, db);
+installUpstream(app, db);
+afterAll(async () => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  await client.end();
+});
+
+function request(token: string, path: string, data?: unknown) {
+  return app.request(`/api/upstream${path}`, {
+    method: data ? 'POST' : 'GET',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: data ? JSON.stringify(data) : undefined,
+  });
+}
+it('模拟上游采购响应丢失，按原号并发查单只入库一次，密钥与卡密不回传', async () => {
+  const tenant = randomUUID(),
+    buyer = randomUUID(),
+    member = randomUUID(),
+    sku = randomUUID(),
+    remoteSku = randomUUID();
+  const source = 'supplier',
+    origin = 'https://vendor.invalid',
+    key = `ah_${randomBytes(32).toString('hex')}`;
+  vi.stubEnv('UPSTREAM_SOURCES', JSON.stringify([{ tenant, id: source, origin, key }]));
+  vi.stubEnv('STORE_CARD_KEY', randomBytes(32).toString('hex'));
+  await db.execute(sql`INSERT INTO tenants(tenant,slug) VALUES (${tenant},${tenant})`);
+  await db.execute(sql`INSERT INTO accounts(tenant,buyer,email,role,password_hash)
+ VALUES (${tenant},${buyer},'a@ex.org','admin','-'),(${tenant},${member},'m@ex.org','member','-')`);
+  const token = await issueSession(db, tenant, buyer),
+    other = await issueSession(db, tenant, member);
+  await db.execute(
+    sql`INSERT INTO offers(tenant,sku,title,price,cost,available,kind) VALUES(${tenant},${sku},'测试',100,30,0,'card')`
+  );
+  const product = { sku: remoteSku, title: '上游', price: '30', available: 5, kind: 'card' };
+  const code = randomUUID(),
+    order = { ...product, id: randomUUID(), state: 'claimed' };
+  let remoteRequest = '',
+    posts = 0;
+  const gateway = vi.fn(async (path: string, init: RequestInit) => {
+    if (path === `${origin}/api/reseller/v1/products`) return Response.json({ products: [product] });
+    if (init.method === 'POST') {
+      posts++;
+      remoteRequest = JSON.parse(String(init.body)).requestId;
+      throw new Error('响应丢失');
+    }
+    if (path === `${origin}/api/reseller/v1/orders/${remoteRequest}`)
+      return Response.json({ requestId: remoteRequest, order, delivery: code });
+    return Response.json({ code: 'NOT_FOUND' }, { status: 404 });
+  });
+  vi.stubGlobal('fetch', gateway);
+  expect((await request(other, '')).status).toBe(403);
+  expect((await request(token, '/products/no')).status).toBe(404);
+  expect(gateway).not.toHaveBeenCalled();
+  expect(await (await request(token, '/products/supplier')).json()).toEqual([product]);
+  const cmd = { sku, remoteSku, requestId: randomUUID(), source, cents: '30' };
+  expect(await (await request(token, '', cmd)).json()).toMatchObject({ state: 'unknown' });
+  const recover = `/${cmd.requestId}/recover`;
+  const results = await Promise.all([request(token, recover, {}), request(token, '', cmd)]);
+  for (const response of results)
+    expect(await response.json()).toEqual({ requestId: cmd.requestId, state: 'imported' });
+  expect(posts).toBe(1);
+  expect(await balance(db, tenant, 'inventory')).toBe(-30n);
+  expect(await balance(db, tenant, 'upstream_wallet')).toBe(30n);
+  const cards = await db.execute(sql`SELECT sealed FROM stock_cards WHERE tenant=${tenant}`);
+  expect(cards).toHaveLength(1);
+  expect(cards[0].sealed).not.toBe(code);
+  const text = await (await request(token, '')).text();
+  expect(text).not.toContain(key);
+  expect(text).not.toContain(code);
+  expect(text).toContain(remoteRequest);
+});

@@ -1,0 +1,309 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRef } from 'react';
+import { z } from 'zod';
+import { formatCny } from '../../packages/money';
+import { ok, type Person } from './auth';
+import { Amount, amount, Notice, type Props, post } from './fields';
+import { Reports } from './Reports';
+import { Reversal } from './Reversal';
+import { api, issue } from './shop';
+
+const cents = z.string().regex(/^-?\d+$/);
+const account = z.object({
+  email: z.string(),
+  parent: z.string().nullable(),
+  bps: z.number(),
+  role: z.enum(['agent', 'admin', 'member']),
+});
+const withdrawal = z.object({
+  id: z.uuid(),
+  email: z.string(),
+  cents,
+  state: z.enum(['pending', 'approved', 'rejected', 'paid']),
+  reference: z.string().nullable(),
+});
+const schema = z.object({
+  wallet: cents,
+  withdrawable: cents,
+  debt: cents,
+  lines: z.array(z.object({ event: z.string(), at: z.string(), delta: cents })),
+  withdrawals: z.array(withdrawal),
+  accounts: z.array(account).optional(),
+  report: z
+    .object({ sales: cents, cost: cents, commission: cents, profit: cents, issues: z.number() })
+    .optional(),
+});
+const price = (n: string) => `¥${formatCny(BigInt(n))}`;
+type User = z.infer<typeof account>;
+function Promote({ session, t, email }: Props & { email: string }) {
+  const client = useQueryClient();
+  const grant = useMutation({
+    mutationFn: () => api(ok, session, '/agents', post({ email })),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['finance'] }),
+  });
+  return (
+    <>
+      <button
+        className="plain"
+        type="button"
+        disabled={grant.isPending}
+        onClick={() => {
+          if (window.confirm(`${t.promote} · ${email}?`)) grant.mutate();
+        }}
+      >
+        {t.promote}
+      </button>
+      <Notice result={grant} t={t} />
+    </>
+  );
+}
+function Relation({ session, t, user, agents }: Props & { user: User; agents: User[] }) {
+  const client = useQueryClient();
+  const update = useMutation({
+    mutationFn: (data: FormData) =>
+      api(
+        ok,
+        session,
+        '/finance/relations',
+        post({ email: user.email, parent: data.get('parent') || null, bps: Number(data.get('bps')) })
+      ),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['finance'] }),
+  });
+  return (
+    <details>
+      <summary>
+        {user.email} · {t[user.role]} · {user.bps / 100}%
+      </summary>
+      {user.role === 'member' && <Promote t={t} session={session} email={user.email} />}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          update.mutate(new FormData(e.currentTarget));
+        }}
+      >
+        <label>
+          {t.parent}
+          <select name="parent" defaultValue={user.parent ?? ''}>
+            <option value="">{t.none}</option>
+            {agents
+              .filter((a) => a.email !== user.email)
+              .map((a) => (
+                <option key={a.email}>{a.email}</option>
+              ))}
+          </select>
+        </label>
+        <label>
+          {t.bps}
+          <input type="number" name="bps" min={0} max={10000} defaultValue={user.bps} required />
+        </label>
+        <Notice result={update} t={t} />
+        <button disabled={update.isPending} type="submit">
+          {t.save}
+        </button>
+      </form>
+    </details>
+  );
+}
+function Review({ session, t, row }: Props & { row: z.infer<typeof withdrawal> }) {
+  const client = useQueryClient();
+  const update = useMutation({
+    mutationFn: ({ action, reference }: { action: string; reference?: string }) =>
+      api(ok, session, `/withdrawals/${row.id}/${action}`, post({ reference })),
+    onSuccess: () => client.invalidateQueries(),
+  });
+  return (
+    <>
+      <Notice result={update} t={t} />
+      {row.state === 'pending' && (
+        <div className="buttons">
+          {(['reject', 'approve'] as const).map((action) => (
+            <button
+              key={action}
+              type="button"
+              disabled={update.isPending}
+              className={action === 'reject' ? 'plain' : ''}
+              onClick={() => update.mutate({ action })}
+            >
+              {t[action]}
+            </button>
+          ))}
+        </div>
+      )}
+      {row.state === 'approved' && (
+        <form
+          className="inline"
+          onSubmit={(e) => {
+            e.preventDefault();
+            update.mutate({
+              action: 'pay',
+              reference: String(new FormData(e.currentTarget).get('reference')),
+            });
+          }}
+        >
+          <input
+            name="reference"
+            required
+            aria-label={t.reference}
+            placeholder={t.reference}
+            maxLength={120}
+          />
+          <button type="submit" disabled={update.isPending}>
+            {t.pay}
+          </button>
+          <button
+            className="plain"
+            type="button"
+            disabled={update.isPending}
+            onClick={() => {
+              if (window.confirm(`${row.email} · ${price(row.cents)}\n${t.rejectUnpaid}`))
+                update.mutate({ action: 'reject' });
+            }}
+          >
+            {t.reject}
+          </button>
+        </form>
+      )}
+    </>
+  );
+}
+function Withdraw({ session, t }: Props) {
+  const client = useQueryClient();
+  const original = useRef<{ requestId: string; cents: string } | null>(null);
+  const send = useMutation({
+    mutationFn: (form: FormData) => {
+      original.current ??= { requestId: crypto.randomUUID(), cents: amount(form) };
+      return api(ok, session, '/withdrawals', post(original.current));
+    },
+    onSettled: (_, err) => {
+      if (!err || issue(err) !== 'INTERNAL') original.current = null;
+      return client.invalidateQueries();
+    },
+  });
+  const unsure = send.error && issue(send.error) === 'INTERNAL';
+  return (
+    <form
+      id="withdraw-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        send.mutate(new FormData(form), { onSuccess: () => form.reset() });
+      }}
+    >
+      <fieldset disabled={Boolean(unsure) || send.isPending}>
+        <Amount label={t.amount} />
+      </fieldset>
+      <Notice result={send} t={t} />
+      <button type="submit" disabled={send.isPending}>
+        {unsure ? t.retry : t.withdraw}
+      </button>
+    </form>
+  );
+}
+export function Finance({ session, t, user, lang }: Props & { user: Person; lang: string }) {
+  const { data, error, refetch } = useQuery({
+    queryKey: ['finance'],
+    queryFn: ({ signal }) => api(schema, session, '/finance', { signal }),
+  });
+  if (error || !data)
+    return (
+      <main>
+        {error ? (
+          <>
+            <p role="alert">{t[issue(error)]}</p>
+            <button type="button" onClick={() => refetch()}>
+              {t.retry}
+            </button>
+          </>
+        ) : (
+          t.busy
+        )}
+      </main>
+    );
+  const { report, accounts, withdrawals, lines } = data;
+  const agents = accounts?.filter((a) => a.role === 'agent') ?? [];
+  return (
+    <main>
+      <div className="between">
+        <h1>{t.finance}</h1>
+        <button className="plain" type="button" onClick={() => refetch()}>
+          {t.refresh}
+        </button>
+      </div>
+      <div className="grid start">
+        <article>
+          <small>{t.wallet}</small>
+          <strong>{price(data.wallet)}</strong>
+          {user.role === 'agent' && (
+            <>
+              <p>
+                {t.withdrawable} · {price(data.withdrawable)}
+              </p>
+              <p>
+                {t.debt} · {price(data.debt)}
+              </p>
+              <Withdraw session={session} t={t} />
+            </>
+          )}
+        </article>
+        {report && (
+          <article>
+            {(['sales', 'cost', 'commission', 'profit'] as const).map((k) => (
+              <div className="between" key={k}>
+                {k === 'cost' ? t.expenses : t[k]}
+                <b>{price(report[k])}</b>
+              </div>
+            ))}
+            <p role={report.issues ? 'alert' : 'status'}>
+              {t.issues} · {report.issues}
+            </p>
+          </article>
+        )}
+      </div>
+      {user.role === 'admin' && (
+        <>
+          <Reports t={t} session={session} lang={lang} />
+          <Reversal t={t} session={session} lang={lang} />
+        </>
+      )}
+      {accounts && (
+        <>
+          <h2>{t.relations}</h2>
+          <article>
+            {accounts.map((row) => (
+              <Relation session={session} t={t} key={row.email} user={row} agents={agents} />
+            ))}
+          </article>
+        </>
+      )}
+      {user.role !== 'member' && (
+        <>
+          <h2>{t.withdrawals}</h2>
+          {!withdrawals.length && <small>{t.empty}</small>}
+          {withdrawals.map((row) => (
+            <article key={row.id} className="order">
+              <div className="between">
+                <b>{row.email}</b>
+                <b>
+                  {price(row.cents)} · {t[row.state]}
+                </b>
+              </div>
+              <code>{row.reference ?? row.id}</code>
+              {user.role === 'admin' && <Review session={session} t={t} row={row} />}
+            </article>
+          ))}
+        </>
+      )}
+      <h2>{t.balanceLog}</h2>
+      {!lines.length && <small>{t.empty}</small>}
+      {lines.map((line) => (
+        <article key={line.event} className="between order">
+          <div>
+            <small>{new Date(line.at).toLocaleString(document.documentElement.lang)}</small>
+            <code>{line.event}</code>
+          </div>
+          <b>{price(line.delta)}</b>
+        </article>
+      ))}
+    </main>
+  );
+}

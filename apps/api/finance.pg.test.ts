@@ -1,0 +1,90 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import postgres from 'postgres';
+import { afterAll, expect, it } from 'vitest';
+import { post } from '../../packages/ledger/index.ts';
+import { createApp } from './app.ts';
+
+if (!process.env.ACCT_TEST_URL) throw new Error('请使用隔离测试库');
+const client = postgres(process.env.ACCT_TEST_URL);
+const db = drizzle(client);
+const app = createApp(db);
+afterAll(() => client.end());
+
+async function user(tenant: string, email: string, role: string) {
+  const token = randomBytes(32).toString('hex');
+  const digest = createHash('sha256').update(token).digest('hex');
+  const buyer = randomUUID();
+  await db.execute(
+    sql`INSERT INTO accounts(tenant,buyer,email,role,password_hash) VALUES(${tenant},${buyer},${email},${role},'测试')`
+  );
+  await db.execute(sql`INSERT INTO sessions VALUES(${digest},${tenant},${buyer},now()+interval '1 hour')`);
+  const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+  const send = (path: string, input: object = {}) =>
+    app.request(`/api/${path}`, { method: 'POST', headers, body: JSON.stringify(input) });
+  const read = async () =>
+    (await app.request('/api/finance', { headers })).json() as Promise<{
+      wallet: string;
+      withdrawable: string;
+      withdrawals: Array<{ id: string; state: string }>;
+      report?: unknown;
+    }>;
+  return { email, buyer, send, read };
+}
+
+it('下单时确定分润，领取后结算。提现可驳回或核对打款，重放不重记', async () => {
+  const tenant = randomUUID(),
+    sku = randomUUID();
+  await db.execute(sql`INSERT INTO tenants VALUES(${tenant},${tenant})`);
+  const admin = await user(tenant, 'admin@test.dev', 'admin');
+  const first = await user(tenant, 'one@test.dev', 'agent');
+  const second = await user(tenant, 'two@test.dev', 'agent');
+  const customer = await user(tenant, 'member@test.dev', 'member');
+  const link = (email: string, parent: string | null, bps: number) =>
+    admin.send('finance/relations', { email, parent, bps });
+  expect((await customer.send('finance/relations')).status).toBe(403);
+  expect((await link(customer.email, first.email, 2000)).status).toBe(200);
+  expect((await link(first.email, second.email, 9000)).status).toBe(409);
+  expect((await link(first.email, second.email, 1000)).status).toBe(200);
+  expect((await link(second.email, first.email, 1000)).status).toBe(409);
+  await db.execute(
+    sql`INSERT INTO offers(tenant,sku,title,price,cost,available) VALUES(${tenant},${sku},'测试',200,100,1)`
+  );
+  await post(db, tenant, 'initial', 'cash', `wallet:${customer.buyer}`, 200n);
+  const order = await customer.send('orders', { requestId: randomUUID(), sku, expectedCents: '200' });
+  expect(order.status).toBe(200);
+  const { id } = (await order.json()) as { id: string };
+  expect((await link(customer.email, null, 0)).status).toBe(200);
+  expect((await first.read()).wallet).toBe('0');
+  expect((await customer.send(`orders/${id}/claim`)).status).toBe(200);
+  expect(await first.read()).toMatchObject({ wallet: '20', withdrawable: '20' });
+  expect((await second.read()).wallet).toBe('10');
+  expect((await customer.read()).report).toBeUndefined();
+  const request = { requestId: randomUUID(), cents: '20' };
+  const both = await Promise.all([first.send('withdrawals', request), first.send('withdrawals', request)]);
+  expect(both.map((x) => x.status)).toEqual([200, 200]);
+  const [held] = (await first.read()).withdrawals;
+  expect((await first.read()).wallet).toBe('0');
+  expect((await admin.send(`withdrawals/${held.id}/reject`)).status).toBe(200);
+  expect((await first.read()).wallet).toBe('20');
+  const race = await Promise.all(
+    [1, 2].map(() => first.send('withdrawals', { ...request, requestId: randomUUID() }))
+  );
+  expect(race.map((x) => x.status).sort()).toEqual([200, 409]);
+  const [pending] = (await first.read()).withdrawals;
+  const path = `withdrawals/${pending.id}`;
+  expect((await first.send(`${path}/approve`)).status).toBe(403);
+  expect((await admin.send(`${path}/pay`, { reference: 'r1' })).status).toBe(409);
+  expect((await admin.send(`${path}/approve`)).status).toBe(200);
+  for (const reference of ['r1', 'r1', 'r2']) {
+    expect((await admin.send(`${path}/pay`, { reference })).status).toBe(reference === 'r1' ? 200 : 409);
+  }
+  expect((await admin.read()).report).toEqual({
+    sales: '200',
+    cost: '100',
+    commission: '30',
+    profit: '70',
+    issues: 0,
+  });
+});

@@ -180,9 +180,7 @@ input {
   width: 100%;
   min-width: 0;
 }
-form button {
-  margin-top: 28px;
-}
+
 .grid {
   display: grid;
   gap: 16px;
@@ -240,4 +238,146 @@ dialog::backdrop {
   header button {
     padding: 8px;
   }
+}
+
+label {
+  font-size: 14px;
+}
+input,
+textarea,
+form select {
+  font:
+    400 16px / 1.4 system-ui,
+    sans-serif;
+  max-width: 100%;
+  color: #1a253f;
+  background: white;
+}
+textarea,
+form select {
+  border: 1px solid #bdc5d6;
+  padding: 12px;
+  border-radius: 8px;
+  margin: 12px 0;
+  width: 100%;
+}
+textarea {
+  resize: vertical;
+}
+
+.inline input,
+.pair label {
+  flex: 1;
+  min-width: 110px;
+}
+nav,
+.switch,
+.inline,
+.pair,
+.secret {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+nav button,
+.switch button {
+  background: transparent;
+  color: var(--muted);
+  padding: 9px 12px;
+}
+
+.switch {
+  margin-bottom: 20px;
+  background: #f4f5f9;
+  padding: 4px;
+  border-radius: 13px;
+}
+.switch button {
+  margin: 0;
+  flex: 1;
+}
+button[aria-pressed="true"] {
+  background: #e2e8ff;
+  color: #1f39bc;
+}
+.switch button[aria-pressed="true"] {
+  background: white;
+  box-shadow: 0 2px 5px #22366014;
+}
+article form,
+.inline {
+  padding: 0;
+  margin-top: 18px;
+}
+fieldset {
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+.start {
+  align-items: start;
+}
+.secret {
+  padding: 14px;
+  margin-block: 12px;
+  border-radius: 10px;
+  background: #f2f6ff;
+  justify-content: space-between;
+}
+.secret code {
+  font-size: 16px;
+  color: #123981;
+  user-select: all;
+}
+summary {
+  padding: 12px 0;
+  cursor: pointer;
+  color: var(--blue);
+}
+details + details {
+  border-top: 1px solid #e0e4ec;
+}
+.narrow {
+  max-width: 540px;
+}
+@media (max-width: 780px) {
+  nav {
+    order: 3;
+    flex-basis: 100%;
+    gap: 2px;
+  }
+  nav button {
+    padding: 8px;
+    font-size: 13px;
+  }
+  header {
+    padding: 18px 0;
+  }
+}
+
+#auth-submit {
+  margin-top: 28px;
+}
+.coupon {
+  padding: 12px 0;
+  border-top: 1px solid #e0e4ec;
+  margin-top: 14px;
+}
+del {
+  color: var(--muted);
+  font-weight: 400;
+}
+#order-search {
+  margin-bottom: 18px;
+}
+.cover section {
+  max-height: 22rem;
+  overflow-y: auto;
+}
+.cover article {
+  padding: 12px;
+  margin-top: 8px;
+  color: #1a253f;
+  overflow-wrap: anywhere;
 }

@@ -1,0 +1,86 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { Hono } from 'hono';
+import postgres from 'postgres';
+import { afterAll, expect, it } from 'vitest';
+import { installIdentity } from '../../apps/api/identity.ts';
+import { installSupport } from '../../apps/api/support.ts';
+import { issueSession } from '../identity/index.ts';
+import { balance } from '../ledger/index.ts';
+import type { Actor } from '../store/index.ts';
+
+const url = process.env.ACCT_TEST_URL;
+if (!url) throw new Error('必须指定测试库');
+const client = postgres(url);
+const db = drizzle(client);
+const app = new Hono<{ Variables: { actor: Actor } }>();
+installIdentity(app, db);
+installSupport(app, db);
+afterAll(async () => {
+  await client.end();
+});
+
+function request(token: string, data?: unknown) {
+  return app.request('/api/support', {
+    method: data ? 'POST' : 'GET',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: data ? JSON.stringify(data) : undefined,
+  });
+}
+async function fixture(days: number) {
+  const tenant = randomUUID(),
+    buyer = randomUUID(),
+    staff = randomUUID(),
+    sku = randomUUID(),
+    orderId = randomUUID();
+  await db.execute(sql`INSERT INTO tenants (tenant,slug) VALUES (${tenant},${tenant})`);
+  await db.execute(sql`INSERT INTO accounts (tenant,buyer,email,role,password_hash)
+ VALUES (${tenant},${buyer},'a@test.org','member','-'),(${tenant},${staff},'b@test.org','admin','-')`);
+  await db.execute(
+    sql`INSERT INTO offers (tenant,sku,title,price,cost,available,kind) VALUES (${tenant},${sku},'卡',300,50,1,'card')`
+  );
+  await db.execute(sql`INSERT INTO purchases (tenant,buyer,request_id,id,sku,title,price,cost,state,kind,finished_at,warranty_days)
+ VALUES (${tenant},${buyer},gen_random_uuid(),${orderId},${sku},'卡',300,50,'claimed','card',now(),${days})`);
+  await db.execute(sql`INSERT INTO stock_cards (tenant,sku,fingerprint,sealed,order_id)
+ VALUES (${tenant},${sku},'old','old',${orderId}),(${tenant},${sku},'new','new',NULL)`);
+  return {
+    tenant,
+    orderId,
+    user: await issueSession(db, tenant, buyer),
+    admin: await issueSession(db, tenant, staff),
+  };
+}
+it('工单消息按租户与订单归属隔离，并发补发只扣一次，原卡永久隔离', async () => {
+  const { tenant, orderId, user, admin } = await fixture(7);
+  const other = await fixture(0);
+  const initial = { orderId, revision: 0, action: 'message', body: '无法使用' };
+  expect((await request(user, initial)).status).toBe(200);
+  expect((await request(other.admin, initial)).status).toBe(404);
+  expect((await request(user, { orderId, action: 'replace', revision: 1 })).status).toBe(403);
+  expect((await request(admin, { ...initial, revision: 1, body: '核对中' })).status).toBe(200);
+  const replace = { orderId, action: 'replace', revision: 2 };
+  const responses = await Promise.all([request(admin, replace), request(admin, replace)]);
+  expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
+  expect(await balance(db, tenant, 'warranty_cost')).toBe(-50n);
+  const rows = await db.execute(
+    sql`SELECT fingerprint,order_id,original_order_id FROM stock_cards WHERE tenant=${tenant} ORDER BY id`
+  );
+  expect([...rows]).toEqual([
+    { fingerprint: 'old', order_id: null, original_order_id: orderId },
+    { fingerprint: 'new', order_id: orderId, original_order_id: null },
+  ]);
+  await expect(
+    db.execute(
+      sql`UPDATE stock_cards SET corrupted_at=NULL, original_order_id=NULL WHERE tenant=${tenant} AND fingerprint='old'`
+    )
+  ).rejects.toThrow();
+  const tickets = (await (await request(user)).json()) as { messages: { action: string }[] }[];
+  expect(tickets[0].messages).toHaveLength(3);
+  expect(tickets[0].messages[2].action).toBe('replace');
+  expect((await request(user, { ...initial, revision: 3 })).status).toBe(200);
+  expect((await request(admin, { ...replace, revision: 4 })).status).toBe(409);
+  expect((await request(user, { orderId, action: 'close', revision: 4 })).status).toBe(200);
+  expect((await request(other.user, { ...initial, orderId: other.orderId })).status).toBe(200);
+  expect((await request(other.admin, { ...replace, orderId: other.orderId, revision: 1 })).status).toBe(403);
+});

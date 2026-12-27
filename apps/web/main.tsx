@@ -1,10 +1,24 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ArrowRight, Copy, Globe, Layers, RefreshCw, Ticket } from 'lucide-react';
+import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query';
+import { Copy, Globe, Layers, RefreshCw, Ticket } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { z } from 'zod';
 import { formatCny } from '../../packages/money';
+import { Access, Account, ok, usePerson } from './auth';
+import { post } from './fields';
+import { Finance } from './finance';
+import { Group } from './Group';
 import initial from './i18n/zh-CN';
-import { type Action, issue, useShop } from './shop';
+import { Card, Manage, Redeem } from './manage';
+import { History } from './orders';
+import { Pricing } from './Pricing';
+import { FilterOffers, useStorefront } from './PublicShop';
+import { Reseller } from './Reseller';
+import { Sites } from './Sites';
+import { Support } from './Support';
+import { type Action, api, issue, pendingOrder, useShop } from './shop';
+import { Topup } from './Topup';
+import { Upstream } from './Upstream';
 import './style.css';
 
 const languages = { 'zh-CN': '简体中文', 'zh-TW': '繁體中文', en: 'English', ja: '日本語', ko: '한국어' };
@@ -19,16 +33,29 @@ const loaders: Record<string, () => Promise<{ default: Text }>> = {
 const price = (cents: string) => `¥${formatCny(BigInt(cents))}`;
 
 function App() {
-  const [lang, setLang] = useState('zh-CN');
+  const [lang, setLang] = useState(() => {
+    const last = localStorage.getItem('accthub.lang');
+    return last && Object.hasOwn(loaders, last) ? last : 'zh-CN';
+  });
   const [t, setText] = useState(initial);
-  const [session, setSession] = useState('');
+  const [session, setSession] = useState(() => sessionStorage.getItem('accthub.session') ?? '');
+  const [generation, setGeneration] = useState(0);
+  const [changed, setChanged] = useState(false);
+  function enter(token: string, password = false) {
+    if (token) sessionStorage.setItem('accthub.session', token);
+    else sessionStorage.removeItem('accthub.session');
+    setChanged(password);
+    setSession(token);
+    setGeneration((n) => n + 1);
+  }
   useEffect(() => {
     let active = true;
     loaders[lang]().then(({ default: words }) => {
       if (active) {
         setText(words);
+        localStorage.setItem('accthub.lang', lang);
         document.documentElement.lang = lang;
-        document.title = `AcctHub · ${words.heading}`;
+        document.title = `AcctHub · ${words.market}`;
       }
     });
     return () => {
@@ -36,12 +63,82 @@ function App() {
     };
   }, [lang]);
   return (
+    <Session
+      key={generation}
+      t={t}
+      lang={lang}
+      setLang={setLang}
+      session={session}
+      changed={changed}
+      enter={enter}
+    />
+  );
+}
+type SessionProps = {
+  t: Text;
+  lang: string;
+  setLang: (value: string) => void;
+  session: string;
+  changed: boolean;
+  enter: (token: string, changed?: boolean) => void;
+};
+function Session(props: SessionProps) {
+  const [client] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: { retry: false, networkMode: 'always' },
+          mutations: { retry: false, networkMode: 'always', gcTime: 0 },
+        },
+      })
+  );
+  useEffect(() => () => client.clear(), [client]);
+  return (
+    <QueryClientProvider client={client}>
+      <Shell {...props} />
+    </QueryClientProvider>
+  );
+}
+
+function Shell({ t, lang, setLang, session, changed, enter }: SessionProps) {
+  const [tab, setTab] = useState<'store' | 'manage' | 'finance' | 'agent' | 'support' | 'account'>('store');
+  const me = usePerson(session);
+  const user = me.data;
+  const logout = useMutation({
+    mutationFn: () => api(ok, session, '/auth/logout', { method: 'POST' }),
+    onSuccess: () => enter(''),
+    onError: (error) => {
+      if (issue(error) === 'UNAUTHORIZED') enter('');
+    },
+  });
+  const lost = me.error && issue(me.error) === 'UNAUTHORIZED';
+  return (
     <>
       <header>
         <b>
           <Layers />
           AcctHub
         </b>
+        {user && !me.error && (
+          <nav>
+            {(['store', 'finance', 'manage', 'agent', 'support', 'account'] as const)
+              .filter(
+                (key) =>
+                  (key !== 'manage' || user.role === 'admin') && (key !== 'agent' || user.role === 'agent')
+              )
+              .map((key) => (
+                <button
+                  type="button"
+                  key={key}
+                  aria-pressed={tab === key}
+                  id={`nav-${key}`}
+                  onClick={() => setTab(key)}
+                >
+                  {t[key]}
+                </button>
+              ))}
+          </nav>
+        )}
         <div>
           <Globe size={16} />
           <select aria-label={t.language} value={lang} onChange={(e) => setLang(e.target.value)}>
@@ -52,51 +149,69 @@ function App() {
             ))}
           </select>
           {session && (
-            <button type="button" className="plain" onClick={() => setSession('')}>
+            <button
+              type="button"
+              className="plain"
+              id="logout"
+              disabled={logout.isPending}
+              onClick={() => (lost ? enter('') : logout.mutate())}
+            >
               {t.exit}
             </button>
           )}
         </div>
       </header>
-      {session ? (
-        <Session session={session} t={t} />
-      ) : (
-        <main className="login">
-          <section className="cover">
-            <Ticket size={42} />
-            <h1>{t.heading}</h1>
-            <p>{t.intro}</p>
-          </section>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setSession(String(new FormData(e.currentTarget).get('token')).trim());
-            }}
-          >
-            <label htmlFor="token">{t.token}</label>
-            <input id="token" name="token" type="password" required pattern=".*\S.*" autoComplete="off" />
-            <small>{t.note}</small>
-            <button type="submit">
-              {t.enter}
-              <ArrowRight size={17} />
-            </button>
-          </form>
+      {logout.error && <main role="alert">{t[issue(logout.error)]}</main>}
+      {!session ? (
+        <Access lang={lang} t={t} enter={enter} changed={changed} />
+      ) : me.error ? (
+        <main>
+          <p role="alert">{t[issue(me.error)]}</p>
+          <button type="button" onClick={() => me.refetch()}>
+            {t.retry}
+          </button>
         </main>
+      ) : !user ? (
+        <main>{t.busy}</main>
+      ) : (
+        <>
+          <div hidden={tab !== 'store'}>
+            <Shop
+              email={user.email}
+              slug={user.slug}
+              admin={user.role === 'admin'}
+              t={t}
+              session={session}
+              lang={lang}
+              active={tab === 'store'}
+            />
+          </div>
+          {tab === 'finance' && <Finance session={session} user={user} t={t} lang={lang} />}
+          {tab === 'manage' && user.role === 'admin' && (
+            <>
+              <Manage session={session} t={t} />
+              <main>
+                <Sites t={t} session={session} lang={lang} />
+                <Pricing t={t} session={session} admin lang={lang} />
+                <Group t={t} session={session} admin lang={lang} />
+                <Upstream t={t} session={session} lang={lang} />
+              </main>
+            </>
+          )}
+          {tab === 'agent' && user.role === 'agent' && (
+            <main>
+              <Reseller t={t} session={session} lang={lang} />
+            </main>
+          )}
+          {tab === 'support' && <Support user={user} t={t} session={session} lang={lang} />}
+          {tab === 'account' && (
+            <Account lang={lang} user={user} session={session} t={t} changed={() => enter('', true)} />
+          )}
+        </>
       )}
     </>
   );
 }
-
-function Session(props: { session: string; t: Text }) {
-  const [client] = useState(() => new QueryClient());
-  useEffect(() => () => client.clear(), [client]);
-  return (
-    <QueryClientProvider client={client}>
-      <Shop {...props} />
-    </QueryClientProvider>
-  );
-}
-
 function License({ id, t }: { id: string; t: Text }) {
   const [status, setStatus] = useState<'copy' | 'copied' | 'manual'>('copy');
   return (
@@ -118,32 +233,83 @@ function License({ id, t }: { id: string; t: Text }) {
   );
 }
 
-function Shop({ session, t }: { session: string; t: Text }) {
-  const { store, action } = useShop(session);
-  const [cmd, setCmd] = useState<Action>();
+function Shop({
+  email,
+  slug,
+  admin,
+  session,
+  t,
+  lang,
+  active,
+}: {
+  email: string;
+  slug: string;
+  admin: boolean;
+  session: string;
+  t: Text;
+  lang: string;
+  active: boolean;
+}) {
+  const pendingKey = JSON.stringify(['accthub.purchase', slug, email]);
+  const { store, action, refresh } = useShop(session, pendingKey);
+  const site = useStorefront(slug);
+  const [cmd, setCmd] = useState<Action | undefined>(() => pendingOrder(pendingKey));
+  const [latest, setLatest] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const { data } = store;
-  const unknown = action.error && issue(action.error) === 'INTERNAL';
+  const unknown =
+    !action.isPending &&
+    ((cmd?.kind === 'buy' && Boolean(pendingOrder(pendingKey))) ||
+      (action.error && issue(action.error) === 'INTERNAL'));
   const blocked = Boolean(unknown || action.isPending);
+  const [coupon, setCoupon] = useState(cmd?.kind === 'buy' ? (cmd.coupon ?? '') : '');
+  const check = useMutation({
+    mutationFn: (input: { sku: string; coupon: string }) =>
+      api(z.object({ price: z.string().regex(/^[0-9]{1,18}$/) }), session, '/quote', post(input)),
+  });
+  const applied =
+    cmd?.kind === 'buy' && cmd.coupon
+      ? cmd.expectedCents
+      : check.data && check.variables?.coupon === coupon.trim() && check.variables?.sku === cmd?.item.sku
+        ? check.data.price
+        : null;
+  const needsQuote = cmd?.kind === 'buy' && Boolean(coupon.trim()) && !applied;
   function ask(next: Action) {
+    setCoupon('');
+    check.reset();
     action.reset();
     setCmd(next);
     dialog.current?.showModal();
   }
   function submit() {
-    if (!cmd || action.isPending) return;
-    action.mutate(cmd, {
-      onSuccess: () => dialog.current?.close(),
-      onError: (e) => {
-        if (issue(e) !== 'INTERNAL') dialog.current?.close();
-      },
-    });
+    if (!cmd || action.isPending || needsQuote) return;
+    action.mutate(
+      cmd.kind === 'buy' && applied ? { ...cmd, coupon: coupon.trim(), expectedCents: applied } : cmd,
+      {
+        onSuccess: (order) => {
+          if (cmd.kind === 'buy') setLatest(order.id);
+          dialog.current?.close();
+          document.getElementById('order-search')?.scrollIntoView({ block: 'center' });
+        },
+        onError: (e) => {
+          if (issue(e) !== 'INTERNAL') dialog.current?.close();
+        },
+      }
+    );
   }
   return (
     <main>
       <div className="between">
-        <h1>{t.heading}</h1>
-        <button type="button" className="plain" disabled={store.isFetching} onClick={() => store.refetch()}>
+        <h1 style={{ overflowWrap: 'anywhere' }}>{site.data?.brand || t.market}</h1>
+        <button
+          type="button"
+          className="plain"
+          disabled={store.isFetching}
+          onClick={() => {
+            refresh();
+            site.refetch();
+          }}
+        >
           <RefreshCw size={15} />
           {t.refresh}
         </button>
@@ -164,65 +330,86 @@ function Shop({ session, t }: { session: string; t: Text }) {
           <section className="cover">
             <span>{t.wallet}</span>
             <strong>{price(data.balance)}</strong>
-            <p>{t.intro}</p>
-          </section>
-          <h2>{t.offers}</h2>
-          <section className="grid">
-            {!data.offers.length && t.empty}
-            {data.offers.map((item) => (
-              <article key={item.sku}>
-                <Ticket />
-                <h3>{item.title}</h3>
-                <small>
-                  {t.stock} · {item.available}
-                </small>
-                <div className="between">
-                  <b>{price(item.price)}</b>
-                  <button
-                    type="button"
-                    disabled={blocked || item.available <= 0}
-                    onClick={() => ask({ kind: 'buy', item, requestId: crypto.randomUUID() })}
-                  >
-                    {item.available ? t.buy : t.SOLD_OUT}
-                  </button>
-                </div>
-              </article>
-            ))}
-          </section>
-          <h2>{t.orders}</h2>
-          {action.data && (
-            <p role="status">
-              {action.data.title} · {t[action.data.state]}
+            <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              {site.data?.announcement || t.marketIntro}
             </p>
+          </section>
+          <Redeem t={t} session={session} />
+          <Topup t={t} session={session} lang={lang} />
+          {!admin && active && (
+            <>
+              <Pricing t={t} session={session} admin={false} lang={lang} />
+              <Group t={t} session={session} admin={false} lang={lang} />
+            </>
           )}
-          {!data.orders.length && <small>{t.empty}</small>}
-          {data.orders.map((item) => (
-            <article key={item.id} className="between order">
-              <div>
-                <b>{item.title}</b>
-                <small>
-                  {price(item.price)} · {t[item.state]}
-                </small>
-                <code>{item.id}</code>
-              </div>
-              {item.state === 'claimed' && <License id={item.id} t={t} />}
-              {item.state === 'reserved' && (
-                <div className="buttons">
-                  <button
-                    type="button"
-                    className="plain"
-                    disabled={blocked}
-                    onClick={() => ask({ kind: 'refund', item })}
-                  >
-                    {t.refund}
-                  </button>
-                  <button type="button" disabled={blocked} onClick={() => ask({ kind: 'claim', item })}>
-                    {t.claim}
-                  </button>
+          <h2>{t.offers}</h2>
+          <FilterOffers items={data.offers} t={t}>
+            {(items) => (
+              <section className="grid">
+                {items.map((item) => (
+                  <article key={item.sku}>
+                    <Ticket />
+                    <h3>{item.title}</h3>
+                    {item.category && <small>{item.category}</small>}
+                    {item.description && (
+                      <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.description}</p>
+                    )}
+                    <small>
+                      {t[item.kind]} · {t.stock} · {item.available}
+                    </small>
+                    <div className="between">
+                      <b>{price(item.price)}</b>
+                      <button
+                        type="button"
+                        disabled={blocked || item.available <= 0}
+                        onClick={() => ask({ kind: 'buy', item, requestId: crypto.randomUUID() })}
+                      >
+                        {item.available ? t.buy : t.SOLD_OUT}
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </section>
+            )}
+          </FilterOffers>
+          <h2>{t.orders}</h2>
+          <History t={t} session={session} key={latest}>
+            {(item) => (
+              <article key={item.id} className="between order">
+                <div>
+                  <b>{item.title}</b>
+                  <small>
+                    {price(item.price)} · {item.group_id && t.groups} {t[item.state]}
+                  </small>
+                  <code>{item.id}</code>
                 </div>
-              )}
-            </article>
-          ))}
+                {active &&
+                  item.state === 'claimed' &&
+                  (item.kind === 'card' ? (
+                    <Card session={session} t={t} id={item.id} />
+                  ) : (
+                    <License id={item.id} t={t} />
+                  ))}
+                {item.state === 'reserved' && (
+                  <div className="buttons">
+                    {!item.group_id && (
+                      <button
+                        type="button"
+                        className="plain"
+                        disabled={blocked}
+                        onClick={() => ask({ kind: 'refund', item })}
+                      >
+                        {t.refund}
+                      </button>
+                    )}
+                    <button type="button" disabled={blocked} onClick={() => ask({ kind: 'claim', item })}>
+                      {item.kind === 'card' ? t.claimCard : t.claim}
+                    </button>
+                  </div>
+                )}
+              </article>
+            )}
+          </History>
         </>
       )}
       <dialog
@@ -235,11 +422,56 @@ function Shop({ session, t }: { session: string; t: Text }) {
         {cmd && (
           <>
             <h2 id="confirm">
-              {t[cmd.kind]} · {cmd.item.title}
+              {cmd.kind === 'claim' && cmd.item.kind === 'card' ? t.claimCard : t[cmd.kind]} ·{' '}
+              {cmd.item.title}
             </h2>
-            <b>{price(cmd.item.price)}</b>
+            {cmd.kind === 'buy' ? (
+              <>
+                <form
+                  className="inline"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!blocked && coupon.trim()) check.mutate({ sku: cmd.item.sku, coupon: coupon.trim() });
+                  }}
+                >
+                  <input
+                    name="coupon"
+                    value={coupon}
+                    disabled={blocked || check.isPending}
+                    aria-label={t.coupon}
+                    placeholder={t.couponHint}
+                    maxLength={32}
+                    onChange={(e) => {
+                      setCoupon(e.target.value);
+                      check.reset();
+                    }}
+                  />
+                  <button
+                    id="coupon-apply"
+                    type="submit"
+                    className="plain"
+                    disabled={!coupon.trim() || check.isPending || blocked}
+                  >
+                    {t.apply}
+                  </button>
+                </form>
+                {check.error && <p role="alert">{t[issue(check.error)]}</p>}
+                <b>
+                  {t.totalDue} {applied && !cmd.coupon && <del>{price(cmd.item.price)}</del>}{' '}
+                  {price(applied ?? cmd.item.price)}
+                </b>
+              </>
+            ) : (
+              <b>{price(cmd.item.price)}</b>
+            )}
             <p>
-              {cmd.kind === 'buy' ? t.confirmBuy : cmd.kind === 'claim' ? t.confirmClaim : t.confirmRefund}
+              {cmd.kind === 'buy'
+                ? t.purchaseNote
+                : cmd.kind === 'claim'
+                  ? cmd.item.kind === 'card'
+                    ? t.cardNote
+                    : t.confirmClaim
+                  : t.confirmRefund}
             </p>
             {unknown && <p role="alert">{t.unknown}</p>}
             <div className="buttons">
@@ -251,8 +483,14 @@ function Shop({ session, t }: { session: string; t: Text }) {
               >
                 {t.cancel}
               </button>
-              <button type="button" disabled={action.isPending} onClick={submit}>
-                {action.isPending ? t.busy : unknown ? t.retry : t[cmd.kind]}
+              <button type="button" disabled={action.isPending || needsQuote} onClick={submit}>
+                {action.isPending
+                  ? t.busy
+                  : unknown
+                    ? t.retry
+                    : cmd.kind === 'claim' && cmd.item.kind === 'card'
+                      ? t.claimCard
+                      : t[cmd.kind]}
               </button>
             </div>
           </>
