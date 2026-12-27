@@ -27,6 +27,32 @@ export async function checkPurchases(db: PostgresJsDatabase, tenant: string) {
  ORDER BY event`);
 }
 
+// 完全依据订单快照独立复算最大余数分配，含平台留存及同余时的稳定排序。
+// 使用 numeric 乘法和整数商，避免大额乘基点溢出或在除法时提前四舍五入。
+const allocationCheck = (tenant: string) => sql`
+  WITH snapshot AS (
+    SELECT c.purchase,c.beneficiary,p.buyer,c.depth,c.bps,c.cents,
+      greatest(p.price-p.promo_cents-p.cost,0)::numeric AS margin
+    FROM commission_plan c JOIN purchases p ON c.tenant=p.tenant AND c.purchase=p.id
+    WHERE c.tenant=${tenant}
+  ), shares AS (
+    SELECT purchase,beneficiary::text AS recipient,margin,cents,margin*bps AS numerator FROM snapshot
+    UNION ALL
+    SELECT purchase,'platform',margin,NULL::bigint,margin*greatest(10000-sum(bps),0)
+      FROM snapshot GROUP BY purchase,margin
+  ), ranked AS (
+    SELECT purchase,recipient,cents,div(numerator,10000) AS base,
+      margin-sum(div(numerator,10000)) OVER (PARTITION BY purchase) AS extra,
+      row_number() OVER (PARTITION BY purchase ORDER BY mod(numerator,10000) DESC,recipient COLLATE "C") AS priority
+    FROM shares
+  )
+  SELECT purchase FROM ranked WHERE recipient<>'platform'
+    AND cents<>base+CASE WHEN priority<=extra THEN 1 ELSE 0 END
+  UNION
+  SELECT purchase FROM snapshot GROUP BY purchase
+    HAVING sum(bps)>10000 OR max(depth)<>count(*) OR bool_or(beneficiary=buyer)
+`;
+
 async function checkFinance(db: PostgresJsDatabase, tenant: string) {
   return db.execute(sql`
   WITH expected AS (
@@ -125,11 +151,22 @@ async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     ) stock WHERE delta<>0
   ), actual AS (
     SELECT event,debit,credit,cents FROM ledger_entries WHERE tenant=${tenant}
-    AND split_part(event,':',1) IN ('commission','withdraw','reject','paid','voucher','warranty','topup','reversal','clawback','offset','upstream','restock','stock','alipay','epay','usdt','return_hold','return_paid','return_release','adjust','tier_fee','tier_reward','promo_reward','promo_revoke','promo_reverse','alipay_hold','alipay_paid','alipay_release','epay_hold','epay_paid','epay_release','usdt_hold','usdt_paid','usdt_release')
+    AND split_part(event,':',1) NOT IN ('reserve','sale','cost','refund','promo_spend','promo_refund')
+    AND (split_part(event,':',1) IN ('commission','withdraw','reject','paid','voucher','warranty','topup','reversal','clawback','offset','upstream','restock','stock','alipay','epay','usdt','return_hold','return_paid','return_release','adjust','tier_fee','tier_reward','promo_reward','promo_revoke','promo_reverse','alipay_hold','alipay_paid','alipay_release','epay_hold','epay_paid','epay_release','usdt_hold','usdt_paid','usdt_release')
+    OR ARRAY[debit,credit] && ARRAY['unearned','sales','cost_of_sales','commission','payout_pending',
+      'tier_income','voucher_expense','promo_expense','warranty_cost','wallet_adjustments','upstream_wallet',
+      'stripe_clearance','epay_clearance','alipay_clearance','usdt_clearance','stripe_refund_pending',
+      'epay_refund_pending','alipay_refund_pending','usdt_refund_pending']
+    OR split_part(debit,':',1) IN ('receivable','promo') OR split_part(credit,':',1) IN ('receivable','promo'))
   )
   SELECT event FROM expected FULL JOIN actual USING(event)
   WHERE (expected.debit,expected.credit,expected.cents)
     IS DISTINCT FROM (actual.debit,actual.credit,actual.cents)
+  UNION ALL
+  SELECT 'commission_invalid:'||purchase FROM (${allocationCheck(tenant)}) invalid
+  UNION ALL
+  SELECT 'invalid_reversal:'||r.order_id FROM order_reversals r JOIN purchases p
+    ON p.tenant=r.tenant AND p.id=r.order_id WHERE r.tenant=${tenant} AND (p.state<>'claimed' OR p.buyer=r.actor)
   UNION ALL
   SELECT 'promo_invalid:'||a.order_id FROM credit_plans a JOIN credit_rates c USING(tenant,version)
     JOIN purchases p ON a.tenant=p.tenant AND a.order_id=p.id

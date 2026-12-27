@@ -60,6 +60,10 @@ export const provider = z.union([
   }),
 ]);
 export type Provider = z.infer<typeof provider>;
+// 仅 AcctHub 使用 UUID。其他协议的商品编号保留原始大小写。
+export function remoteProduct(protocol: Provider['protocol'], sku: string) {
+  return protocol === 'accthub' ? sku.toLowerCase() : sku;
+}
 type Wire = { status: number; data: unknown };
 type Intent = { remoteSku: string; remoteRequest: string; cents: string };
 const cents = z.string().regex(/^(0|[1-9]\d{0,18})$/);

@@ -55,7 +55,7 @@ export function installOidc(app: Hono<{ Variables: { actor: Actor } }>, db: Db) 
     if (!p || !cookie) return c.redirect('/?oidc=failed');
     const result = await callback(db, p, cookie, new URL(c.req.url), mappedSlug(c.req.url)).catch(() => null);
     if (!result) return c.redirect('/?oidc=failed');
-    if (result.ticket) setCookie(c, name, result.ticket, { ...flags, maxAge: 120 });
+    if ('ticket' in result) setCookie(c, name, result.ticket, { ...flags, maxAge: 120 });
     else deleteCookie(c, name, flags);
     return c.redirect(`/?oidc=${result.mode}&shop=${result.slug}`);
   });

@@ -72,11 +72,16 @@ it('模拟上游采购响应丢失，按原号并发查单只入库一次，密�
   expect(gateway).not.toHaveBeenCalled();
   expect(await (await request(token, '/products/supplier')).json()).toEqual([product]);
   const cmd = { sku, remoteSku, requestId: randomUUID(), source, cents: '30' };
-  expect(await (await request(token, '', cmd)).json()).toMatchObject({ state: 'unknown' });
+  expect(
+    await (await request(token, '', { ...cmd, remoteSku: remoteSku.toUpperCase() })).json()
+  ).toMatchObject({ state: 'unknown' });
+  // 暂停新交易期间，手动采购的同号重放和按号核对都应可用。
+  await db.execute(sql`UPDATE tenants SET paused=true WHERE tenant=${tenant}`);
   const recover = `/${cmd.requestId}/recover`;
   const results = await Promise.all([request(token, recover, {}), request(token, '', cmd)]);
   for (const response of results)
     expect(await response.json()).toEqual({ requestId: cmd.requestId, state: 'imported' });
+  await db.execute(sql`UPDATE tenants SET paused=false WHERE tenant=${tenant}`);
   expect(posts).toBe(1);
   expect(await balance(db, tenant, 'inventory')).toBe(-30n);
   expect(await balance(db, tenant, 'upstream_wallet')).toBe(30n);
@@ -110,10 +115,20 @@ it('模拟上游采购响应丢失，按原号并发查单只入库一次，密�
   );
   const target: string[] = [];
   let firstAvailable = false;
+  let held = false;
+  let resume: () => void = () => undefined;
+  const lastUnit = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
   vi.stubGlobal(
     'fetch',
     vi.fn(async (path: string, init: RequestInit) => {
       if (path.endsWith('/balance')) return Response.json({ currency: 'CNY', cents: '300' });
+      if (!held && path === `${backup}/api/reseller/v1/products`) {
+        held = true;
+        await lastUnit;
+        return Response.json({ products: [{ ...product, available: 0 }] });
+      }
       if (path.endsWith('/products'))
         return Response.json({
           products: [{ ...product, available: path.startsWith(backup) || firstAvailable ? 1 : 0 }],
@@ -133,7 +148,15 @@ it('模拟上游采购响应丢失，按原号并发查单只入库一次，密�
     })
   );
   const routed = { sku, requestId: randomUUID(), cents: '30' };
-  expect(await (await request(token, '/route', routed)).json()).toMatchObject({ state: 'unknown' });
+  // 一个请求仍在读目录时，另一请求买下最后一份，后返回的售罄快照不可覆盖原单。
+  const slow = request(token, '/route', routed);
+  try {
+    await vi.waitFor(() => expect(held).toBe(true));
+    expect(await (await request(token, '/route', routed)).json()).toMatchObject({ state: 'unknown' });
+  } finally {
+    resume();
+  }
+  expect(await (await slow).json()).toMatchObject({ state: 'imported' });
   firstAvailable = true;
   expect(await (await request(token, '/route', routed)).json()).toMatchObject({ state: 'imported' });
   expect(target).toEqual([`${backup}/api/reseller/v1/orders`]);

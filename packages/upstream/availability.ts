@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { budget } from './budget.ts';
 import { routes, sources } from './index.ts';
-import { funds, permitted, products } from './protocol.ts';
+import { funds, permitted, products, remoteProduct } from './protocol.ts';
 
 export async function availability(db: Db, tenant: string) {
   const providers = sources(tenant);
@@ -26,8 +26,9 @@ export async function availability(db: Db, tenant: string) {
       let units = 0n;
       for (const choice of choices) {
         if (choice.source !== source.id) continue;
-        const offer = items.find((i) => i.sku === choice.remoteSku && i.price === item.cost);
-        const key = `${source.origin}/${choice.remoteSku}`;
+        const remoteSku = remoteProduct(source.protocol, choice.remoteSku);
+        const offer = items.find((i) => i.sku === remoteSku && i.price === item.cost);
+        const key = `${source.origin}/${remoteSku}`;
         if (!offer || seen.has(key) || !permitted(source, choice.remoteSku, item.cost)) continue;
         seen.add(key);
         units += BigInt(offer.available);

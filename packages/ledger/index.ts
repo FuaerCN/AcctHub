@@ -10,7 +10,10 @@ export async function post(
   credit: string,
   cents: bigint
 ): Promise<void> {
-  if (typeof cents !== 'bigint' || cents <= 0n) throw new RangeError('凭证金额必须是正整数分');
+  if (typeof cents !== 'bigint' || cents <= 0n || BigInt.asIntN(64, cents) !== cents)
+    throw new RangeError('凭证金额必须为可冲正的正整数分');
+  if ([tenant, event, debit, credit].some((v) => !v.trim()) || debit === credit)
+    throw new RangeError('凭证标识和科目不能为空，借贷科目须不同');
   await tx.execute(sql`
     INSERT INTO ledger_entries (tenant, event, debit, credit, cents)
     VALUES (${tenant}, ${event}, ${debit}, ${credit}, ${cents.toString()}::bigint)

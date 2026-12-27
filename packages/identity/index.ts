@@ -4,7 +4,7 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
 import { cancelReset, notify } from '../mail/index.ts';
 import { bindReferral } from '../referrals/index.ts';
-import { authorize, disable, setup } from './security.ts';
+import { authorize, disable, lockSession, setup } from './security.ts';
 
 type Db = PostgresJsDatabase;
 type Subject = { tenant: string; buyer: string };
@@ -120,14 +120,16 @@ export async function authenticate(
   if (!(await verify(password, account?.password_hash)) || !account) return null;
   return db.transaction(async (tx) => {
     // 口令校验期间若发生改密，旧校验结果不能签发新会话。
-    const rows = await tx.execute(sql`SELECT 1 FROM accounts WHERE tenant=${account.tenant}
+    const [current] = await tx.execute<
+      Pick<Principal, 'role'>
+    >(sql`SELECT role FROM accounts WHERE tenant=${account.tenant}
    AND buyer=${account.buyer} AND not suspended AND password_hash=${account.password_hash} FOR UPDATE`);
-    if (!rows.length) return null;
+    if (!current) return null;
     const factor = await authorize(tx, account, input.code);
     if (factor === 'required') return { factorRequired: true };
     if (factor === 'invalid') return null;
     const token = await issueSession(tx, account.tenant, account.buyer);
-    return { token, role: account.role, email, slug };
+    return { token, role: current.role, email, slug };
   });
 }
 async function reauthenticate<T>(
@@ -140,10 +142,7 @@ async function reauthenticate<T>(
  WHERE tenant=${tenant} AND buyer=${buyer}`);
   if (!(await verify(current, row?.password_hash)) || !row) return null;
   return db.transaction(async (tx) => {
-    const rows = await tx.execute(sql`SELECT 1 FROM accounts JOIN sessions USING(tenant,buyer)
-     WHERE tenant=${tenant} AND buyer=${buyer} AND password_hash=${row.password_hash}
-     AND sessions.id=${session_id} AND expires_at>clock_timestamp() FOR UPDATE`);
-    if (!rows.length) return null;
+    if (!(await lockSession(tx, { tenant, buyer, session_id }, row.password_hash))) return null;
     return run(tx);
   });
 }

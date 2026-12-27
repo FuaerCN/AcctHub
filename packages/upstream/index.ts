@@ -16,6 +16,7 @@ import {
   permitted,
   products,
   provider,
+  remoteProduct,
   sourceId,
   transfer,
 } from './protocol.ts';
@@ -81,9 +82,14 @@ function config(tenant: string, id: string, origin?: string) {
   return source;
 }
 
-async function get(db: Db, tenant: string, id: string, lock = false) {
+async function findIntent(db: Db, tenant: string, id: string, lock = false): Promise<Intent | undefined> {
   const [row] = await db.execute<Intent>(sql`SELECT ${columns},remote_id FROM upstream_orders
  WHERE tenant=${tenant} AND request_id=${id} ${lock ? sql`FOR UPDATE` : sql``}`);
+  return row;
+}
+
+async function get(db: Db, tenant: string, id: string, lock = false) {
+  const row = await findIntent(db, tenant, id, lock);
   if (!row) throw new Conflict('NOT_FOUND');
   return row;
 }
@@ -95,20 +101,18 @@ export async function sourceOne(db: Db, actor: Actor, cmd: Pick<Input, 'sku' | '
   // 同一快照判断重放与预算，不能因已提交的原单占满预算而阻断核对。
   const prior = await db.transaction(
     async (tx) => {
-      const [existing] = await tx.execute<Intent>(
-        sql`select ${columns},remote_id from upstream_orders where tenant=${tenant} and request_id=${cmd.requestId}`
-      );
+      const existing = await findIntent(tx, tenant, cmd.requestId);
       if (!existing && BigInt((await budget(tx, tenant)).remaining) < BigInt(cmd.cents))
         throw new BudgetExceeded();
       return existing;
     },
     { isolationLevel: 'repeatable read', accessMode: 'read only' }
   );
-  if (prior) {
-    if (!prior.routed || prior.sku !== cmd.sku || prior.cents !== cmd.cents)
-      throw new Conflict('REQUEST_CHANGED');
-    return sync(db, tenant, prior, false);
+  function replay(row: Intent) {
+    if (!row.routed || row.sku !== cmd.sku || row.cents !== cmd.cents) throw new Conflict('REQUEST_CHANGED');
+    return sync(db, tenant, row, false);
   }
+  if (prior) return replay(prior);
   const choices = routes(tenant).find((r) => r.sku === cmd.sku)?.choices;
   if (!choices) throw new Conflict('NOT_FOUND');
   const candidates = await Promise.all(
@@ -116,7 +120,7 @@ export async function sourceOne(db: Db, actor: Actor, cmd: Pick<Input, 'sku' | '
       const supplier = config(tenant, item.source);
       const [list, amount] = await Promise.all([products(supplier), funds(supplier)]);
       if (!amount || BigInt(amount) < BigInt(cmd.cents)) return null;
-      const product = list?.find((p) => p.sku === item.remoteSku);
+      const product = list?.find((p) => p.sku === remoteProduct(supplier.protocol, item.remoteSku));
       return product &&
         permitted(supplier, item.remoteSku, cmd.cents) &&
         product.price === cmd.cents &&
@@ -126,61 +130,51 @@ export async function sourceOne(db: Db, actor: Actor, cmd: Pick<Input, 'sku' | '
     })
   );
   const selected = candidates.find((v) => v !== null);
-  if (!selected) throw new Conflict('SOLD_OUT');
+  if (!selected) {
+    // 查询期间同号请求可能已经购买最后一份，优先恢复已提交的意图。
+    const current = await findIntent(db, tenant, cmd.requestId);
+    if (current) return replay(current);
+    throw new Conflict('SOLD_OUT');
+  }
   return purchase(db, actor, { ...cmd, ...selected }, true);
 }
 
 export async function purchase(db: Db, actor: Actor, input: Input, routed = false) {
   const { tenant, buyer } = actor;
-  await assertCardKeys(db, tenant);
-  const source = config(tenant, input.source);
-  // 租户内先锁额度再写入意图。超额时整笔回滚，网络调用在提交后执行。
-  const created = await db.transaction(async (tx) => {
+  // 重放优先读取原单，避免再次触发交易开关、额度和商品校验。网络调用在事务外执行。
+  const { intent, first } = await db.transaction(async (tx) => {
     await lockBudget(tx, tenant);
-    if (!permitted(source, input.remoteSku, input.cents)) {
+    const prior = await findIntent(tx, tenant, input.requestId);
+    if (prior) {
       if (
-        (
-          await tx.execute(
-            sql`select 1 from upstream_orders where tenant=${tenant} and request_id=${input.requestId}`
-          )
-        ).length
+        prior.routed !== routed ||
+        prior.sku !== input.sku ||
+        prior.cents !== input.cents ||
+        (!routed &&
+          (prior.source !== input.source ||
+            remoteProduct(prior.protocol, prior.remoteSku) !==
+              remoteProduct(prior.protocol, input.remoteSku)))
       )
-        return [];
-      throw new Conflict('UNAVAILABLE');
+        throw new Conflict('REQUEST_CHANGED');
+      return { intent: prior, first: false };
     }
-    const inserted = await tx.execute(sql`
+    const source = config(tenant, input.source);
+    const remoteSku = remoteProduct(source.protocol, input.remoteSku);
+    if (!permitted(source, remoteSku, input.cents)) throw new Conflict('UNAVAILABLE');
+    await assertCardKeys(tx, tenant);
+    const [inserted] = await tx.execute<Intent>(sql`
  INSERT INTO upstream_orders (tenant,request_id,actor,source,origin,remote_sku,sku,cents,routed,protocol,mapping)
- SELECT tenant,${input.requestId},${buyer},${source.id},${source.origin},${input.remoteSku},sku,cost,${routed},${source.protocol},${fingerprint(source)}
+ SELECT tenant,${input.requestId},${buyer},${source.id},${source.origin},${remoteSku},sku,cost,${routed},${source.protocol},${fingerprint(source)}
  FROM offers WHERE tenant=${tenant} AND sku=${input.sku} AND kind='card' AND cost=${input.cents}
- ON CONFLICT DO NOTHING RETURNING request_id`);
-    if (inserted.length) {
-      const current = await budget(tx, tenant);
-      if (BigInt(current.spent) + BigInt(current.held) > BigInt(current.cents)) throw new BudgetExceeded();
-    }
-    return inserted;
+ ON CONFLICT DO NOTHING RETURNING ${columns},remote_id`);
+    if (!inserted) throw new Conflict('CONFLICT');
+    const current = await budget(tx, tenant);
+    if (BigInt(current.spent) + BigInt(current.held) > BigInt(current.cents)) throw new BudgetExceeded();
+    return { intent: inserted, first: true };
   });
-  if (
-    !created.length &&
-    !(
-      await db.execute(
-        sql`SELECT 1 FROM upstream_orders WHERE tenant=${tenant} AND request_id=${input.requestId}`
-      )
-    ).length
-  )
-    throw new Conflict('CONFLICT');
-  const intent = await get(db, tenant, input.requestId);
-  if (
-    intent.routed !== routed ||
-    (!routed &&
-      (intent.source !== input.source ||
-        intent.remoteSku !== input.remoteSku ||
-        intent.origin !== source.origin)) ||
-    intent.sku !== input.sku ||
-    intent.cents !== input.cents
-  )
-    throw new Conflict('REQUEST_CHANGED');
-  return sync(db, tenant, intent, created.length === 1);
+  return sync(db, tenant, intent, first);
 }
+
 export async function recover(db: Db, tenant: string, id: string) {
   return sync(db, tenant, await get(db, tenant, id), false);
 }
@@ -233,7 +227,7 @@ async function sync(db: Db, tenant: string, intent: Intent, first: boolean) {
       !parsed.success ||
       (source.protocol === 'accthub' && !z.uuid().safeParse(parsed.data.order.id).success) ||
       parsed.data.requestId !== remoteRequest ||
-      parsed.data.order.sku !== remoteSku ||
+      remoteProduct(source.protocol, parsed.data.order.sku) !== remoteProduct(source.protocol, remoteSku) ||
       parsed.data.order.price !== cents ||
       (row.remote_id !== null && row.remote_id !== parsed.data.order.id)
     )

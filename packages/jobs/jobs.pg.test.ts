@@ -44,6 +44,38 @@ it('租约超时禁止旧执行者提交，结果未知不再自动认领', asyn
   expect(await claim(db, tenant)).toBeUndefined();
 });
 
+it('完成和失败操作在等待行锁期间过期时，均不能提交旧代结果', async () => {
+  const tenant = randomUUID();
+  await enqueue(db, tenant, 'one', {});
+  await enqueue(db, tenant, 'two', {});
+  const one = await claim(db, tenant);
+  const two = await claim(db, tenant);
+  if (!one || !two) throw new Error('未领取两项任务');
+  await db.execute(sql`UPDATE jobs SET available_at=clock_timestamp()+interval '2 seconds'
+    WHERE tenant=${tenant}`);
+  let pending: Promise<boolean[]> | undefined;
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT 1 FROM jobs WHERE tenant=${tenant} FOR UPDATE`);
+    pending = Promise.all([complete(db, one), fail(db, two, 'INTERRUPTED', 'dead')]);
+    let locks = 0;
+    for (let attempt = 0; locks !== 2 && attempt < 50; attempt++) {
+      await tx.execute(sql`SELECT pg_sleep(0.02),pg_stat_clear_snapshot()`);
+      const [row] = await tx.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`);
+      locks = row.n;
+    }
+    expect(locks).toBe(2);
+    await tx.execute(sql`SELECT pg_sleep_until(max(available_at)) FROM jobs WHERE tenant=${tenant}`);
+  });
+  expect(await pending).toEqual([false, false]);
+  for (let i = 0; i < 2; i++) {
+    const job = await claim(db, tenant);
+    if (!job) throw new Error('未接管超时任务');
+    expect(job.generation).toBe(2);
+    expect(await complete(db, job)).toBe(true);
+  }
+});
+
 it('最早三十笔失败退避后仍可认领正常任务', async () => {
   const tenant = randomUUID();
   for (let i = 0; i < 30; i++) await enqueue(db, tenant, String(i), {});

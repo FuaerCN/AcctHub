@@ -37,10 +37,25 @@ export async function security(db: Db, { tenant, buyer, session_id }: Principal)
  FROM sessions WHERE tenant=${tenant} AND buyer=${buyer} AND expires_at>clock_timestamp() ORDER BY created_at DESC`);
   return { ...status, available: keysFor('mfa').size > 0, sessions };
 }
-export async function revoke(db: Db, { tenant, buyer, session_id }: Principal, id: string) {
-  const rows = await db.execute(sql`DELETE FROM sessions WHERE tenant=${tenant} AND buyer=${buyer}
+// 账号先于会话加锁。排队期间可能发生改密、停用或撤销，拿到两把锁后才检查时效。
+export async function lockSession(tx: Db, actor: Subject & { session_id: string }, expectedHash?: string) {
+  const { tenant, buyer, session_id } = actor;
+  const account = await tx.execute(sql`SELECT 1 FROM accounts WHERE tenant=${tenant} AND buyer=${buyer}
+    AND NOT suspended ${expectedHash === undefined ? sql`` : sql`AND password_hash=${expectedHash}`} FOR UPDATE`);
+  if (!account.length) return false;
+  const current = await tx.execute(sql`WITH locked AS MATERIALIZED (
+    SELECT expires_at FROM sessions WHERE tenant=${tenant} AND buyer=${buyer} AND id=${session_id} FOR UPDATE
+  ) SELECT 1 FROM locked WHERE expires_at>clock_timestamp()`);
+  return current.length === 1;
+}
+export async function revoke(db: Db, actor: Principal, id: string) {
+  const { tenant, buyer, session_id } = actor;
+  return db.transaction(async (tx) => {
+    if (!(await lockSession(tx, actor))) return false;
+    const rows = await tx.execute(sql`DELETE FROM sessions WHERE tenant=${tenant} AND buyer=${buyer}
  AND id=${id} AND id<>${session_id} RETURNING id`);
-  return rows.length === 1;
+    return rows.length === 1;
+  });
 }
 
 // 调用方已锁定账号，验证码消费与会话签发或敏感变更必须在同一事务内完成。
@@ -82,13 +97,13 @@ export async function setup(tx: Db, actor: Principal) {
   return { uri: generateURI({ issuer: `AcctHub-${slug}`, label: email, secret }) };
 }
 
-async function endOthers(tx: Db, { tenant, buyer, session_id }: Principal) {
+export async function endOthers(tx: Db, { tenant, buyer, session_id }: Principal) {
   await tx.execute(sql`DELETE FROM sessions WHERE tenant=${tenant} AND buyer=${buyer} AND id<>${session_id}`);
 }
 export async function confirm(db: Db, actor: Principal, code: string) {
   const { tenant, buyer, session_id } = actor;
   return db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT 1 FROM accounts WHERE tenant=${tenant} AND buyer=${buyer} FOR UPDATE`);
+    if (!(await lockSession(tx, actor))) return null;
     const [row] = await tx.execute<{
       sealed: string;
       key_version: number;

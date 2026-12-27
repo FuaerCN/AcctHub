@@ -68,3 +68,28 @@ it('两户相反一分差额均能检出，校验后回滚测试数据', async (
   ).rejects.toBe(rollback);
   expect(await reconcile(db, tenant)).toHaveLength(0);
 });
+
+it('边界金额无舍入，超出单笔范围提前拒绝，余额溢出时整张凭证回滚', async () => {
+  const tenant = randomUUID(),
+    wallet = `wallet:${randomUUID()}`;
+  const max = 9223372036854775807n;
+  await post(db, tenant, 'max', 'cash', wallet, max);
+  await expect(post(db, tenant, 'too-much', 'cash', wallet, max + 1n)).rejects.toThrow(RangeError);
+  await expect(post(db, tenant, 'blank', '\t', wallet, 1n)).rejects.toThrow(RangeError);
+  await expect(post(db, tenant, 'overflow', 'a-before-wallet', wallet, 1n)).rejects.toThrow();
+  expect(await balance(db, tenant, wallet)).toBe(max);
+  expect(await db.execute(sql`select event from ledger_entries where tenant=${tenant}`)).toEqual([
+    { event: 'max' },
+  ]);
+  expect(await reconcile(db, tenant)).toHaveLength(0);
+  await post(db, tenant, 'reverse', wallet, 'cash', max);
+  expect(await balance(db, tenant, wallet)).toBe(0n);
+  const rollback = new Error('回滚演练');
+  await expect(
+    db.transaction(async (tx) => {
+      await tx.execute(sql`delete from ledger_balances where tenant=${tenant} and account=${wallet}`);
+      expect(await reconcile(tx, tenant)).toEqual([{ account: wallet, expected: '0', actual: null }]);
+      throw rollback;
+    })
+  ).rejects.toBe(rollback);
+});

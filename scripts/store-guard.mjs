@@ -100,6 +100,25 @@ const rules = {
 };
 // 关键事实可由写入方读取，其他领域的读取依赖必须显式登记。
 const writers = {
+  purchases: ['packages/store'],
+  purchase_timeline: ['packages/jobs'],
+  jobs: ['packages/jobs'],
+  upstream_orders: ['packages/upstream'],
+  commission_plan: ['packages/finance'],
+  credit_plans: ['packages/finance'],
+  member_actions: ['packages/finance'],
+  order_reversals: ['packages/finance'],
+  topups: ['packages/payments'],
+  epay_topups: ['packages/epay'],
+  alipay_topups: ['packages/alipay'],
+  usdt_topups: ['packages/usdt'],
+  auth_limits: ['packages/identity'],
+  password_resets: ['packages/identity', 'packages/mail'],
+  sessions: ['packages/identity', 'packages/finance'],
+  recovery_codes: ['packages/identity'],
+  guest_codes: ['packages/identity'],
+  oidc_links: ['packages/oidc'],
+  oidc_flows: ['packages/oidc'],
   ledger_entries: ['packages/ledger'],
   ledger_balances: [],
   withdrawals: ['packages/finance'],
@@ -120,6 +139,33 @@ const writers = {
   stock_cards: ['packages/store', 'packages/support'],
 };
 const extraReaders = {
+  purchases: [
+    'packages/audit',
+    'packages/bundles',
+    'packages/finance',
+    'packages/group',
+    'packages/jobs',
+    'packages/operations',
+    'packages/reseller',
+    'packages/seats',
+    'packages/support',
+  ],
+  upstream_orders: ['packages/audit', 'packages/finance'],
+  commission_plan: ['packages/audit'],
+  member_actions: ['packages/audit'],
+  order_reversals: [
+    'packages/audit',
+    'packages/operations',
+    'packages/reseller',
+    'packages/seats',
+    'packages/store',
+    'packages/support',
+  ],
+  topups: ['packages/finance', 'packages/returns'],
+  epay_topups: ['packages/finance', 'packages/returns'],
+  alipay_topups: ['packages/finance', 'packages/returns'],
+  usdt_topups: ['packages/finance'],
+  sessions: ['packages/oidc'],
   ledger_entries: ['packages/finance', 'packages/referrals', 'packages/returns'],
   ledger_balances: ['packages/ledger', 'packages/referrals', 'packages/reseller', 'packages/store'],
   withdrawals: ['packages/audit'],
@@ -134,6 +180,11 @@ const extraReaders = {
   data_rotations: ['packages/audit'],
   stock_cards: ['packages/pricing', 'packages/sites'],
 };
+for (const [table, owners] of [...Object.entries(writers), ...Object.entries(extraReaders)]) {
+  if (!Object.hasOwn(writers, table) || owners.some((owner) => !Object.hasOwn(rules, owner))) {
+    throw new Error(`关键表归属配置无效 ${table}`);
+  }
+}
 const checked = new Set();
 function verifyGraph(owner, path = []) {
   if (checked.has(owner)) return;
@@ -168,10 +219,19 @@ for (const root of ['packages', 'apps']) {
       }
     }
     function visit(node) {
+      if (ts.isImportSpecifier(node) && node.propertyName?.text === 'sql' && node.name.text !== 'sql')
+        throw new Error(`业务 SQL 标签需统一命名为 sql ${path}`);
       if (ts.isPropertyAccessExpression(node) && ['sql.raw', 'sql.identifier'].includes(node.getText(source)))
         throw new Error(`业务 SQL 需要静态表名与参数绑定 ${path}`);
       if (ts.isTaggedTemplateExpression(node) && node.tag.getText(source) === 'sql') {
         const query = node.template.getText(source).replaceAll('"', '').toLowerCase();
+        // 表名和操作关键字留在同一模板内，便于逐分支核对归属。允许 IS DISTINCT FROM 绑定值。
+        if (
+          /\b(?:from|join|into|update|truncate(?:\s+table)?)\s+(?:only\s+)?\$\{/.test(
+            query.replace(/\bis\s+(?:not\s+)?distinct\s+from\b/g, '')
+          )
+        )
+          throw new Error(`业务 SQL 表名必须静态可见 ${path}`);
         for (const [, table] of query.matchAll(
           /\b(?:from|join)\s+(?:only\s+)?(?:public\.)?([a-z_][a-z0-9_]*)/g
         )) {

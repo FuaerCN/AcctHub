@@ -8,7 +8,8 @@ import { afterAll, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { installIdentity } from '../../apps/api/identity.ts';
 import type { Actor } from '../store/index.ts';
-import { createTenant, issueSession } from './index.ts';
+import { createTenant, issueSession, session } from './index.ts';
+import { confirm, revoke, setup } from './security.ts';
 
 const url = process.env.ACCT_TEST_URL;
 if (!url) throw new Error('缺少测试数据库');
@@ -29,6 +30,34 @@ function call(path: string, token?: string, data?: unknown, method = data ? 'POS
     body: data ? JSON.stringify(data) : undefined,
   });
 }
+
+it('两个设备同时互相撤销时仅一个操作生效，保留一个有效会话', async () => {
+  const { tenant, buyer } = await createTenant(db, randomUUID(), 'devices@ex.org', randomUUID());
+  const tokens = await Promise.all([issueSession(db, tenant, buyer), issueSession(db, tenant, buyer)]);
+  const [a, b] = await Promise.all(tokens.map((token) => session(db, token)));
+  if (!a || !b) throw new Error('缺少设备会话');
+  const result = await Promise.all([revoke(db, a, b.session_id), revoke(db, b, a.session_id)]);
+  expect(result.filter(Boolean)).toHaveLength(1);
+  expect((await Promise.all(tokens.map((token) => session(db, token)))).map(Boolean)).toEqual(result);
+});
+
+it('绑定发起后会话到期，不能确认验证器或撤销另一设备', async () => {
+  const { tenant, buyer } = await createTenant(db, randomUUID(), 'expired@ex.org', randomUUID());
+  const actor = await session(db, await issueSession(db, tenant, buyer));
+  const otherToken = await issueSession(db, tenant, buyer);
+  const other = await session(db, otherToken);
+  if (!actor || !other) throw new Error('缺少设备会话');
+  const started = await db.transaction((tx) => setup(tx, actor));
+  const secret = started && new URL(started.uri).searchParams.get('secret');
+  if (!secret) throw new Error('缺少绑定信息');
+  await db.execute(
+    sql`update sessions set expires_at=clock_timestamp()-interval '1 second' where id=${actor.session_id}`
+  );
+  expect(await confirm(db, actor, await generate({ secret }))).toBeNull();
+  expect(await revoke(db, actor, other.session_id)).toBe(false);
+  expect(await session(db, otherToken)).toEqual(other);
+  expect(await db.execute(sql`select 1 from recovery_codes where tenant=${tenant}`)).toHaveLength(0);
+});
 
 it('管理员验证器绑定、动态验证码和恢复码单次消费及会话管理', async () => {
   const slug = randomUUID(),

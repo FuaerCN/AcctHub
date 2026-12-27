@@ -7,6 +7,7 @@ import { Amount, amount, Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
 export function History({ t, session, children }: Props & { children: (row: Order) => ReactNode }) {
+  const [search, setSearch] = useState('');
   const [filter, setFilter] = useState({ q: '', page: 1 });
   const query = useQuery({
     queryKey: ['orders', filter],
@@ -26,14 +27,43 @@ export function History({ t, session, children }: Props & { children: (row: Orde
         className="inline"
         onSubmit={(e) => {
           e.preventDefault();
-          setFilter({ q: String(new FormData(e.currentTarget).get('q')).trim(), page: 1 });
+          const q = search.trim();
+          setSearch(q);
+          if (q === filter.q && filter.page === 1) query.refetch();
+          else setFilter({ q, page: 1 });
         }}
       >
-        <input name="q" type="search" placeholder={t.orderSearch} aria-label={t.orderSearch} maxLength={80} />
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.currentTarget.value)}
+          name="q"
+          type="search"
+          placeholder={t.orderSearch}
+          aria-label={t.orderSearch}
+          maxLength={80}
+        />
         <button type="submit">{t.search}</button>
+        {(filter.q || search) && (
+          <button
+            type="button"
+            className="plain"
+            id="clear-orders"
+            onClick={() => {
+              setSearch('');
+              setFilter({ q: '', page: 1 });
+            }}
+          >
+            {t.clearSearch}
+          </button>
+        )}
       </form>
       {query.error ? (
-        <p role="alert">{t[issue(query.error)]}</p>
+        <div role="alert">
+          {t[issue(query.error)]}
+          <button type="button" disabled={query.isFetching} onClick={() => query.refetch()}>
+            {t.retry}
+          </button>
+        </div>
       ) : !data ? (
         <p>{t.busy}</p>
       ) : data.orders.length ? (

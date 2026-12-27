@@ -45,14 +45,12 @@ export const coupon = z
   .trim()
   .toUpperCase()
   .regex(/^[A-Z0-9-]{4,32}$/);
+const positiveCents = cents.refine((value) => !value.startsWith('0'));
 export const command = z.strictObject({
   sku: uuid,
   requestId: uuid,
   coupon: coupon.optional(),
-  promoCents: z
-    .string()
-    .regex(/^[1-9]\d{0,18}$/)
-    .optional(),
-  expectedCents: z.string().regex(/^[1-9]\d{0,18}$/),
+  promoCents: positiveCents.optional(),
+  expectedCents: positiveCents,
 });
 export type BuyCommand = z.infer<typeof command>;

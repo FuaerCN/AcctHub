@@ -128,11 +128,11 @@ export function channelGateways() {
 }
 function scope(g: Source) {
   return g.provider === 'alipay'
-    ? sql`alipay_topups t WHERE t.app_id=${g.platform} AND t.seller_id=${g.payee}`
-    : sql`epay_topups t WHERE t.origin=${g.platform} AND t.pid=${g.payee}`;
+    ? sql`FROM alipay_topups t WHERE t.app_id=${g.platform} AND t.seller_id=${g.payee}`
+    : sql`FROM epay_topups t WHERE t.origin=${g.platform} AND t.pid=${g.payee}`;
 }
 function paid(g: Source) {
-  return sql`SELECT t.* FROM ${scope(g)} AND t.tenant=${g.tenant} AND t.merchant=${g.merchant} AND t.state='paid'`;
+  return sql`SELECT t.* ${scope(g)} AND t.tenant=${g.tenant} AND t.merchant=${g.merchant} AND t.state='paid'`;
 }
 export async function channelList(db: Db, all: Source[], id: string | null) {
   if (!all.length) return [];
@@ -188,7 +188,7 @@ export async function channelReturn(db: Db, all: Source[], actor: Actor, id: str
   const g = all.find((item) => item.tenant === actor.tenant);
   if (!g) throw new ReturnConflict();
   const [origin] = await db.execute<{ merchant: string }>(
-    sql`SELECT merchant FROM ${g.provider === 'alipay' ? sql`alipay_topups` : sql`epay_topups`} WHERE tenant=${actor.tenant} AND id=${id}`
+    sql`SELECT merchant ${g.provider === 'alipay' ? sql`FROM alipay_topups` : sql`FROM epay_topups`} WHERE tenant=${actor.tenant} AND id=${id}`
   );
   const source = all.find(
     (item) =>

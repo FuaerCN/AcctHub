@@ -8,8 +8,9 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { createApp } from '../apps/api/app.ts';
 import { requestWithdrawal } from '../packages/finance/index.ts';
+import { inspect } from '../packages/finance/reconcile.ts';
 import { processNext } from '../packages/jobs/timeline.ts';
-import { balance, post, reconcile } from '../packages/ledger/index.ts';
+import { balance } from '../packages/ledger/index.ts';
 import { drainMail } from '../packages/mail/index.ts';
 import { configureLimit } from '../packages/store/fulfillment.ts';
 import { fixture } from './store-fixture.ts';
@@ -71,6 +72,7 @@ async function languagesAt(page: Page, stage: 'login' | 'buy') {
         const modal = page.getByRole('dialog');
         await expect(modal).toHaveAccessibleName(`${buy} · ${title}`);
         await expect(modal).toContainText('12.90');
+        await expect(modal.locator('#wallet-estimate')).toContainText('37.10');
         await checkLayout(page, `${stage} ${lang} ${size.width}`);
         await modal.getByRole('button', { name: cancel, exact: true }).click();
         await expect(modal).toHaveCount(0);
@@ -94,7 +96,15 @@ try {
     const browser = await launches[project as keyof typeof launches]();
     try {
       console.log(`开始浏览器回归 ${project} ${browser.version()}`);
-      const { tenant, slug, email, password } = await fixture(db);
+      const { tenant, buyer, slug, email, password } = await fixture(db);
+      // 毛利 790 分按 6330 基点分配，只有领取后才应产生 500 分可提现佣金。
+      const beneficiary = crypto.randomUUID();
+      await db.execute(
+        sql`insert into accounts(tenant,buyer,email,password_hash,role) values(${tenant},${beneficiary},'agent@example.org','-','agent')`
+      );
+      await db.execute(
+        sql`insert into agent_relations(tenant,buyer,parent,bps) values(${tenant},${buyer},${beneficiary},6330)`
+      );
       const translations = Object.fromEntries(
         languages
           .filter(([lang]) => lang !== 'zh-CN')
@@ -162,6 +172,8 @@ try {
       await expect(page.getByRole('button', { name: '환불', exact: true })).toBeDisabled();
       await page.getByRole('alert').getByRole('button', { name: '다시 시도', exact: true }).click();
       await expect(page.getByRole('dialog')).toBeVisible();
+      await expect(page.locator('dialog input[name=coupon]')).toBeDisabled();
+      await expect(page.locator('#wallet-estimate')).toHaveCount(0);
       await page.getByRole('dialog').getByRole('button', { name: '다시 시도', exact: true }).click();
       await closed();
       expect(requests).toHaveLength(2);
@@ -169,26 +181,70 @@ try {
       await expect(page.getByRole('button', { name: '환불', exact: true })).toHaveCount(1);
       await expect(page.getByRole('button', { name: '환불', exact: true })).toBeEnabled();
       await page.setViewportSize(desktop);
-      for (const [lang, name] of [
-        ['ja', '返金'],
-        ['zh-TW', '購買'],
-        ['zh-CN', '领取授权'],
-      ]) {
-        await page.locator('header select').selectOption(lang);
-        await page.getByRole('button', { name, exact: true }).click();
-        await page.getByRole('dialog').getByRole('button', { name, exact: true }).click();
+      const finish = async (operation: 'refund' | 'claim', name: string, retry: string) => {
+        const button = page.getByRole('button', { name, exact: true });
+        const row = page.locator('.order').filter({ has: button });
+        const id = await row.getAttribute('data-order');
+        if (!id) throw new Error('缺少订单号');
+        const path = `**/api/orders/${id}/${operation}`;
+        const modal = page.getByRole('dialog');
+        await button.click();
+        await expect(modal.locator('#confirm-order-id')).toHaveText(id);
+        if (operation === 'refund') await expect(modal.locator('#wallet-estimate')).toContainText('50.00');
+        let success = false;
+        await page.route(path, async (route) => {
+          success = (await route.fetch()).ok();
+          await route.abort();
+        });
+        await modal.getByRole('button', { name, exact: true }).click();
+        await expect(modal.getByRole('alert')).toBeVisible();
+        expect(success).toBe(true);
+        await page.unroute(path);
+        await expect(modal.locator('#wallet-estimate')).toHaveCount(0);
+        await page.reload();
+        const banner = page.locator('#pending-order');
+        await expect(banner).toContainText(id);
+        await expect(banner).toContainText(name);
+        await banner.getByRole('button', { name: retry, exact: true }).click();
+        await expect(modal.locator('#confirm-order-id')).toHaveText(id);
+        const [replay] = await Promise.all([
+          page.waitForResponse(
+            (r) =>
+              new URL(r.url()).pathname === `/api/orders/${id}/${operation}` &&
+              r.request().method() === 'POST'
+          ),
+          modal.getByRole('button', { name: retry, exact: true }).click(),
+        ]);
+        expect(replay.ok()).toBe(true);
         await closed();
-      }
+        await expect(banner).toHaveCount(0);
+        return id;
+      };
+      await page.locator('header select').selectOption('ja');
+      const refunded = await finish('refund', '返金', '再試行');
+      expect(await balance(db, tenant, `wallet:${beneficiary}`)).toBe(0n);
+      await expect(page.locator('.order')).toContainText('返金済み');
+      await page.locator('header select').selectOption('zh-TW');
+      await page.getByRole('button', { name: '購買', exact: true }).click();
+      await page.getByRole('dialog').getByRole('button', { name: '購買', exact: true }).click();
+      await closed();
+      await page.locator('header select').selectOption('zh-CN');
+      const claimed = await finish('claim', '领取授权', '重试');
+      expect(claimed).not.toBe(refunded);
       await expect(page.getByText('复制授权编号')).toBeVisible();
+      const search = page.locator('#order-search');
+      await search.locator('input').fill(refunded);
+      await search.locator('button[type=submit]').click();
+      await expect(page.locator('.order')).toHaveCount(1);
+      await expect(page.locator('.order')).toContainText('已退款');
+      await page.locator('#clear-orders').click();
+      await expect(search.locator('input')).toHaveValue('');
+      await expect(page.locator('.order')).toHaveCount(2);
       await checkLayout(page, '桌面领取');
       await page.setViewportSize(mobile);
       await checkLayout(page, '移动领取');
       await page.reload();
-      const beneficiary = crypto.randomUUID();
-      await db.execute(
-        sql`insert into accounts(tenant,buyer,email,password_hash,role) values(${tenant},${beneficiary},'agent@example.org','-','agent')`
-      );
-      await post(db, tenant, 'seed', 'commission', `wallet:${beneficiary}`, 500n);
+      expect(await balance(db, tenant, `wallet:${beneficiary}`)).toBe(500n);
       await requestWithdrawal(db, { tenant, buyer: beneficiary }, crypto.randomUUID(), 500n);
       await page.click('#nav-finance');
       await page.getByText('财务期间与巡检', { exact: true }).click();
@@ -374,7 +430,9 @@ try {
       for (let i = 0; i < 6; i++) expect(await processNext(db, tenant)).toBe('done');
       expect(await balance(db, tenant, 'unearned')).toBe(0n);
       expect(await balance(db, tenant, 'sales')).toBe(1290n);
-      expect(await reconcile(db, tenant)).toHaveLength(0);
+      expect(
+        (await db.transaction((tx) => inspect(tx, tenant), { isolationLevel: 'repeatable read' })).count
+      ).toBe(0);
       console.log(`${project} 五语双视口、移动购买重试、桌面退款重购领取、时间线及对账通过`);
     } finally {
       await browser.close();

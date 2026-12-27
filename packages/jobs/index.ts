@@ -58,14 +58,20 @@ export async function claim(db: PostgresJsDatabase, tenant: string): Promise<Job
   return job;
 }
 
-function ownsLease(job: Job) {
-  return sql`tenant = ${job.tenant} AND job_key = ${job.key}
-    AND generation = ${job.generation} AND status = 'leased' AND available_at > clock_timestamp()`;
+// 先拿到行锁，再读取实际时间。等待锁的过程中租约可能已经过期。
+function lockedLease(job: Job) {
+  return sql`WITH lease AS MATERIALIZED (
+    SELECT tenant,job_key,available_at FROM jobs
+    WHERE tenant=${job.tenant} AND job_key=${job.key}
+      AND generation=${job.generation} AND status='leased' FOR UPDATE
+  )`;
 }
+const valid = sql`FROM lease WHERE j.tenant=lease.tenant AND j.job_key=lease.job_key
+  AND lease.available_at>clock_timestamp() RETURNING j.job_key`;
 
 export async function complete(db: PostgresJsDatabase, job: Job): Promise<boolean> {
   const rows = await db.execute(sql`
-    UPDATE jobs SET status = 'done', error_code = NULL WHERE ${ownsLease(job)} RETURNING job_key
+    ${lockedLease(job)} UPDATE jobs j SET status = 'done', error_code = NULL ${valid}
   `);
   return rows.length === 1;
 }
@@ -79,9 +85,9 @@ export async function fail(
 ): Promise<boolean> {
   const status = mode === 'retry' ? (job.generation >= maxAttempts ? 'dead' : 'ready') : mode;
   const rows = await db.execute(sql`
-    UPDATE jobs SET status = ${status}, error_code = ${code},
+    ${lockedLease(job)} UPDATE jobs j SET status = ${status}, error_code = ${code},
       available_at = clock_timestamp() + interval '5 seconds' * power(2, generation - 1)
-    WHERE ${ownsLease(job)} RETURNING job_key
+    ${valid}
   `);
   return rows.length === 1;
 }

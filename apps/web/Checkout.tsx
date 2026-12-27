@@ -1,18 +1,19 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Copy, RefreshCw, Ticket } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
-import { formatCny } from '../../packages/money';
+import { formatCny, MAX_CENTS } from '../../packages/money';
 import { Articles, StockAlert } from './Content';
 import { FxPrice } from './Fx';
 import { post, type Text } from './fields';
 import { Group } from './Group';
 import { Card, Redeem } from './manage';
+import { type Action, pendingOrder, snapshot } from './order-intent';
 import { History } from './orders';
 import { Pricing } from './Pricing';
 import { FilterOffers, useStorefront } from './PublicShop';
 import { Term } from './Seats';
-import { type Action, api, issue, pendingOrder, useShop } from './shop';
+import { api, issue, useShop } from './shop';
 import { Topup } from './Topup';
 import { Usdt } from './Usdt';
 
@@ -62,12 +63,21 @@ export default function Shop({
   const draftKey = JSON.stringify(['accthub.checkout', slug, email]);
   const [draft, setDraft] = useState(() => pendingOrder(draftKey));
   const [latest, setLatest] = useState('');
+  const [storageError, setStorageError] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  useEffect(() => {
+    if (!feedback) return;
+    const current =
+      feedback === 'orders-title' && action.data ? document.getElementById(`order-${action.data.id}`) : null;
+    (current ?? document.getElementById(feedback))?.focus();
+  }, [feedback, action.data]);
   const dialog = useRef<HTMLDialogElement>(null);
   const { data } = store;
-  const unknown =
+  const pending =
     !action.isPending &&
-    ((cmd?.kind === 'buy' && Boolean(pendingOrder(pendingKey))) ||
-      (action.error && issue(action.error) === 'INTERNAL'));
+    (pendingOrder(pendingKey) ??
+      (action.error && issue(action.error) === 'INTERNAL' ? action.variables : undefined));
+  const unknown = Boolean(pending);
   const blocked = Boolean(unknown || action.isPending);
   const [coupon, setCoupon] = useState(cmd?.kind === 'buy' ? (cmd.coupon ?? '') : '');
   const check = useMutation({
@@ -110,11 +120,22 @@ export default function Shop({
       ? gap(draft.expectedCents ?? draft.item.price) - BigInt(draft.promoCents ?? '0')
       : 0n;
   const shortfall = cmd?.kind === 'buy' && !unknown && !needsQuote && data ? gap(cash) : 0n;
+  const estimate =
+    data && !unknown && !action.isPending && !needsQuote && shortfall <= 0n && cmd && cmd.kind !== 'claim'
+      ? BigInt(data.balance) +
+        (cmd.kind === 'buy' ? -BigInt(cash) : BigInt(cmd.item.price) - BigInt(cmd.item.promoCents ?? '0'))
+      : null;
   function clearDraft() {
     setDraft(undefined);
-    sessionStorage.removeItem(draftKey);
+    try {
+      sessionStorage.removeItem(draftKey);
+    } catch {
+      setStorageError(true);
+    }
   }
   function ask(next: Action) {
+    setStorageError(false);
+    setFeedback('');
     setRedeem('');
     setCoupon(next.kind === 'buy' ? (next.coupon ?? '') : '');
     check.reset();
@@ -124,40 +145,51 @@ export default function Shop({
   }
   function submit() {
     if (!cmd || action.isPending || needsQuote) return;
+    const submitted =
+      pending ||
+      (cmd.kind === 'buy'
+        ? {
+            ...cmd,
+            promoCents,
+            coupon: coupon.trim().toUpperCase() || undefined,
+            expectedCents: due,
+          }
+        : cmd);
     if (cmd.kind === 'buy' && shortfall > 0n) {
-      sessionStorage.setItem(
-        draftKey,
-        JSON.stringify({
-          title: cmd.item.title,
-          kind: cmd.item.kind,
-          sku: cmd.item.sku,
-          expectedCents: applied ?? cmd.item.price,
-          coupon: applied ? coupon.trim().toUpperCase() : undefined,
-          promoCents,
-          requestId: cmd.requestId,
-        })
-      );
+      try {
+        sessionStorage.setItem(draftKey, snapshot(submitted).saved);
+      } catch {
+        setStorageError(true);
+        return;
+      }
       setDraft(pendingOrder(draftKey));
       dialog.current?.close();
       document.getElementById('funding')?.scrollIntoView({ block: 'center' });
       return;
     }
-    if (cmd.kind === 'buy' && draft?.kind === 'buy' && draft.requestId === cmd.requestId) clearDraft();
-    action.mutate(
-      cmd.kind === 'buy'
-        ? { ...cmd, promoCents, coupon: coupon.trim() || undefined, expectedCents: due }
-        : cmd,
-      {
-        onSuccess: (order) => {
-          if (cmd.kind === 'buy') setLatest(order.id);
-          dialog.current?.close();
-          document.getElementById('order-search')?.scrollIntoView({ block: 'center' });
-        },
-        onError: (e) => {
-          if (issue(e) !== 'INTERNAL') dialog.current?.close();
-        },
-      }
-    );
+    setCmd(submitted);
+    action.mutate(submitted, {
+      onSuccess: (order) => {
+        if (submitted.kind === 'buy') {
+          if (draft?.kind === 'buy' && draft.item.sku === submitted.item.sku) clearDraft();
+          setLatest(order.id);
+        }
+        dialog.current?.close();
+        setFeedback('orders-title');
+      },
+      onError: (error) => {
+        if (issue(error) === 'INTERNAL' || pendingOrder(pendingKey)) return;
+        if (
+          submitted.kind === 'buy' &&
+          draft?.kind === 'buy' &&
+          draft.requestId === submitted.requestId &&
+          issue(error) !== 'STORAGE'
+        )
+          clearDraft();
+        dialog.current?.close();
+        setFeedback('order-error');
+      },
+    });
   }
   return (
     <main>
@@ -176,17 +208,28 @@ export default function Shop({
           {t.refresh}
         </button>
       </div>
-      {unknown && (
-        <div role="alert" className="between">
-          {t.unknown}
+      {pending && (
+        <article id="pending-order" role="alert" className="between">
+          <div>
+            <b>
+              {pending.kind === 'claim' && pending.item.kind === 'card' ? t.claimCard : t[pending.kind]} ·{' '}
+              {pending.item.title}
+            </b>
+            {pending.kind !== 'buy' && <code>{pending.item.id}</code>}
+            {t.unknown}
+          </div>
           <button type="button" onClick={() => dialog.current?.showModal()}>
             {t.retry}
           </button>
-        </div>
+        </article>
       )}
       {store.isPending && <p>{t.busy}</p>}
       {store.error && <p role="alert">{t[issue(store.error)]}</p>}
-      {action.error && !unknown && <p role="alert">{t[issue(action.error)]}</p>}
+      {action.error && !unknown && (
+        <p id="order-error" tabIndex={-1} role="alert">
+          {t[issue(action.error)]}
+        </p>
+      )}
       {data && !store.error && (
         <>
           <section className="cover">
@@ -214,7 +257,12 @@ export default function Shop({
                     {t.shortfall} · {price(remainder.toString())}
                   </strong>
                 ) : (
-                  <button id="resume-buy" type="button" disabled={blocked} onClick={() => ask(draft)}>
+                  <button
+                    id="resume-buy"
+                    type="button"
+                    disabled={blocked || site.data?.paused}
+                    onClick={() => ask(draft)}
+                  >
                     {t.continueBuy}
                   </button>
                 )}
@@ -276,10 +324,23 @@ export default function Shop({
               </section>
             )}
           </FilterOffers>
-          <h2>{t.orders}</h2>
+          <h2 id="orders-title" tabIndex={-1}>
+            {t.orders}
+          </h2>
           <History t={t} session={session} key={latest}>
             {(item) => (
-              <article key={item.id} className="between order">
+              <article
+                key={item.id}
+                id={`order-${item.id}`}
+                tabIndex={-1}
+                className="between order"
+                data-order={item.id}
+                style={
+                  action.data?.id === item.id
+                    ? { borderColor: 'var(--blue)', scrollMarginBlock: '30vh' }
+                    : undefined
+                }
+              >
                 <div>
                   <b>{item.title}</b>
                   <small>
@@ -290,9 +351,12 @@ export default function Shop({
                       </>
                     )}{' '}
                     · {item.group_id && t.groups}{' '}
-                    {item.reviewPending && item.state === 'reserved' ? t.pending : t[item.state]}
+                    {item.reviewPending && item.state === 'reserved' ? t.reviewLabel : t[item.state]}
                   </small>
                   <code>{item.id}</code>
+                  {item.group_id && ['forming', 'reserved'].includes(item.state) && (
+                    <small>{t.groupHint}</small>
+                  )}
                 </div>
                 {active &&
                   item.state === 'claimed' &&
@@ -338,6 +402,12 @@ export default function Shop({
               {cmd.kind === 'claim' && cmd.item.kind === 'card' ? t.claimCard : t[cmd.kind]} ·{' '}
               {cmd.item.title}
             </h2>
+            {cmd.kind !== 'buy' && (
+              <div>
+                {t.orderNumber}
+                <code id="confirm-order-id">{cmd.item.id}</code>
+              </div>
+            )}
             {cmd.kind === 'buy' ? (
               <>
                 <form
@@ -364,7 +434,9 @@ export default function Shop({
                     id="coupon-apply"
                     type="submit"
                     className="plain"
-                    disabled={!coupon.trim() || check.isPending || blocked}
+                    disabled={
+                      !coupon.trim() || check.isPending || blocked || !!cmd.coupon || !!cmd.promoCents
+                    }
                   >
                     {t.apply}
                   </button>
@@ -393,6 +465,7 @@ export default function Shop({
               </>
             ) : (
               <b>
+                {cmd.kind === 'refund' && t.refundWallet}{' '}
                 {price((BigInt(cmd.item.price) - BigInt(cmd.item.promoCents ?? '0')).toString())}{' '}
                 {cmd.item.promoCents && cmd.item.promoCents !== '0' && (
                   <>
@@ -401,6 +474,12 @@ export default function Shop({
                 )}
               </b>
             )}
+            {estimate !== null && estimate >= 0n && estimate <= MAX_CENTS && (
+              <p id="wallet-estimate">
+                {t.afterBalance} · {price(estimate.toString())}
+              </p>
+            )}
+            {storageError && <p role="alert">{t.STORAGE}</p>}
             <p>
               {cmd.kind === 'buy'
                 ? t.purchaseNote
@@ -425,9 +504,15 @@ export default function Shop({
                 disabled={action.isPending}
                 onClick={() => dialog.current?.close()}
               >
-                {t.cancel}
+                {unknown ? t.hide : t.cancel}
               </button>
-              <button type="button" disabled={action.isPending || needsQuote} onClick={submit}>
+              <button
+                type="button"
+                disabled={
+                  action.isPending || needsQuote || (!unknown && cmd.kind === 'buy' && site.data?.paused)
+                }
+                onClick={submit}
+              >
                 {action.isPending
                   ? t.busy
                   : shortfall > 0n

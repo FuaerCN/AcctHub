@@ -4,7 +4,7 @@ import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import * as oidc from 'openid-client';
 import { z } from 'zod';
 import { issueSession, type SignedIn } from '../identity/index.ts';
-import { authorize } from '../identity/security.ts';
+import { authorize, endOthers, lockSession } from '../identity/security.ts';
 
 function digest(value: string) {
   return createHash('sha256').update(value).digest('hex');
@@ -86,11 +86,16 @@ export async function callback(db: Db, p: Provider, cookie: string, url: URL, bo
   const subject = await p.verify(url, flow);
   if (!subject || subject.length > 255) return null;
   if (flow.session_id) {
-    const rows = await db.execute(sql`INSERT INTO oidc_links(tenant,buyer,issuer,subject)
-   SELECT tenant,buyer,${p.issuer},${subject} FROM sessions JOIN tenants USING(tenant)
-   WHERE id=${flow.session_id} AND slug=${flow.slug} AND expires_at>clock_timestamp()
-   ON CONFLICT DO NOTHING RETURNING buyer`);
-    return rows.length ? { slug: flow.slug, mode: 'linked' } : null;
+    const session_id = flow.session_id;
+    return db.transaction(async (tx) => {
+      const [owner] = await tx.execute<{ tenant: string; buyer: string }>(sql`
+        SELECT tenant,buyer FROM sessions JOIN tenants USING(tenant)
+        WHERE id=${session_id} AND slug=${flow.slug}`);
+      if (!owner || !(await lockSession(tx, { ...owner, session_id }))) return null;
+      const rows = await tx.execute(sql`INSERT INTO oidc_links(tenant,buyer,issuer,subject)
+        VALUES(${owner.tenant},${owner.buyer},${p.issuer},${subject}) ON CONFLICT DO NOTHING RETURNING buyer`);
+      return rows.length ? { slug: flow.slug, mode: 'linked' } : null;
+    });
   }
   // 登录令牌不经跳转地址。只有原浏览器可在两分钟内完成 MFA 与登录。
   const ticket = oidc.randomState();
@@ -106,8 +111,14 @@ export async function complete(db: Db, p: Provider, ticket: string, bound: strin
    JOIN oidc_links l ON l.tenant=t.tenant AND l.issuer=f.issuer AND l.subject=f.subject
    JOIN accounts a ON a.tenant=l.tenant AND a.buyer=l.buyer
    WHERE not a.suspended AND f.digest=${digest(ticket)} AND f.expires_at>now() AND f.issuer=${p.issuer} AND f.client_id=${p.id}
-   FOR UPDATE OF f,a,l`);
+   FOR UPDATE OF f,a`);
     if (!user || (bound && bound !== user.slug)) return null;
+    // 与解绑保持账号在前、绑定记录在后的锁顺序，等待期间可能已解绑或超时。
+    const link = await tx.execute(sql`SELECT 1 FROM oidc_links l JOIN oidc_flows f
+      ON l.issuer=f.issuer AND l.subject=f.subject
+      WHERE f.digest=${digest(ticket)} AND f.expires_at>clock_timestamp()
+      AND l.tenant=${user.tenant} AND l.buyer=${user.buyer} FOR UPDATE OF l`);
+    if (!link.length) return null;
     const factor = await authorize(tx, user, code);
     if (factor === 'required') return { factorRequired: true };
     if (factor === 'invalid') return null;
@@ -123,13 +134,12 @@ export async function linked(db: Db, user: SignedIn) {
 }
 export async function unlink(db: Db, user: SignedIn) {
   return db.transaction(async (tx) => {
+    if (!(await lockSession(tx, user))) return false;
     const rows = await tx.execute(
       sql`DELETE FROM oidc_links WHERE tenant=${user.tenant} AND buyer=${user.buyer} RETURNING buyer`
     );
     if (!rows.length) return false;
-    await tx.execute(
-      sql`DELETE FROM sessions WHERE tenant=${user.tenant} AND buyer=${user.buyer} AND id<>${user.session_id}`
-    );
+    await endOthers(tx, user);
     return true;
   });
 }
