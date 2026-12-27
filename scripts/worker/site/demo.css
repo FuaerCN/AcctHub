@@ -1,0 +1,45 @@
+.demo-banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 5%;
+  background: #e6f4f2;
+  color: #16483d;
+  font-size: 14px;
+}
+.demo-login {
+  display: block;
+  max-width: 620px;
+  margin: 5vh auto;
+  padding: 0 18px;
+}
+.demo-login section {
+  padding: clamp(18px, 5vw, 40px);
+  background: white;
+  border: 1px solid #dbe6e3;
+  border-radius: 20px;
+}
+.demo-login small {
+  letter-spacing: 0.12em;
+  color: #126b54;
+}
+.demo-login button {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 18px;
+  margin: 12px 0;
+}
+.demo-login button span {
+  font-size: 13px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.demo-login p {
+  line-height: 1.6;
+}

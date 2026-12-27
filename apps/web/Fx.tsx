@@ -36,7 +36,8 @@ export function FxProvider({ lang, children }: { lang: string; children: ReactNo
       return data.status === 'ready' ? { ...data, until: start + data.remainingMs } : data;
     },
     retry: false,
-    refetchInterval: (q) => (q.state.data?.status === 'off' ? false : 30000),
+    refetchInterval:
+      import.meta.env.MODE === 'demo' ? false : (q) => (q.state.data?.status === 'off' ? false : 30000),
   });
   const data = query.data;
   const until = data?.status === 'ready' ? data.until : 0;

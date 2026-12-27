@@ -23,7 +23,7 @@
 
 ## 发布核对
 
-- 以待发布提交的完整 SHA 核对 [CI](https://github.com/GXSZone/AcctHub/actions/workflows/ci.yml)。主分支推送触发验证，独立的[归档演练](https://github.com/GXSZone/AcctHub/actions/workflows/archive.yml)按周或手动运行。两者都不发布版本。
+- 以待发布提交的完整 SHA 核对 [CI](https://github.com/GXSZone/AcctHub/actions/workflows/ci.yml)。主分支推送触发验证。通过后仅向[演示站](worker-demo.md)发布对应提交，不部署自托管站点。独立的[归档演练](https://github.com/GXSZone/AcctHub/actions/workflows/archive.yml)按周或手动运行。创建 GitHub Release 由维护者单独执行。
 - 在干净环境按文档安装，验证迁移重放、存量副本升级、切换和回退。记录适用版本、兼容范围、验证日期和未覆盖的外部依赖。
 - 核对包版本、发布标签和变更记录。将模拟支付、软设备、单机故障演练与真实商户、硬件和多机房验证分开说明。
 - 首次公开试用新架构可先发布候选版。正式版应明确承诺维护的接口、迁移路径和支持范围，并处理候选期内影响交易或恢复的问题。

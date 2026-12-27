@@ -8,7 +8,7 @@
 
 1. 阅读[功能与流程对照](features.md)，确认存量账户、资金和订单的切换边界。
 2. 按[部署与首次开店](postgres-store.md)建立租户，配置[站点映射](../packages/sites/README.md)、[域名和 HTTPS](postgres-edge.md)及[第三方登录](../packages/oidc/README.md)。
-3. 在隔离环境试用[演示收银台](demo.md)，再按[渠道接入](integrations.md)配置收款和核对。
+3. 使用[在线模拟账号](worker-demo.md)或在隔离环境试用[演示收银台](demo.md)，再按[渠道接入](integrations.md)配置收款和核对。
 4. 上线后按[巡检手册](operations.md)检查任务与差异，再执行[关账](closing.md)。
 
 ## 日常使用

@@ -100,7 +100,7 @@ export function FulfillmentSettings({ session, lang, t }: Props & { lang: string
   const pending = useQuery({
     queryKey: ['fulfillment-reviews', page],
     queryFn: ({ signal }) => api(queue, session, `${path}/reviews?page=${page}`, { signal }),
-    refetchInterval: 30000,
+    refetchInterval: import.meta.env.MODE === 'demo' ? false : 30000,
   });
   const approve = useMutation({
     mutationFn: (id: string) =>

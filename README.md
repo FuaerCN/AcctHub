@@ -8,9 +8,15 @@
 
 [文档目录](docs/README.md) · [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [版本变化](CHANGELOG.md) · [Apache-2.0](LICENSE)
 
+## 在线体验
+
+[打开演示商城](https://accthub-demo.gxszone.workers.dev) · [演示部署与限制](docs/worker-demo.md)
+
+用模拟账号体验买家、商家和分销商视角。演示站只使用测试余额，按 UTC 日期隔离数据。自托管版使用独立的正式登录、完整 API、任务进程和自有 PostgreSQL 数据库，安装时不会生成演示账号。
+
 ## 版本与安装方式
 
-本分支提供 PostgreSQL 16 版。已发布的 `v0.1.0-beta.2` 使用旧架构。两者的账户、资金、订单和部署方式不互通。首次使用请从同一标签或提交获取应用与文档。已有店铺先阅读[切换与回退指南](docs/release.md)。
+本分支提供 PostgreSQL 16 版，当前候选版本为 `v1.0.0-rc.1`。已发布的 `v0.1.0-beta.2` 使用旧架构。两者的账户、资金、订单和部署方式不互通。首次使用请从同一标签或提交获取应用与文档。已有店铺先阅读[切换与回退指南](docs/release.md)。
 
 ## 首次使用
 

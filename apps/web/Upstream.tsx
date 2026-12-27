@@ -227,7 +227,7 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
   const list = useQuery({
     queryKey: ['upstream'],
     queryFn: ({ signal }) => api(overview, session, '/upstream', { signal }),
-    refetchInterval: 60000,
+    refetchInterval: import.meta.env.MODE === 'demo' ? false : 60000,
   });
   const update = useMutation({
     mutationFn: ({ form, version }: { form: FormData; version: number }) =>

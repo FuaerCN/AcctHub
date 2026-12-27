@@ -232,7 +232,7 @@ export function Usdt({ session, t, lang, target }: Props & { lang: string; targe
   const q = useQuery({
     queryKey: ['usdt'],
     queryFn: ({ signal }) => api(schema, session, '/usdt', { signal }),
-    refetchInterval: 30000,
+    refetchInterval: import.meta.env.MODE === 'demo' ? false : 30000,
   });
   const change = useMutation({
     mutationFn: async ({ path, data }: { path: string; data: object }) => {

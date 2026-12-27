@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query';
 import { Globe, Layers } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
-import { createRoot } from 'react-dom/client';
+
 import { Access, Account, ok, usePerson } from './auth';
 import initial from './i18n/zh-CN';
 import { Seats } from './Seats';
@@ -35,7 +35,11 @@ const Notifications = React.lazy(() => import('./Notifications'));
 const Staff = React.lazy(() => import('./Staff'));
 const Shop = React.lazy(() => import('./Checkout'));
 
-function App() {
+type Entry = {
+  login?: typeof Access;
+  banner?: React.ComponentType<{ lang: string; session: string; exit: () => void }>;
+};
+export function App(entry: Entry) {
   const [lang, setLang] = useState(() => {
     const last = localStorage.getItem('accthub.lang');
     return last && Object.hasOwn(loaders, last) ? last : 'zh-CN';
@@ -67,6 +71,7 @@ function App() {
   }, [lang]);
   return (
     <Session
+      {...entry}
       key={generation}
       t={t}
       lang={lang}
@@ -77,7 +82,7 @@ function App() {
     />
   );
 }
-type SessionProps = {
+type SessionProps = Entry & {
   t: Text;
   lang: string;
   setLang: (value: string) => void;
@@ -103,7 +108,16 @@ function Session(props: SessionProps) {
   );
 }
 
-function Shell({ t, lang, setLang, session, changed, enter }: SessionProps) {
+function Shell({
+  login: Login = Access,
+  banner: Banner,
+  t,
+  lang,
+  setLang,
+  session,
+  changed,
+  enter,
+}: SessionProps) {
   const [supportOrder, setSupportOrder] = useState<string>();
   const [selection, setTab] = useState<'store' | 'manage' | 'finance' | 'agent' | 'support' | 'account'>(
     'store'
@@ -170,9 +184,10 @@ function Shell({ t, lang, setLang, session, changed, enter }: SessionProps) {
           )}
         </div>
       </header>
+      {Banner && <Banner lang={lang} session={session} exit={() => enter('')} />}
       {logout.error && <main role="alert">{t[issue(logout.error)]}</main>}
       {!session ? (
-        <Access lang={lang} t={t} enter={enter} changed={changed} />
+        <Login lang={lang} t={t} enter={enter} changed={changed} />
       ) : me.error ? (
         <main>
           <p role="alert">{t[issue(me.error)]}</p>
@@ -251,10 +266,3 @@ function Shell({ t, lang, setLang, session, changed, enter }: SessionProps) {
     </>
   );
 }
-const root = document.getElementById('root');
-if (root)
-  createRoot(root).render(
-    <React.StrictMode>
-      <App />
-    </React.StrictMode>
-  );

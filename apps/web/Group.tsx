@@ -101,7 +101,8 @@ function Groups({ session, t, admin, lang }: Props & { admin: boolean; lang: str
   const list = useQuery({
     queryKey: ['groups'],
     queryFn: ({ signal }) => api(z.object({ items: z.array(sale) }), session, '/groups', { signal }),
-    refetchInterval: (query) => (query.state.data?.items.length ? 30000 : false),
+    refetchInterval:
+      import.meta.env.MODE === 'demo' ? false : (query) => (query.state.data?.items.length ? 30000 : false),
   });
   // 其他买家补齐名额或定时任务流团时，立即同步订单和余额。
   const previous = useRef<string[]>([]);

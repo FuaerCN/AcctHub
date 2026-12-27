@@ -64,8 +64,10 @@ export function Payments({
     queryFn: ({ signal }) =>
       api(results, session, `/checkout/results?${target ? `id=${target}` : `page=${page}`}`, { signal }),
     retry: false,
-    refetchInterval: (q) =>
-      open && q.state.data?.items.some((row) => row.state === 'pending') ? 15000 : false,
+    refetchInterval:
+      import.meta.env.MODE === 'demo'
+        ? false
+        : (q) => (open && q.state.data?.items.some((row) => row.state === 'pending') ? 15000 : false),
   });
   useEffect(() => {
     if (target) {

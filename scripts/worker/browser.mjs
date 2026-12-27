@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { chromium, expect } from '@playwright/test';
+export async function browserCheck(origin) {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(error.name));
+    page.on('response', (r) => {
+      if (r.status() >= 400) errors.push([r.status(), new URL(r.url()).pathname]);
+    });
+    page.setDefaultTimeout(25000);
+    await page.goto(origin);
+    for (const lang of ['en', 'ja', 'ko', 'zh-TW', 'zh-CN']) {
+      await page.locator('header select').selectOption(lang);
+      await expect(page.locator('html')).toHaveAttribute('lang', lang);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    }
+    await page.click('#demo-member');
+    const offer = page.locator('article[id^=offer-]').filter({ hasText: 'Studio' });
+    await offer.getByRole('button', { name: '购买', exact: true }).click();
+    await expect(page.locator('#preflight')).toContainText('50.00');
+    await page.locator('dialog[open] button').last().click();
+    await expect(page.locator('article[data-order]')).toHaveCount(1);
+    await page.click('#logout');
+    await page.click('#demo-admin');
+    await page.click('#nav-manage');
+    await page.click('#logout');
+    await page.click('#demo-agent');
+    await page.click('#nav-agent');
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.click('#demo-reset');
+    await page.click('#demo-member');
+    await expect(offer).toBeVisible();
+    await expect(page.locator('article[data-order]')).toHaveCount(0);
+    assert.deepEqual(errors, []);
+    console.log('五语模拟登录、移动端购买、后台与分销入口、重置后新店通过');
+  } finally {
+    await browser.close();
+  }
+}

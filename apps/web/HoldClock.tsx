@@ -22,7 +22,7 @@ export function HoldClock({
     queryKey: ['checkout', held.requestId],
     queryFn: ({ signal }) => api(checkout.nullable(), session, '/checkout', { signal }),
     retry: false,
-    refetchInterval: 10000,
+    refetchInterval: import.meta.env.MODE === 'demo' ? false : 10000,
     gcTime: 0,
   });
   const [left, setLeft] = useState(held.secondsLeft);

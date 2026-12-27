@@ -165,7 +165,7 @@ export function Seats({ t, session, lang }: Local) {
   const q = useQuery({
     queryKey: ['seats', page],
     queryFn: ({ signal }) => api(listing, session, `/seats?page=${page}`, { signal }),
-    refetchInterval: 60000,
+    refetchInterval: import.meta.env.MODE === 'demo' ? false : 60000,
   });
   const save = useMutation({
     mutationFn: (input: { lang: string; hours?: number }) =>

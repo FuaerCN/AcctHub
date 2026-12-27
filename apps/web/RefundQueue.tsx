@@ -139,8 +139,11 @@ export function RefundQueue({ session, t, lang, checkout }: Props & { lang: stri
     queryKey: ['refunds', checkout],
     queryFn: ({ signal }) =>
       api(refunds, session, checkout ? `/refunds?checkout=${checkout}` : '/refunds', { signal }),
-    refetchInterval: (q) =>
-      q.state.data?.some((r) => r.status === 'processing' || r.status === 'waiting') ? 15000 : false,
+    refetchInterval:
+      import.meta.env.MODE === 'demo'
+        ? false
+        : (q) =>
+            q.state.data?.some((r) => r.status === 'processing' || r.status === 'waiting') ? 15000 : false,
   });
   const action = useMutation({
     mutationFn: async (r: z.infer<typeof refunds>[number]) => {
