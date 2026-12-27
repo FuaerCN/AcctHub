@@ -68,11 +68,13 @@ try {
     `${file}:/etc/caddy/Caddyfile:ro`,
   ]);
   docker(['network', 'connect', '--alias', 'vault.lab.test', net, edge]);
+  // 宿主临时目录仅属主可访问。只挂载公开根证书，容器内的 node 用户无需遍历宿主目录。
+  const ca = join(directory, 'ca.pem');
   for (let i = 0; ; i++) {
     try {
       const pem = docker(['exec', edge, 'cat', '/data/caddy/pki/authorities/local/root.crt']);
       assert(pem.includes('BEGIN CERTIFICATE'));
-      writeFileSync(join(directory, 'ca.pem'), pem);
+      writeFileSync(ca, pem, { mode: 0o644 });
       break;
     } catch (error) {
       if (i > 20) throw error;
@@ -87,13 +89,13 @@ try {
       ['node', 'scripts/lab/custody-real-driver.mjs'],
       {
         DATABASE_URL: `postgres://accthub_runtime:${runtime}@db:5432/postgres`,
-        NODE_EXTRA_CA_CERTS: '/trust/ca.pem',
+        NODE_EXTRA_CA_CERTS: '/trust.crt',
       },
       [
         '-v',
         `${resolve('scripts/lab')}:/app/scripts/lab:ro`,
         '-v',
-        `${directory}:/trust:ro`,
+        `${ca}:/trust.crt:ro`,
         '--tmpfs',
         '/tmp:mode=1777',
       ],
