@@ -25,7 +25,7 @@
 
 ## 节点与复制
 
-运行 `pnpm run test:failover`。临时端口仅发布在回环地址。宿主 API 和 Linux 容器 API 使用同一商户和同一请求号。Windows Docker Desktop 环境下从固定 HTTPS 入口断开首选 API 的数据库路径，等待主动检查将交易切到宿主，恢复后验证回切。Linux 原生运行器通过回环直连宿主完成该步，固定入口仍核验原主和提升后的节点。
+运行 `pnpm run test:failover`。临时端口仅发布在回环地址。宿主 API 和 Linux 容器 API 使用同一商户和同一请求号。Linux API 经专用内部网络连接主库。断开和接回这条链路时分别检查客户端端口不变，避免把入口变动误判为数据库断链。Windows Docker Desktop 环境下从固定 HTTPS 入口断开首选 API 的数据库路径，等待主动检查将交易切到宿主，恢复后验证回切。Linux 原生运行器通过回环直连宿主完成该步，固定入口仍核验原主和提升后的节点。
 
 数据库使用 [PostgreSQL 物理备份](https://www.postgresql.org/docs/16/app-pgbasebackup.html) 和[同步流复制](https://www.postgresql.org/docs/16/warm-standby.html)。备用库的 API 就绪检查和直接写请求均须返回 503。
 

@@ -68,9 +68,10 @@ const pg = 'postgres:16-alpine';
 const data = '/var/lib/postgresql/data';
 try {
   build();
-  // 只向宿主的回环地址发布动态端口。三条虚拟链路分别承载客户端、应用和主备复制。
+  // 只向宿主的回环地址发布动态端口。单独切断数据库内网，保持客户端入口和主备复制独立。
   const a = network('zone-a', true),
     b = network('zone-b', true),
+    access = network('db-access'),
     link = network('replication');
   const primary = start(
     'primary',
@@ -81,6 +82,7 @@ try {
     publish(5432)
   );
   await ready(primary);
+  docker(['network', 'connect', '--alias', 'primary', access, primary]);
   const root = `postgres://postgres:${password}@primary/postgres`;
   start(
     'migrate',
@@ -169,13 +171,14 @@ try {
   const promoted = `http://127.0.0.1:${port(candidate, 3100)}`;
   const linux = start(
     'linux',
-    [b, a],
+    [b, access],
     image,
     [],
     { ...keys, DATABASE_URL: endpoint('primary') },
     publish(3100)
   );
-  const live = `http://127.0.0.1:${port(linux, 3100)}`;
+  const livePort = port(linux, 3100);
+  const live = `http://127.0.0.1:${livePort}`;
   await until(() => healthy(live), 'Linux API 未就绪');
   const response = await fetch(`${promoted}/readyz`);
   assert.equal(response.status, 503);
@@ -203,7 +206,8 @@ try {
   const [{ id }, again] = await Promise.all([post(host.origin, '', one), post(live, '', one)]);
   assert.equal(again.id, id);
   // 中断单个 API 到数据库的路径，另一个主机继续处理相同命令。
-  docker(['network', 'disconnect', a, linux]);
+  docker(['network', 'disconnect', access, linux]);
+  assert.equal(port(linux, 3100), livePort, '断开数据库内网时客户端端口发生变化');
   await until(async () => !(await healthy(live)), '断链节点仍被判为可写');
   assert(await healthy(host.origin));
   if (edge.targets.length === 3) {
@@ -213,7 +217,8 @@ try {
     assert.equal(claim.data?.state, 'claimed');
     console.log('固定 TLS 入口已将交易转到宿主节点');
   } else assert.equal((await post(host.origin, `/${id}/claim`, {})).state, 'claimed');
-  docker(['network', 'connect', a, linux]);
+  docker(['network', 'connect', '--alias', 'linux', access, linux]);
+  assert.equal(port(linux, 3100), livePort, '恢复数据库内网时客户端端口发生变化');
   await until(() => healthy(live), '网络恢复后 Linux API 未就绪');
   await edge.selected('linux:3100');
   await stop(host.child);
