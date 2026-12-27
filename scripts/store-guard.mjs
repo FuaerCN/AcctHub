@@ -7,7 +7,7 @@ const rules = {
   'packages/contracts': ['packages/money'],
   'packages/ledger': [],
   'packages/jobs': [],
-  'packages/identity': [],
+  'packages/identity': ['packages/mail', 'packages/referrals'],
   'packages/finance': ['packages/ledger', 'packages/money', 'packages/contracts'],
   'packages/store': [
     'packages/finance',
@@ -27,7 +27,7 @@ const rules = {
   'packages/bundles': ['packages/store', 'packages/money'],
   'packages/usdt': ['packages/ledger', 'packages/money'],
   'packages/mail': [],
-  'packages/referrals': [],
+  'packages/referrals': ['packages/finance', 'packages/store'],
   'packages/epay': ['packages/ledger', 'packages/money'],
   'packages/pricing': ['packages/store'],
   'apps/api': [

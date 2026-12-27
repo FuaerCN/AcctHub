@@ -2,6 +2,8 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
+import { cancelReset, notify } from '../mail/index.ts';
+import { bindReferral } from '../referrals/index.ts';
 import { authorize, disable, setup } from './security.ts';
 
 type Db = PostgresJsDatabase;
@@ -94,7 +96,7 @@ export async function allowance(db: Db, key: string, limit = 10) {
 
 export async function authenticate(
   db: Db,
-  input: z.infer<typeof credentials> & { code?: string },
+  input: z.infer<typeof credentials> & { code?: string; invite?: string },
   register: boolean
 ) {
   const { slug, email, password } = input;
@@ -106,6 +108,8 @@ export async function authenticate(
    SELECT tenant,${email},${encoded} FROM tenants WHERE slug=${slug}
    ON CONFLICT (tenant,email) DO NOTHING RETURNING tenant,buyer,role,email`);
       if (!created) return null;
+      if (input.invite) await bindReferral(tx, created, input.invite);
+      await notify(tx, created, 'registered');
       const token = await issueSession(tx, created.tenant, created.buyer);
       return { token, role: created.role, email, slug };
     });
@@ -157,6 +161,49 @@ export async function changePassword(db: Db, actor: SignedIn, current: string, n
     await tx.execute(sql`UPDATE accounts SET password_hash=${encoded}
    WHERE tenant=${tenant} AND buyer=${buyer}`);
     await tx.execute(sql`DELETE FROM sessions WHERE tenant=${tenant} AND buyer=${buyer}`);
+    await cancelReset(tx, actor);
+    await notify(tx, actor, 'changed');
+    return true;
+  });
+}
+
+type Mailbox = { email: string; slug: string; lang: string };
+export async function requestReset(db: Db, input: Mailbox) {
+  await db.transaction(async (tx) => {
+    const [account] =
+      await tx.execute<Subject>(sql`SELECT tenant,buyer FROM accounts JOIN tenants USING(tenant)
+   WHERE email=${input.email} AND slug=${input.slug} FOR UPDATE OF accounts`);
+    if (!account) return;
+    await cancelReset(tx, account);
+    const value = randomBytes(16).toString('hex');
+    await tx.execute(
+      sql`INSERT INTO password_resets(tenant,buyer,digest) VALUES(${account.tenant},${account.buyer},${digest(value)})`
+    );
+    await notify(tx, account, 'reset', value, input.lang);
+  });
+}
+export async function resetPassword(
+  db: Db,
+  input: Mailbox & { reset: string; password: string; code?: string }
+) {
+  return db.transaction(async (tx) => {
+    const [account] =
+      await tx.execute<Subject>(sql`SELECT tenant,buyer FROM accounts JOIN tenants USING(tenant)
+    WHERE email=${input.email} AND slug=${input.slug} FOR UPDATE OF accounts`);
+    if (!account) return false;
+    const { tenant, buyer } = account;
+    const valid = await tx.execute(sql`SELECT 1 FROM password_resets WHERE tenant=${tenant} AND buyer=${buyer}
+    AND digest=${digest(input.reset)} AND expires_at>clock_timestamp() FOR UPDATE`);
+    if (!valid.length) return false;
+    const factor = await authorize(tx, account, input.code);
+    if (factor === 'required' || factor === 'invalid') return false;
+    const encoded = await hash(passwordSchema.parse(input.password));
+    await tx.execute(
+      sql`UPDATE accounts SET password_hash=${encoded} WHERE tenant=${tenant} AND buyer=${buyer}`
+    );
+    await tx.execute(sql`DELETE FROM sessions WHERE tenant=${tenant} AND buyer=${buyer}`);
+    await cancelReset(tx, account);
+    await notify(tx, account, 'changed', '', input.lang);
     return true;
   });
 }

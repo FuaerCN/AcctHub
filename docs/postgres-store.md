@@ -28,6 +28,12 @@ Remove-Item Env:ACCT_ADMIN_PASSWORD
 
 UPSTREAM_SOURCES 是上游数组，每项包含本地 tenant UUID、来源 id、HTTPS origin 和上游分销 key。响应丢失时先核对原采购，不要直接切换供应商重复下单。
 
+邮件功能需设置 RESEND_API_KEY、MAIL_FROM 和独立的 64 位十六进制 STORE_MAIL_KEY。注册通知、找回码与改密通知由任务进程投递。启用两步验证的账号找回时仍需验证器或恢复码。邀请链接在个人中心生成，会员邀请仅统计来源。管理员可按基点设置代理邀请的毛利分成，为零时不创建新分佣关系。
+
+USDT_NETWORKS 默认空数组。每个配置项必须提供 network（TRC20、ERC20 或 BEP20）、收款 address、代币 contract、最低 confirmations 和四位小数的人民币汇率字符串 cnyRate。用户按报价提交转账凭证，管理员须独立核实链上交易、付款归属和确认数，人工录入事件序号与区块时间。系统不连接链节点，不自动确认。不得仅凭用户提交的哈希入账。
+
+GET /readyz 检查数据库连接、运行角色和关键账本权限，返回 503 时不应接入流量。该检查不覆盖外部渠道与后台任务的可用性。
+
 ## 验收
 
 使用项目固定的 Node、pnpm 和 Docker，安装锁定依赖和 Playwright Chromium 后运行 `pnpm run test:pg`。脚本启动临时数据库，连续执行两轮迁移，运行 PostgreSQL 集成测试，再以受限账号运行浏览器流程，最后移除临时容器。支付、上游与通知测试使用模拟外部服务。另执行 `pnpm run check` 检查仓库级约束。

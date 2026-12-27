@@ -12,13 +12,16 @@ import { installEpay, installEpayWebhook } from './epay.ts';
 import { installFinance } from './finance.ts';
 import { installGroup } from './group.ts';
 import { installIdentity } from './identity.ts';
+import { installMail } from './mail.ts';
 import { installPayments, installWebhook } from './payments.ts';
 import { installPricing } from './pricing.ts';
 import { installPromotions } from './promotions.ts';
+import { installReferrals } from './referrals.ts';
 import { installKeys, installReseller } from './reseller.ts';
 import { installPublicSites, installSites } from './sites.ts';
 import { installSupport } from './support.ts';
 import { installUpstream } from './upstream.ts';
+import { installUsdt } from './usdt.ts';
 export function createApp(db: PostgresJsDatabase) {
   const app = new Hono<{ Variables: { actor: Actor } }>();
   installReseller(app, db);
@@ -26,7 +29,10 @@ export function createApp(db: PostgresJsDatabase) {
   installWebhook(app, db);
   installAlipayWebhook(app, db);
   installPublicSites(app, db);
+  installMail(app, db);
   installIdentity(app, db);
+  installReferrals(app, db);
+  installUsdt(app, db);
   installSites(app, db);
   installKeys(app, db);
   installEpay(app, db);

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { z } from 'zod';
 import { formatCny } from '../../packages/money';
 import { ok, type Person } from './auth';
@@ -26,7 +26,6 @@ const schema = z.object({
   wallet: cents,
   withdrawable: cents,
   debt: cents,
-  lines: z.array(z.object({ event: z.string(), at: z.string(), delta: cents })),
   withdrawals: z.array(withdrawal),
   accounts: z.array(account).optional(),
   report: z
@@ -200,6 +199,7 @@ function Withdraw({ session, t }: Props) {
   );
 }
 export function Finance({ session, t, user, lang }: Props & { user: Person; lang: string }) {
+  const client = useQueryClient();
   const { data, error, refetch } = useQuery({
     queryKey: ['finance'],
     queryFn: ({ signal }) => api(schema, session, '/finance', { signal }),
@@ -219,13 +219,20 @@ export function Finance({ session, t, user, lang }: Props & { user: Person; lang
         )}
       </main>
     );
-  const { report, accounts, withdrawals, lines } = data;
+  const { report, accounts, withdrawals } = data;
   const agents = accounts?.filter((a) => a.role === 'agent') ?? [];
   return (
     <main>
       <div className="between">
         <h1>{t.finance}</h1>
-        <button className="plain" type="button" onClick={() => refetch()}>
+        <button
+          className="plain"
+          type="button"
+          onClick={() => {
+            refetch();
+            client.invalidateQueries({ queryKey: ['wallet'] });
+          }}
+        >
           {t.refresh}
         </button>
       </div>
@@ -293,6 +300,44 @@ export function Finance({ session, t, user, lang }: Props & { user: Person; lang
           ))}
         </>
       )}
+      <Wallet t={t} session={session} />
+    </main>
+  );
+}
+
+const pageSchema = z.object({
+  lines: z.array(z.object({ event: z.string(), at: z.string(), delta: cents })),
+  next: z.string().nullable(),
+});
+function Wallet({ t, session }: Props) {
+  const [history, setHistory] = useState<string[]>([]);
+  const before = history.at(-1);
+  const page = useQuery({
+    queryKey: ['wallet', before],
+    queryFn: ({ signal }) =>
+      api(
+        pageSchema,
+        session,
+        before ? `/finance/wallet?before=${encodeURIComponent(before)}` : '/finance/wallet',
+        {
+          signal,
+        }
+      ),
+  });
+  if (page.error)
+    return (
+      <p role="alert">
+        {t[issue(page.error)]}
+        <button type="button" onClick={() => page.refetch()}>
+          {t.retry}
+        </button>
+      </p>
+    );
+  if (!page.data) return <p>{t.busy}</p>;
+  const { lines, next } = page.data;
+  return (
+    <>
+      {' '}
       <h2>{t.balanceLog}</h2>
       {!lines.length && <small>{t.empty}</small>}
       {lines.map((line) => (
@@ -304,6 +349,14 @@ export function Finance({ session, t, user, lang }: Props & { user: Person; lang
           <b>{price(line.delta)}</b>
         </article>
       ))}
-    </main>
+      <div className="buttons">
+        <button type="button" disabled={!before} onClick={() => setHistory(history.slice(0, -1))}>
+          {t.previous}
+        </button>
+        <button type="button" disabled={!next} onClick={() => next && setHistory([...history, next])}>
+          {t.next}
+        </button>
+      </div>
+    </>
   );
 }

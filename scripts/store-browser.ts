@@ -74,9 +74,19 @@ try {
     await page.click('#voucher-form button');
     const code = await page.locator('#voucher-code').textContent();
     if (!code) throw new Error('未生成兑换码');
+    await page.click('#nav-account');
+    await page.fill('[name=bps]', '1000');
+    const [saved] = await Promise.all([
+      page.waitForResponse((r) => r.url().endsWith('/api/referrals') && r.request().method() === 'POST'),
+      page.locator('form:has([name=bps]) button[type=submit]').click(),
+    ]);
+    expect(saved.status()).toBe(200);
+    const invitation = await page.locator('input[aria-label="邀请注册"]').inputValue();
     await page.click('#logout');
-    await page.click('#register-mode');
-    await page.fill('[name=slug]', slug);
+    await expect(page.locator('#register-mode')).toBeVisible();
+    await page.goto(invitation);
+    await expect(page.locator('#register-mode')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[name=slug]')).toHaveValue(slug);
     await page.fill('[name=email]', 'guest@example.com');
     await page.fill('[name=password]', password);
     await page.click('#auth-submit');
@@ -84,6 +94,7 @@ try {
     await page.click('#redeem-form button');
     await expect(page.locator('#redeem-form [role=status]')).toContainText('6.50');
     await expect(page.locator('#nav-manage')).toHaveCount(0);
+    expect(new URL(page.url()).searchParams.has('invite')).toBe(false);
     expect(errors).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     for (let i = 0; i < 4; i++) expect(await processNext(db, tenant)).toBe('done');

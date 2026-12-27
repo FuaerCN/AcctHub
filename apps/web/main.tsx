@@ -13,12 +13,14 @@ import { Card, Manage, Redeem } from './manage';
 import { History } from './orders';
 import { Pricing } from './Pricing';
 import { FilterOffers, useStorefront } from './PublicShop';
+import { Referral } from './Referral';
 import { Reseller } from './Reseller';
 import { Sites } from './Sites';
 import { Support } from './Support';
 import { type Action, api, issue, pendingOrder, useShop } from './shop';
 import { Topup } from './Topup';
 import { Upstream } from './Upstream';
+import { Usdt } from './Usdt';
 import './style.css';
 
 const languages = { 'zh-CN': '简体中文', 'zh-TW': '繁體中文', en: 'English', ja: '日本語', ko: '한국어' };
@@ -205,6 +207,11 @@ function Shell({ t, lang, setLang, session, changed, enter }: SessionProps) {
           )}
           {tab === 'support' && <Support user={user} t={t} session={session} lang={lang} />}
           {tab === 'account' && (
+            <main>
+              <Referral t={t} session={session} lang={lang} user={user} />
+            </main>
+          )}
+          {tab === 'account' && (
             <Account lang={lang} user={user} session={session} t={t} changed={() => enter('', true)} />
           )}
         </>
@@ -336,6 +343,7 @@ function Shop({
           </section>
           <Redeem t={t} session={session} />
           <Topup t={t} session={session} lang={lang} />
+          <Usdt t={t} session={session} lang={lang} />
           {!admin && active && (
             <>
               <Pricing t={t} session={session} admin={false} lang={lang} />

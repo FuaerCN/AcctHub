@@ -14,10 +14,6 @@ export function finance(db: Db, actor: { tenant: string; buyer: string; role?: s
   return db.transaction(
     async (tx) => {
       const wallet = (await balance(tx, tenant, account)).toString();
-      const lines = await tx.execute(sql`
-      SELECT event,(CASE WHEN credit=${account} THEN cents ELSE -cents END)::text AS delta,posted_at AS at
-      FROM ledger_entries WHERE tenant=${tenant} AND (debit=${account} OR credit=${account})
-      ORDER BY posted_at DESC,event LIMIT 100`);
       const withdrawals = await tx.execute(sql`
       SELECT w.id,a.email,w.cents::text,w.state,w.reference
       FROM withdrawals w JOIN accounts a USING(tenant,buyer)
@@ -26,7 +22,7 @@ export function finance(db: Db, actor: { tenant: string; buyer: string; role?: s
       const data = {
         wallet,
         debt: (await outstanding(tx, tenant, buyer)).toString(),
-        lines,
+
         withdrawals,
         withdrawable: role === 'agent' ? (await withdrawable(tx, actor)).toString() : '0',
       };
@@ -57,4 +53,26 @@ export function finance(db: Db, actor: { tenant: string; buyer: string; role?: s
     },
     { isolationLevel: 'repeatable read', accessMode: 'read only' }
   );
+}
+
+/** 用事件号回查微秒级时间，避免浏览器毫秒舍入使相邻分录丢失。 */
+export async function walletPage(
+  db: Db,
+  { tenant, buyer }: { tenant: string; buyer: string },
+  before?: string
+) {
+  const account = `wallet:${buyer}`;
+  const cursor = before
+    ? sql`and (posted_at,event)<(select posted_at,event from ledger_entries
+      where tenant=${tenant} and event=${before} and (debit=${account} or credit=${account}))`
+    : sql``;
+  const rows = await db.execute<{ event: string; at: string; delta: string }>(sql`
+   select event,posted_at as at,delta::text from (
+     (select event,posted_at,cents as delta from ledger_entries where tenant=${tenant} and credit=${account} ${cursor}
+     order by posted_at desc,event desc limit 26)
+     union all
+     (select event,posted_at,-cents as delta from ledger_entries where tenant=${tenant} and debit=${account} ${cursor}
+     order by posted_at desc,event desc limit 26)
+   ) l order by posted_at desc,event desc limit 26`);
+  return { lines: rows.slice(0, 25), next: rows.length > 25 ? rows[24].event : null };
 }

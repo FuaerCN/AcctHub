@@ -5,6 +5,9 @@ x-runtime: &runtime
     DATABASE_URL: postgres://accthub_runtime:${STORE_RUNTIME_PASSWORD:?请配置随机运行密码}@db:5432/accthub
     STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
     STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+    STORE_MAIL_KEY: ${STORE_MAIL_KEY:-}
+    MAIL_FROM: ${MAIL_FROM:-}
+    RESEND_API_KEY: ${RESEND_API_KEY:-}
     STORE_ORIGIN: ${STORE_ORIGIN:-}
   depends_on:
     migrate:
@@ -51,6 +54,18 @@ services:
       ALIPAY_PUBLIC_KEY: ${ALIPAY_PUBLIC_KEY:-}
       UPSTREAM_SOURCES: ${UPSTREAM_SOURCES:-[]}
       STORE_CARD_KEY: ${STORE_CARD_KEY:?请配置六十四位十六进制卡密存储密钥}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3100/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+      start_period: 10s
     ports:
       - "127.0.0.1:${STORE_PORT:-3100}:3100"
   jobs:

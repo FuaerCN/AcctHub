@@ -3,7 +3,9 @@ import { ArrowRight, Ticket } from 'lucide-react';
 import { useState } from 'react';
 import { z } from 'zod';
 import { Notice, type Props, post, type Text } from './fields';
+import { Mail } from './Mail';
 import { PublicShop } from './PublicShop';
+import { referralText } from './referralText';
 import { Code, Security, useSecurity } from './Security';
 import { api } from './shop';
 
@@ -38,7 +40,8 @@ export function Access({
     queryFn: ({ signal }) => api(z.object({ slug: z.string().nullable() }), '', '/site', { signal }),
   });
   const slug = host.data?.slug ?? chosen;
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [invite, setInvite] = useState(() => new URLSearchParams(location.search).get('invite'));
+  const [mode, setMode] = useState<'login' | 'register'>(invite ? 'register' : 'login');
   const [challenge, setChallenge] = useState(false);
   const login = useMutation({
     gcTime: 0,
@@ -50,8 +53,12 @@ export function Access({
         post(Object.fromEntries(form))
       ),
     onSuccess: (data) => {
-      if ('token' in data) enter(data.token);
-      else setChallenge(true);
+      if ('token' in data) {
+        const url = new URL(location.href);
+        url.searchParams.delete('invite');
+        history.replaceState(history.state, '', url);
+        enter(data.token);
+      } else setChallenge(true);
     },
   });
   return (
@@ -87,6 +94,15 @@ export function Access({
           ))}
         </div>
         {changed && <p role="status">{t.changed}</p>}
+        {mode === 'register' && invite && (
+          <p>
+            <input type="hidden" name="invite" value={invite} />
+            {referralText(lang).invited}
+            <button type="button" disabled={login.isPending} onClick={() => setInvite(null)}>
+              {referralText(lang).remove}
+            </button>
+          </p>
+        )}
         <label>
           {t.slug}
           <input
@@ -127,6 +143,7 @@ export function Access({
           <ArrowRight size={17} />
         </button>
       </form>
+      {mode === 'login' && host.data && <Mail key={slug} t={t} slug={slug} lang={lang} />}
     </main>
   );
 }

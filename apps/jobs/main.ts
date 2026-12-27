@@ -5,6 +5,7 @@ import { runSentinel } from '../../packages/finance/sentinel.ts';
 import { expireGroups } from '../../packages/group/index.ts';
 import { schedule } from '../../packages/jobs/schedule.ts';
 import { dueTenants, processNext } from '../../packages/jobs/timeline.ts';
+import { drainMail } from '../../packages/mail/index.ts';
 import { gateway } from '../../packages/payments/index.ts';
 import { recoverTopups } from '../../packages/payments/recover.ts';
 
@@ -15,6 +16,7 @@ const db = drizzle(client);
 const controller = new AbortController();
 const provider = gateway();
 const loops = [
+  schedule('mail', 5000, controller.signal, () => drainMail(db)),
   schedule('groups', 15000, controller.signal, () => expireGroups(db)),
   schedule('finance', 900000, controller.signal, async () => {
     const status = await runSentinel(db);

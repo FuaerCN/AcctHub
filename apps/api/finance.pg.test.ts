@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { afterAll, expect, it } from 'vitest';
+import { walletPage } from '../../packages/finance/read.ts';
 import { post } from '../../packages/ledger/index.ts';
 import { createApp } from './app.ts';
 
@@ -87,4 +88,26 @@ it('下单时确定分润，领取后结算。提现可驳回或核对打款，�
     profit: '70',
     issues: 0,
   });
+});
+
+it('钱包按时间和事件翻页，同一瞬间入账及翻页期间新增记录不会造成重叠或遗漏', async () => {
+  const tenant = randomUUID(),
+    buyer = randomUUID(),
+    actor = { tenant, buyer };
+  const account = `wallet:${buyer}`;
+  await db.execute(sql`insert into ledger_entries(tenant,event,debit,credit,cents,posted_at)
+ select ${tenant},'test:'||i,'deposit',${account},2,transaction_timestamp() from generate_series(1,104) i`);
+  const seen: string[] = [];
+  let before: string | undefined;
+  do {
+    const page = await walletPage(db, actor, before);
+    seen.push(...page.lines.map((line) => line.event));
+    if (!before) await post(db, tenant, 'new', account, 'sales', 1n);
+    before = page.next ?? undefined;
+  } while (before && seen.length < 110);
+  expect(seen.length).toBe(104);
+  expect(new Set(seen).size).toBe(104);
+  expect(seen).not.toContain('new');
+  expect((await walletPage(db, actor)).lines[0].delta).toBe('-1');
+  expect((await walletPage(db, { tenant, buyer: randomUUID() }, seen[0])).lines).toEqual([]);
 });

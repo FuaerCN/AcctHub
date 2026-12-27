@@ -54,6 +54,8 @@ async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     SELECT 'alipay:'||id,'alipay_clearance','wallet:'||buyer,cents
     FROM alipay_topups WHERE tenant=${tenant} AND state='paid'
     UNION ALL
+    SELECT 'usdt:'||id,'usdt_clearance','wallet:'||buyer,cents FROM usdt_topups WHERE tenant=${tenant} AND state='paid'
+    UNION ALL
     SELECT 'epay:'||id,'epay_clearance','wallet:'||buyer,cents
     FROM epay_topups WHERE tenant=${tenant} AND state='paid'
     UNION ALL
@@ -81,7 +83,7 @@ async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     ) stock WHERE delta<>0
   ), actual AS (
     SELECT event,debit,credit,cents FROM ledger_entries WHERE tenant=${tenant}
-    AND split_part(event,':',1) IN ('commission','withdraw','reject','paid','voucher','warranty','topup','reversal','clawback','offset','upstream','restock','stock','alipay','epay')
+    AND split_part(event,':',1) IN ('commission','withdraw','reject','paid','voucher','warranty','topup','reversal','clawback','offset','upstream','restock','stock','alipay','epay','usdt')
   )
   SELECT event FROM expected FULL JOIN actual USING(event)
   WHERE (expected.debit,expected.credit,expected.cents)

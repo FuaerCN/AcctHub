@@ -27,7 +27,9 @@ export function installIdentity(app: Hono<{ Variables: { actor: Actor } }>, db: 
   for (const action of ['register', 'login'] as const) {
     app.post(`/api/auth/${action}`, async (c) => {
       const schema =
-        action === 'register' ? credentials : credentials.extend({ code: codeSchema.optional() });
+        action === 'register'
+          ? credentials.extend({ invite: z.uuid().optional() })
+          : credentials.extend({ code: codeSchema.optional() });
       const parsed = schema.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success) return c.json({ code: 'INVALID' }, 400);
       const input = parsed.data;

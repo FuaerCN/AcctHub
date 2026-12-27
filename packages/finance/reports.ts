@@ -19,7 +19,7 @@ export function reports(db: PostgresJsDatabase, tenant: string, { from, to }: z.
         sum(CASE WHEN credit='sales' THEN cents WHEN debit='sales' THEN -cents ELSE 0 END) AS sales,
         sum(CASE WHEN debit IN ('cost_of_sales','warranty_cost','voucher_expense') THEN cents ELSE 0 END) AS cost,
         sum(CASE WHEN debit='commission' THEN cents WHEN credit='commission' THEN -cents ELSE 0 END) AS commission,
-        sum(CASE WHEN debit IN ('stripe_clearance','alipay_clearance','epay_clearance') THEN cents ELSE 0 END) AS topups,
+        sum(CASE WHEN debit IN ('stripe_clearance','alipay_clearance','epay_clearance','usdt_clearance') THEN cents ELSE 0 END) AS topups,
         sum(CASE WHEN debit='payout_pending' AND credit='cash' THEN cents ELSE 0 END) AS payouts,
         sum(CASE WHEN credit='upstream_wallet' THEN cents ELSE 0 END) AS procurement,
         sum(CASE WHEN debit IN ('unearned','sales') AND credit LIKE 'wallet:%' THEN cents ELSE 0 END) AS refunds
