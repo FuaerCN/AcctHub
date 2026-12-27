@@ -14,7 +14,7 @@ COPY package.json ./
 COPY apps/jobs ./apps/jobs
 COPY apps/api ./apps/api
 COPY packages ./packages
-COPY scripts/pg-migrate.mjs scripts/reconcile.ts ./scripts/
+COPY scripts/pg-migrate.mjs scripts/reconcile.ts scripts/keys.ts ./scripts/
 USER node
 ENV NODE_ENV=production HOST=0.0.0.0
 CMD ["node","apps/api/main.ts"]

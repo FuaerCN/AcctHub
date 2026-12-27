@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { Hono } from 'hono';
@@ -47,10 +47,11 @@ it('管理员验证器绑定、动态验证码和恢复码单次消费及会话�
       })
       .parse(await (await call('security', token)).json());
   const logged = z.object({ token: z.string(), role: z.string() });
-  vi.stubEnv('STORE_MFA_KEY', '');
+  const configured = process.env.STORE_MFA_KEYS;
+  vi.stubEnv('STORE_MFA_KEYS', '');
   expect((await status()).available).toBe(false);
   expect((await call('mfa/start', token, { password })).status).not.toBe(200);
-  vi.stubEnv('STORE_MFA_KEY', randomBytes(32).toString('hex'));
+  vi.stubEnv('STORE_MFA_KEYS', configured);
   const setup = z
     .object({ uri: z.string() })
     .parse(await (await call('mfa/start', token, { password })).json());

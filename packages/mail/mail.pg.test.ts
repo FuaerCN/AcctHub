@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { Hono } from 'hono';
@@ -46,8 +46,6 @@ it('找回码加密排队、匿名响应一致、保留两步验证且只使用�
   );
   vi.stubEnv('RESEND_API_KEY', 'test');
   vi.stubEnv('MAIL_FROM', 'mail@example.org');
-  vi.stubEnv('STORE_MFA_KEY', randomBytes(32).toString('hex'));
-  vi.stubEnv('STORE_MAIL_KEY', randomBytes(32).toString('hex'));
   await db.execute(sql`INSERT INTO tenants(tenant,slug) VALUES (${tenant},${slug})`);
   const user = { slug, email, password };
   const { token } = z.object({ token: z.string() }).parse(await (await call('register', user)).json());
@@ -101,7 +99,6 @@ it('游客邮箱验证后创建交易主体，同一码并发消费一次，已�
   );
   vi.stubEnv('RESEND_API_KEY', 'test');
   vi.stubEnv('MAIL_FROM', 'mail@example.org');
-  vi.stubEnv('STORE_MAIL_KEY', randomBytes(32).toString('hex'));
   await db.execute(sql`insert into tenants(slug) values(${slug})`);
   expect((await call('guest', { slug, email })).status).toBe(200);
   await drainMail(db);

@@ -1,14 +1,27 @@
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
+import { checkPeriod, closing, history } from '../../packages/finance/closing.ts';
 import { compare, readStatement, recentChecks } from '../../packages/finance/statements.ts';
 import type { Actor } from '../../packages/store/index.ts';
 
 export function installStatements(app: Hono<{ Variables: { actor: Actor } }>, db: Db) {
   const path = '/api/finance/statements';
+  app.post(`${path}/period`, async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const body = closing.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ code: 'INVALID' }, 400);
+    const result = await checkPeriod(db, actor, body.data);
+    return result ? c.json(result) : c.json({ code: 'CONFLICT' }, 409);
+  });
   app.get(path, async (c) => {
     const actor = c.get('actor');
     if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
-    return c.json({ tenant: actor.tenant, items: await recentChecks(db, actor.tenant) });
+    return c.json({
+      tenant: actor.tenant,
+      ...(await history(db, actor.tenant)),
+      items: await recentChecks(db, actor.tenant),
+    });
   });
   app.post(path, async (c) => {
     const actor = c.get('actor');

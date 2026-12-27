@@ -7,6 +7,7 @@ import { afterAll, expect, it } from 'vitest';
 import { installAudit } from '../../apps/api/audit.ts';
 import { auditCsv } from '../../apps/web/Audit.tsx';
 import type { Actor } from '../store/index.ts';
+import { audit } from './index.ts';
 
 if (!process.env.ACCT_TEST_URL) throw new Error('仅隔离测试库');
 const client = postgres(process.env.ACCT_TEST_URL);
@@ -81,4 +82,56 @@ it('审计只允许同租户管理员查看，分页按微秒和业务标识稳�
 });
 it('CSV 引号、换行及公式前缀均按文本转义', () => {
   expect(auditCsv([['  =1', '\t+2', '"x,y"', 'a\nb']])).toBe(`"'  =1","' +2","""x,y""","a b"`);
+});
+
+it('跨年度仍可追溯授权读取与轮换，三类密钥同秒同版本不合并，历史记录禁止覆盖', async () => {
+  const rollback = new Error('隔离审计样本');
+  await expect(
+    db.transaction(async (tx) => {
+      const tenant = randomUUID(),
+        actor = randomUUID();
+      await tx.execute(sql`insert into tenants(tenant,slug) values(${tenant},${tenant})`);
+      await tx.execute(
+        sql`insert into accounts(tenant,buyer,email,password_hash,role) values(${tenant},${actor},'admin@example.org','-','admin')`
+      );
+      await tx.execute(
+        sql`insert into admin_access(tenant,actor,kind,area,created_at) values(${tenant},${actor},'read','audit','2020-01-01T00:00Z')`
+      );
+      await tx.execute(
+        sql`insert into card_rotations(tenant,actor,version,created_at) values(${tenant},${actor},9,'2020-01-01T00:00Z')`
+      );
+      for (const scope of ['mail', 'mfa']) {
+        await tx.execute(
+          sql`insert into data_key_tags(scope,version,tag) values(${scope},9,${randomUUID()})`
+        );
+        await tx.execute(
+          sql`insert into data_rotations(tenant,actor,scope,version,created_at) values(${tenant},${actor},${scope},9,'2020-01-01T00:00Z')`
+        );
+      }
+      await expect(
+        tx.transaction(async (t) => t.execute(sql`delete from admin_access where tenant=${tenant}`))
+      ).rejects.toThrow();
+      await expect(
+        tx.transaction(async (t) =>
+          t.execute(sql`update card_rotations set version=10 where tenant=${tenant}`)
+        )
+      ).rejects.toThrow();
+      await expect(
+        tx.transaction(async (t) => t.execute(sql`delete from data_rotations where tenant=${tenant}`))
+      ).rejects.toThrow();
+      const result = await audit(tx, tenant, {
+        group: 'config',
+        from: '2020-01-01',
+        to: '2020-01-02',
+      });
+      expect(new Set(result.items.map((x) => x.key)).size).toBe(4);
+      expect(
+        result.items
+          .filter((x) => x.action === 'rotate')
+          .map((x) => x.ref)
+          .sort()
+      ).toEqual(['card:9', 'mail:9', 'mfa:9']);
+      throw rollback;
+    })
+  ).rejects.toBe(rollback);
 });

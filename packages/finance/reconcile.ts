@@ -139,6 +139,12 @@ async function checkFinance(db: PostgresJsDatabase, tenant: string) {
   UNION ALL
   SELECT 'overpaid:'||order_id FROM commission_debts WHERE tenant=${tenant} AND remaining<0
   UNION ALL
+  SELECT 'payout_invalid:'||p.id FROM payout_requests p JOIN withdrawals w USING(tenant,id)
+  WHERE p.tenant=${tenant} AND (w.state<>CASE p.state WHEN 'paid' THEN 'paid' WHEN 'cancelled' THEN 'rejected'
+    WHEN 'failed' THEN 'rejected' ELSE 'approved' END OR p.reference IS DISTINCT FROM w.reference
+    OR (p.state='paid' AND p.actor IS DISTINCT FROM w.payer)
+    OR (p.state='unknown' AND p.submitted_at<now()-interval '24 hours'))
+  UNION ALL
   SELECT 'return_unresolved:'||topup FROM (
     SELECT topup,created_at,resolved_at FROM stripe_returns WHERE tenant=${tenant}
     UNION ALL SELECT topup,created_at,resolved_at FROM channel_returns WHERE tenant=${tenant}

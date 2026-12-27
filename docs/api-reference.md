@@ -76,23 +76,23 @@
 
 ## 财务与审计
 
-| 方法与路径                                                                | 权限与用途                                                                                                                                        |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET `/api/finance`、`/api/finance/wallet`                                 | 登录用户按身份查看财务与本人钱包流水，流水可带 `before`                                                                                           |
-| POST `/api/withdrawals`，POST `/api/withdrawals/:id/{approve,reject,pay}` | 代理提交 `requestId,cents`。管理员审批、拒绝或登记打款，打款传 `reference`                                                                        |
-| GET、POST `/api/finance/members`                                          | 以下限管理员。按 `email` 查会员。写入 `email,version,requestId,action,cents,reason`。`freeze,resume,revoke` 使用 `"0"`，`credit,debit` 使用正分值 |
-| POST `/api/finance/relations`、`/api/finance/rates`                       | 代理关系传 `email,parent,bps`，分销让利传 `email,bps,version`                                                                                     |
-| GET、POST `/api/finance/reversals`                                        | 例外撤销已领取订单，查询可带 `id`，提交传 `id,reason`                                                                                             |
-| GET `/api/returns`，POST `/api/returns/:id/{start,check}`                 | 按 provider 选择 stripe、alipay 或 epay 整笔原路退款。用充值 ID，发起需 `reason`。未知结果只核对                                                  |
-| GET `/api/finance/reports`、`/api/audit`                                  | 必填 `from,to`，UTC 日期，含起始不含截止，最长 366 天。审计可传 `id,group,before`，每页 100 条，下一页使用 `next` 作为 `before`                   |
+| 方法与路径                                                                     | 权限与用途                                                                                                                                                          |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET `/api/finance`、`/api/finance/wallet`                                      | 登录用户按身份查看财务与本人钱包流水，流水可带 `before`                                                                                                             |
+| POST `/api/withdrawals`，POST `/api/withdrawals/:id/{approve,reject,pay,send}` | 代理提交 `requestId,cents`。管理员审批、拒绝或登记打款，人工打款传 `reference`。网关模式的 `send` 传 `confirm=true` 和整数分字符串 `cents`，见[提现网关](payout.md) |
+| GET、POST `/api/finance/members`                                               | 以下限管理员。按 `email` 查会员。写入 `email,version,requestId,action,cents,reason`。`freeze,resume,revoke` 使用 `"0"`，`credit,debit` 使用正分值                   |
+| POST `/api/finance/relations`、`/api/finance/rates`                            | 代理关系传 `email,parent,bps`，分销让利传 `email,bps,version`                                                                                                       |
+| GET、POST `/api/finance/reversals`                                             | 例外撤销已领取订单，查询可带 `id`，提交传 `id,reason`                                                                                                               |
+| GET `/api/returns`，POST `/api/returns/:id/{start,check}`                      | 按 provider 选择 stripe、alipay 或 epay 整笔原路退款。用充值 ID，发起需 `reason`。未知结果只核对                                                                    |
+| GET `/api/finance/reports`、`/api/audit`                                       | 必填 `from,to`，UTC 日期，含起始不含截止，最长 366 天。审计可传 `id,group,before`，每页 100 条，下一页使用 `next` 作为 `before`                                     |
 
 审计分类为 `all,member,config,branch,catalog,commission,payout,refund,stock,alert`。CSV 在界面生成。审计仅导出已加载记录，报表导出所选期间。
 
 ## 运营与扩展接口
 
-- `GET /api/manage/card-keys` 返回本店当前版本、待处理数与可切换版本。管理员提交 `POST /api/manage/card-keys` 的 version、next。每次最多处理 50 行，版本相等时继续当前轮换。
+- `GET /api/manage/{card,mfa,mail}-keys` 返回本店当前版本、待处理数与可切换版本。管理员提交 `POST /api/manage/{card,mfa,mail}-keys` 的 version、next。每次最多处理 50 行，版本相等时继续当前轮换。
 - `POST /api/audit/export` 记录 area（audit 或 finance）及导出行数 count，前端得到确认后再生成文件。
-- `GET /api/finance/statements` 返回最近 30 批核对结果。管理员可 POST 同一路径上传[标准日结单](integrations.md)。
+- `GET /api/finance/statements` 返回最近 30 批核对结果。管理员可 POST 同一路径上传[标准日结单](integrations.md)。`POST /api/finance/statements/period` 使用 from、to 和 close 执行[期间核对或关账](closing.md)。
 - `GET /api/tiers` 查询等级。管理员使用 `POST /api/tiers/config` 设定价格、直接奖励与让利。用户通过 `POST /api/tiers/upgrade` 明确确认单次升级。
 - 普通购买可传 promoCents。试算与退款见[消费金规则](../packages/referrals/README.md)。选号规则 premiums 按库存编号映射到 label 和 extra（非负分字符串），最多 100 项。
 - 分销余额与批量请求见[分销 API](../packages/reseller/README.md)。采购参考量见 `GET /api/upstream/availability`。

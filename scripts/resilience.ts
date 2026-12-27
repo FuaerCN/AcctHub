@@ -1,0 +1,325 @@
+import assert from 'node:assert/strict';
+import { type ChildProcess, execFileSync, fork } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { setTimeout as wait } from 'node:timers/promises';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import postgres from 'postgres';
+import { inspect } from '../packages/finance/reconcile.ts';
+import { issueSession } from '../packages/identity/index.ts';
+import { balance, post } from '../packages/ledger/index.ts';
+
+const seconds = Number(process.argv[2] ?? 180);
+assert(Number.isInteger(seconds) && seconds >= 5 && seconds <= 3600, '压测时长应为 5 至 3600 秒');
+const secret = () => randomBytes(32).toString('hex');
+const keys = () => JSON.stringify({ 1: secret(), 2: secret() });
+const docker = (...args: string[]) =>
+  execFileSync('docker', args, { encoding: 'utf8', timeout: 60000 }).trim();
+const children = new Set<ChildProcess>();
+const env: NodeJS.ProcessEnv = {
+  PATH: process.env.PATH,
+  SystemRoot: process.env.SystemRoot,
+  HOST: '127.0.0.1',
+  PORT: '0',
+  NODE_ENV: 'production',
+  STORE_CARD_KEYS: keys(),
+  STORE_MAIL_KEYS: keys(),
+  STORE_MFA_KEYS: keys(),
+};
+function start(name: 'api' | 'jobs', url: string) {
+  const child = fork(`apps/${name}/main.ts`, [], { env: { ...env, DATABASE_URL: url }, execArgv: [] });
+  children.add(child);
+  child.once('exit', () => children.delete(child));
+  return child;
+}
+async function kill(child: ChildProcess) {
+  if (!children.has(child)) return;
+  const exited = once(child, 'exit');
+  child.kill('SIGKILL');
+  await exited;
+}
+async function until(check: () => Promise<boolean>, reason: string, ms = 30000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await check()) return;
+    await wait(200);
+  }
+  throw new Error(reason);
+}
+async function launch(url: string) {
+  const child = start('api', url);
+  const [address] = await once(child, 'message', { signal: AbortSignal.timeout(20000) });
+  const origin = `http://127.0.0.1:${address.port}`;
+  const ready = async () =>
+    fetch(`${origin}/readyz`, { signal: AbortSignal.timeout(2500) })
+      .then(async (r) => (await r.json()).ready === true)
+      .catch(() => false);
+  await until(ready, '接口未就绪');
+  return { child, origin, ready };
+}
+const rootPassword = secret(),
+  runtime = secret();
+// Docker 的随机映射会在重启后改变，先申请一个本机空闲端口再固定映射。
+const listener = createServer().listen(0, '127.0.0.1');
+await once(listener, 'listening');
+const addr = listener.address();
+assert(addr && typeof addr !== 'string');
+listener.close();
+await once(listener, 'close');
+const id = docker(
+  'run',
+  '-d',
+  '-p',
+  `127.0.0.1:${addr.port}:5432`,
+  '-e',
+  `POSTGRES_PASSWORD=${rootPassword}`,
+  'postgres:16-alpine'
+);
+assert.match(id, /^[a-f0-9]{64}$/);
+const port = () => docker('port', id, '5432/tcp').split(':').at(-1);
+async function pgReady(container = id) {
+  await until(async () => {
+    try {
+      docker('exec', container, 'pg_isready', '-q', '-h', '127.0.0.1', '-U', 'postgres');
+      return true;
+    } catch {
+      return false;
+    }
+  }, '数据库未就绪');
+}
+try {
+  await pgReady();
+  const root = `postgres://postgres:${rootPassword}@127.0.0.1:${port()}/postgres`;
+  const url = root.replace(`postgres:${rootPassword}@`, `accthub_runtime:${runtime}@`);
+  execFileSync(process.execPath, ['scripts/pg-migrate.mjs'], {
+    stdio: 'inherit',
+    env: { ...env, DATABASE_URL: root, STORE_RUNTIME_PASSWORD: runtime },
+  });
+  await exercise(root, url);
+} finally {
+  await Promise.allSettled([...children].map(kill));
+  docker('rm', '-f', '-v', id);
+}
+
+async function exercise(root: string, url: string) {
+  const sql = postgres(url, { max: 3, connect_timeout: 4 });
+  const admin = postgres(root, { max: 2, connect_timeout: 4 });
+  const db = drizzle(sql);
+  try {
+    const tenant = randomUUID(),
+      buyer = randomUUID(),
+      sku = randomUUID(),
+      wallet = `wallet:${buyer}`;
+    const stock = 1000000,
+      initial = 100000000n;
+    await sql`insert into tenants(tenant,slug) values(${tenant},${tenant})`;
+    await sql`insert into accounts(tenant,buyer,email,role,password_hash) values(${tenant},${buyer},'test@example.org','admin','-')`;
+    await sql`insert into offers(tenant,sku,title,price,cost,available) values(${tenant},${sku},'单品',100,40,${stock})`;
+    await post(db, tenant, 'seed', 'cash', wallet, initial);
+    await post(db, tenant, 'goods', 'inventory', 'equity', BigInt(stock * 40));
+    const token = await issueSession(db, tenant, buyer);
+    const nodes = await Promise.all([launch(url), launch(url)]);
+    const ids = new Set<string>();
+    let claimed = 0;
+    const times: number[] = [];
+    async function send(i: number, path: string, body: object, measure = false) {
+      const t = performance.now();
+      const r = await fetch(`${nodes[i].origin}/api/${path}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(20000),
+      });
+      const data = (await r.json()) as {
+        id: string;
+        state: string;
+        code: string;
+        remaining: string;
+        version: number;
+      };
+      if (measure) times.push(performance.now() - t);
+      if (!r.ok && !(r.status === 409 && data.code === 'ORDER_FINAL'))
+        throw new Error(`${path} ${r.status} ${data.code}`);
+      return data;
+    }
+    const cmd = () => ({ sku, requestId: randomUUID(), expectedCents: '100' });
+    // 在数据库确认请求已被行锁阻塞后切断进程，重试仍使用最初的命令。
+    const first = cmd();
+    await admin.begin(async (tx) => {
+      await tx`select 1 from offers for update`;
+      const pending = send(0, 'orders', first).then(
+        () => false,
+        () => true
+      );
+      await until(
+        async () =>
+          (
+            await admin`select 1 from pg_stat_activity where usename='accthub_runtime' and wait_event_type='Lock' and query like '%from offers%'`
+          ).length > 0,
+        '下单没有等待行锁',
+        9000
+      );
+      await kill(nodes[0].child);
+      assert(await pending);
+    });
+    const order = await send(1, 'orders', first);
+    ids.add(order.id);
+    nodes[0] = await launch(url);
+    assert.equal((await send(0, 'orders', first)).id, order.id);
+    // 强制进程在已领取任务、尚未写入时间线时退出。
+    await admin.begin(async (tx) => {
+      await tx`lock table purchase_timeline in access exclusive mode`;
+      const worker = start('jobs', url);
+      await until(
+        async () => (await sql`select 1 from jobs where status='leased'`).length === 1,
+        '任务未被领取'
+      );
+      await kill(worker);
+    });
+    const crash = Date.now();
+    docker('restart', '-t', '0', id);
+    await pgReady();
+    assert.equal(port(), new URL(url).port, '重启后数据库端口变化');
+    for (const node of nodes) await until(node.ready, '数据库重启后接口未恢复');
+    console.info('数据库恢复至双实例就绪耗时（毫秒）', Date.now() - crash);
+    assert.equal((await send(0, 'orders', first)).id, order.id);
+    assert.equal((await send(1, `orders/${order.id}/refund`, {})).state, 'refunded');
+    const workers = [start('jobs', url), start('jobs', url)];
+
+    let running = true;
+    const started = performance.now();
+    const deadline = started + seconds * 1000;
+    async function hot(i: number) {
+      while (running && performance.now() < deadline) {
+        const input = cmd();
+        const [a, b] = await Promise.all([
+          send(i, 'orders', input, true),
+          send(1 - i, 'orders', input, true),
+        ]);
+        assert.equal(a.id, b.id);
+        assert(!ids.has(a.id));
+        ids.add(a.id);
+        const [c, r] = await Promise.all([
+          send(i, `orders/${a.id}/claim`, {}, true),
+          send(1 - i, `orders/${a.id}/refund`, {}, true),
+        ]);
+        assert(
+          (c.state === 'claimed' && r.code === 'ORDER_FINAL') ||
+            (r.state === 'refunded' && c.code === 'ORDER_FINAL')
+        );
+        if (c.state === 'claimed') claimed++;
+      }
+    }
+    try {
+      await Promise.all(Array.from({ length: 6 }, (_, i) => hot(i % 2)));
+    } finally {
+      running = false;
+    }
+    const elapsed = performance.now() - started;
+    times.sort((a, b) => a - b);
+    const p = (fraction: number) => Math.round(times[Math.floor((times.length - 1) * fraction)]);
+    console.log({
+      seconds: Math.round(elapsed / 1000),
+      requests: times.length,
+      rps: Math.round((times.length * 1000) / elapsed),
+      p50: p(0.5),
+      p95: p(0.95),
+      p99: p(0.99),
+      orders: ids.size,
+      claimed,
+    });
+    await until(
+      async () => (await sql`select 1 from jobs where status<>'done' limit 1`).length === 0,
+      '时间线未追平',
+      120000
+    );
+    for (const worker of workers) assert(children.has(worker));
+    const [{ n }] = await sql`select count(*)::int n from jobs where generation>1`;
+    assert(n >= 1);
+    const verify = async (conn: ReturnType<typeof postgres>) => {
+      const check = drizzle(conn);
+      const [s] =
+        await conn`select (select count(*)::int from purchases) total,(select count(*)::int from purchases where state='claimed') claimed,(select count(*)::int from purchases where state='refunded') refunded,(select count(*)::int from purchase_timeline) events,(select available from offers) stock`;
+      assert.deepEqual(
+        { ...s },
+        {
+          total: ids.size,
+          claimed,
+          refunded: ids.size - claimed,
+          events: ids.size * 2,
+          stock: stock - claimed,
+        }
+      );
+      assert.equal(await balance(check, tenant, wallet), initial - BigInt(claimed * 100));
+      assert.equal(await balance(check, tenant, 'sales'), BigInt(claimed * 100));
+      assert.equal(await balance(check, tenant, 'inventory'), BigInt((claimed - stock) * 40));
+      assert.equal(await balance(check, tenant, 'unearned'), 0n);
+      const result = await check.transaction((tx) => inspect(tx, tenant), {
+        isolationLevel: 'repeatable read',
+      });
+      assert.equal(result.count, 0);
+    };
+    await verify(sql);
+    const restore = Date.now();
+    // 冷恢复使用另一容器和空数据卷，先下线原库，禁止误读源库。
+    const dump = execFileSync('docker', ['exec', id, 'pg_dump', '-U', 'postgres', '-Fc', '-d', 'postgres'], {
+      maxBuffer: 128 * 1024 * 1024,
+      timeout: 120000,
+    });
+    await Promise.all([...children].map(kill));
+    docker('stop', '-t', '5', id);
+    const copy = docker(
+      'run',
+      '-d',
+      '-p',
+      '127.0.0.1::5432',
+      '-e',
+      `POSTGRES_PASSWORD=${rootPassword}`,
+      'postgres:16-alpine'
+    );
+    assert.match(copy, /^[a-f0-9]{64}$/);
+    try {
+      await pgReady(copy);
+      docker(
+        'exec',
+        copy,
+        'createuser',
+        '-U',
+        'postgres',
+        '--no-inherit',
+        '--no-superuser',
+        '--no-createdb',
+        '--no-createrole',
+        'accthub_runtime'
+      );
+      execFileSync(
+        'docker',
+        ['exec', '-i', copy, 'pg_restore', '-U', 'postgres', '--exit-on-error', '-d', 'postgres'],
+        { input: dump, timeout: 120000 }
+      );
+      const newRoot = new URL(root);
+      newRoot.port = docker('port', copy, '5432/tcp').split(':').at(-1) ?? '';
+      const fresh = secret();
+      execFileSync(process.execPath, ['scripts/pg-migrate.mjs'], {
+        stdio: 'inherit',
+        env: { ...env, DATABASE_URL: newRoot.href, STORE_RUNTIME_PASSWORD: fresh },
+      });
+      const restoredUrl = newRoot.href.replace(`postgres:${rootPassword}@`, `accthub_runtime:${fresh}@`);
+      const restored = postgres(restoredUrl);
+      try {
+        await verify(restored);
+        nodes[1] = await launch(restoredUrl);
+        assert.equal((await send(1, 'orders', first)).id, order.id);
+        await verify(restored);
+      } finally {
+        await restored.end();
+      }
+    } finally {
+      docker('rm', '-f', '-v', copy);
+    }
+    console.log('任务接管、双库账本与恢复后重放通过，备份到复核耗时（毫秒）', Date.now() - restore);
+  } finally {
+    await Promise.allSettled([sql.end({ timeout: 3 }), admin.end({ timeout: 3 })]);
+  }
+}

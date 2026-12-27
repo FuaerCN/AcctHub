@@ -3,6 +3,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
+import { verifyDataKeys } from '../../packages/keys/index.ts';
 import { verifyKeyRing } from '../../packages/store/keyring.ts';
 import { createApp } from './app.ts';
 import { networkPolicy } from './network.ts';
@@ -16,16 +17,19 @@ const client = postgres(process.env.DATABASE_URL, {
 const db = drizzle(client);
 try {
   await verifyKeyRing(db);
+  await verifyDataKeys(db, 'mfa');
+  await verifyDataKeys(db, 'mail');
 } catch {
   await client.end();
-  throw new Error('无法确认库存密钥版本，请核对密钥环和数据库迁移');
+  throw new Error('无法确认持久数据密钥版本，请核对三个密钥环和数据库迁移');
 }
 const app = createApp(db);
 app.get('/readyz', async (c) => {
   c.header('Cache-Control', 'no-store');
   try {
     const [result] = await db.execute(
-      sql`select current_user='accthub_runtime' and has_table_privilege('purchases','SELECT') and has_table_privilege('ledger_entries','INSERT') and not has_table_privilege('ledger_balances','UPDATE') as ready`
+      sql`select current_user='accthub_runtime' and has_table_privilege('purchases','SELECT') and not exists(select from unnest(array['tenant','event','debit','credit','cents']) as fields(col)
+ where not has_column_privilege('ledger_entries',col,'INSERT')) and not has_column_privilege('ledger_entries','posted_at','INSERT') and not has_table_privilege('ledger_balances','UPDATE') as ready`
     );
     if (result?.ready) return c.json({ ready: true });
   } catch {
@@ -42,4 +46,5 @@ const server = serve({
   hostname: process.env.HOST ?? '127.0.0.1',
   port: Number(process.env.PORT ?? 3100),
 });
+server.once('listening', () => process.send?.(server.address()));
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => server.close(() => void client.end()));

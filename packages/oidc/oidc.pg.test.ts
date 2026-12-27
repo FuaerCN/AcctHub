@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { Hono } from 'hono';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
@@ -40,7 +40,6 @@ it('本地模拟 OIDC 签发方，实际执行发现、签名校验、绑定、�
       { origin: 'https://other.invalid', issuer: 'https://id2.invalid', id: 'other', secret: randomUUID() },
     ])
   );
-  vi.stubEnv('STORE_MFA_KEY', randomBytes(32).toString('hex'));
   const { privateKey, publicKey } = await generateKeyPair('RS256');
   const jwk = await exportJWK(publicKey);
   let nonce = '';

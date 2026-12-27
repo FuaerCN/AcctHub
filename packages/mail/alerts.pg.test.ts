@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
@@ -15,7 +15,6 @@ it('异常和暂停只通知店内管理员，竞争调度只排一次，外部�
       buyer = randomUUID();
     vi.stubEnv('MAIL_BRANDS', JSON.stringify({ [tenant]: { subject: '测试店', footer: '营业时间' } }));
     vi.stubEnv('MAIL_FROM', 'admin@example.org');
-    vi.stubEnv('STORE_MAIL_KEY', randomBytes(32).toString('hex'));
     vi.stubEnv('MAIL_GATEWAY_URL', 'https://test.invalid/mail');
     vi.stubEnv('MAIL_GATEWAY_TOKEN', 'test');
     const delivered: string[] = [];

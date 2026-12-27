@@ -7,11 +7,12 @@ export const period = z
   .object({ from: day, to: day })
   .refine(({ from, to }) => from < to && Date.parse(to) - Date.parse(from) <= 366 * 86400000);
 
-/** 按入账日归属。充值、打款与采购是资金流动，和确认收入及销售成本分开显示。 */
-export function reports(db: PostgresJsDatabase, tenant: string, { from, to }: z.infer<typeof period>) {
-  return db.transaction(
-    async (tx) => {
-      const daily = await tx.execute(sql`
+export async function dailyReport(
+  tx: PostgresJsDatabase,
+  tenant: string,
+  { from, to }: z.infer<typeof period>
+) {
+  const daily = await tx.execute(sql`
     WITH days AS (
       SELECT ${from}::date+i AS day FROM generate_series(0,${to}::date-${from}::date-1) i
     ), flow AS (
@@ -44,6 +45,13 @@ export function reports(db: PostgresJsDatabase, tenant: string, { from, to }: z.
       coalesce(sum(refunds),0)::text AS refunds
     FROM days LEFT JOIN flow USING(day)
     GROUP BY GROUPING SETS ((day),()) ORDER BY day DESC NULLS FIRST`);
+  return daily;
+}
+/** 按入账日归属。充值、打款与采购是资金流动，和确认收入及销售成本分开显示。 */
+export function reports(db: PostgresJsDatabase, tenant: string, { from, to }: z.infer<typeof period>) {
+  return db.transaction(
+    async (tx) => {
+      const daily = await dailyReport(tx, tenant, { from, to });
       const [status] = await tx.execute(sql`SELECT checked_at AS at,issues,
      checked_at < transaction_timestamp()-interval '35 minutes' AS stale
      FROM finance_status WHERE tenant=${tenant}`);

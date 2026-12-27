@@ -457,7 +457,7 @@ export function PublicShop({ slug, t }: { slug: string; t: Text }) {
             {items.map((item) => (
               <article key={item.sku}>
                 <div className="between">
-                  <b>{item.title}</b>
+                  <h3 style={{ fontSize: 'inherit', margin: 0 }}>{item.title}</h3>
                   <strong>
                     ¥{formatCny(BigInt(item.price))}
                     <FxPrice cents={item.price} />

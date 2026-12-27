@@ -1,28 +1,11 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
-import { z } from 'zod';
+import { decrypt, encrypt, keysFor } from '../keys/index.ts';
 import { Conflict } from './conflict.ts';
-
 export function ring() {
   try {
-    const raw = process.env.STORE_CARD_KEYS_FILE
-      ? readFileSync(process.env.STORE_CARD_KEYS_FILE, 'utf8')
-      : process.env.STORE_CARD_KEYS;
-    const parsed = z
-      .record(z.string().regex(/^[1-9]\d{0,8}$/), z.string().regex(/^[0-9a-f]{64}$/i))
-      .parse(JSON.parse(raw ?? ''));
-    const seen = new Set([
-      process.env.STORE_MFA_KEY?.toLowerCase(),
-      process.env.STORE_MAIL_KEY?.toLowerCase(),
-    ]);
-    const keys = new Map<number, Buffer>();
-    for (const [v, hex] of Object.entries(parsed)) {
-      if (seen.has(hex.toLowerCase())) throw new Error();
-      seen.add(hex.toLowerCase());
-      keys.set(Number(v), Buffer.from(hex, 'hex'));
-    }
+    const keys = keysFor('card');
     if (!keys.size) throw new Error();
     return keys;
   } catch {
@@ -38,19 +21,10 @@ export function secret(keys: Keys, version: number) {
 export const fingerprint = (key: Buffer, tenant: string, code: string) =>
   createHmac('sha256', key).update(`stock:${tenant}:${code}`).digest('hex');
 export function seal(key: Buffer, tenant: string, sku: string, code: string) {
-  const iv = randomBytes(12),
-    cipher = createCipheriv('aes-256-gcm', key, iv);
-  cipher.setAAD(Buffer.from(`${tenant}:${sku}`));
-  return Buffer.concat([iv, cipher.update(code, 'utf8'), cipher.final(), cipher.getAuthTag()]).toString(
-    'base64'
-  );
+  return encrypt(key, `${tenant}:${sku}`, code);
 }
 export function open(key: Buffer, tenant: string, sku: string, sealed: string) {
-  const data = Buffer.from(sealed, 'base64');
-  const cipher = createDecipheriv('aes-256-gcm', key, data.subarray(0, 12));
-  cipher.setAAD(Buffer.from(`${tenant}:${sku}`));
-  cipher.setAuthTag(data.subarray(-16));
-  return Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]).toString('utf8');
+  return decrypt(key, `${tenant}:${sku}`, sealed);
 }
 function keyTag(keys: Keys, v: number) {
   return createHmac('sha256', secret(keys, v)).update('accthub:card-key').digest('hex');

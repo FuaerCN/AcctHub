@@ -26,7 +26,7 @@ export const statement = z
     rows: z.array(line).max(10000),
   })
   .refine((v) => new Set(v.rows.map(ref)).size === v.rows.length);
-const sources = {
+export const sources = {
   stripe: sql`select tenant,merchant,'payment' as kind,payment_id as receipt,cents,paid_at as at from topups where state='paid'
  union all select r.tenant,t.merchant,'refund',r.refund_id,r.cents,r.resolved_at from stripe_returns r join topups t on r.tenant=t.tenant and r.topup=t.id where r.state='succeeded'`,
   usdt: sql`select tenant,network as merchant,'payment' as kind,hash||':'||event_index as receipt,cents,reviewed_at as at from usdt_topups where state='paid'
@@ -36,20 +36,29 @@ const sources = {
   epay: sql`select tenant,merchant,'payment' as kind,trade_no as receipt,cents,paid_at as at from epay_topups where state='paid'
  union all select tenant,merchant,'refund',refund_id,cents,resolved_at from channel_returns where provider='epay' and state='succeeded'`,
 };
+export async function localRows(tx: Db, tenant: string, day: string, channel: keyof typeof sources) {
+  const local =
+    await tx.execute<Line>(sql`select merchant,kind,receipt,cents::text from (${sources[channel]}) t where tenant=${tenant}
+ and at>=${day}::date::timestamp at time zone 'UTC' and at<(${day}::date+1)::timestamp at time zone 'UTC' limit 10001`);
+  return local;
+}
+export function statementDigest(local: Line[], rows: Line[]) {
+  const canonical = (items: Line[]) =>
+    items.map((r) => JSON.stringify([r.merchant, r.kind, r.receipt, r.cents])).sort();
+  const hash = digest(JSON.stringify([canonical(local), canonical(rows)]));
+  return hash;
+}
 export async function compare(db: Db, input: z.infer<typeof statement>, actor: string | null) {
   const { day, tenant, channel, rows } = input;
   return db.transaction(async (tx) => {
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${[day, tenant, channel].join(':')},0))`
     );
-    const local =
-      await tx.execute<Line>(sql`select merchant,kind,receipt,cents::text from (${sources[channel]}) t where tenant=${tenant}
- and at>=${day}::date::timestamp at time zone 'UTC' and at<(${day}::date+1)::timestamp at time zone 'UTC' limit 10001`);
+    await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtextextended('close:'||${tenant}::text,0))`);
+    const local = await localRows(tx, tenant, day, channel);
     if (local.length > 10000) throw new RangeError('单日超过核对上限');
     // 渠道补单、撤回修订和本地迟到入账均需重算。顺序变化不影响对账。
-    const canonical = (items: Line[]) =>
-      items.map((r) => JSON.stringify([r.merchant, r.kind, r.receipt, r.cents])).sort();
-    const hash = digest(JSON.stringify([canonical(local), canonical(rows)]));
+    const hash = statementDigest(local, rows);
     if (!actor) {
       const [prior] = await tx.execute(
         sql`select digest,actor from statement_checks where tenant=${tenant} and day=${day} and channel=${channel} and checked_at>now()-interval '12 hours' order by checked_at desc limit 1`

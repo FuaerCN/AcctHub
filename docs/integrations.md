@@ -4,7 +4,7 @@
 
 在 API 进程注入 STORE_CARD_KEYS，内容形如 `{"1":"<原密钥>","2":"<新密钥>"}`。每个值使用独立随机生成的 64 位十六进制字符串，示例占位符不能用于部署。已有 PostgreSQL 库升级时，版本 1 必须沿用原 STORE_CARD_KEY 的值，单密钥变量已移除。首次启动核对数据库所需版本与密钥标记，历史无标记的版本先抽取库存验证解密和指纹。失败时停止启动，核查挂载、备份与版本，切勿重新生成同版本密钥。
 
-如需热更新，可在 Compose 叠加文件中只读挂载密钥目录，并将 STORE_CARD_KEYS_FILE 设为容器内绝对路径。文件内容与环境变量格式相同，优先读取文件。文件不可用时操作失败。使用密钥管理系统分发文件，在目录内原子替换，避免覆盖写入期间读到部分内容。
+如需热更新，可在 Compose 叠加文件中只读挂载密钥目录，并将 STORE_CARD_KEYS_FILE 设为容器内绝对路径。文件内容与环境变量格式相同，同一密钥环只能配置文件或环境变量其中一种。文件不可用时操作失败。使用密钥管理系统分发文件，在目录内原子替换，避免覆盖写入期间读到部分内容。
 
 1. 将包含新旧版本的密钥环分发到全部 API 实例，确认每个实例都能读取。环境变量模式需要滚动重建实例。版本号全局对应唯一密钥，禁止复用。
 2. 逐店打开管理页的卡密密钥轮换，选择更大的版本。首次提交同时切换新写入版本。库存使用 AES-256-GCM 绑定店铺和商品，轮换时重新计算店内去重指纹。
@@ -16,7 +16,7 @@ SELECT DISTINCT key_version FROM stock_cards
 UNION SELECT max(version) FROM card_rotations GROUP BY tenant;
 ```
 
-5. 备份并试恢复数据库及配套密钥环，确认历史备份仍能取得其对应密钥，再从在线配置移除旧版本。轮换记录保留操作人和版本。STORE_MFA_KEY 和 STORE_MAIL_KEY 独立管理，本流程不更改登录验证器与在途邮件的密钥。
+5. 备份并试恢复数据库及配套密钥环，确认历史备份仍能取得其对应密钥，再从在线配置移除旧版本。轮换记录保留操作人和版本。登录验证器和在途邮件可分别在线轮换，见[三个密钥环的运维流程](keys.md)。
 
 ## 收款、采购和原路退款
 
@@ -52,6 +52,6 @@ UNION SELECT max(version) FROM card_rotations GROUP BY tenant;
 
 ## 登录、邮件和审计
 
-按[登录配置](../packages/oidc/README.md)为每个域名设置 OIDC_PROVIDERS，配合 SITE_HOSTS 绑定店铺。邮件使用 MAIL_FROM 和独立 STORE_MAIL_KEY。使用 Resend 时设置 RESEND_API_KEY，或设置 MAIL_GATEWAY_URL 和 MAIL_GATEWAY_TOKEN 切换至 HTTPS 网关。网关接收 Bearer 认证的 JSON POST，字段为 from、to 数组、subject、text，须按 Idempotency-Key 去重，成功返回含非空字符串 id 的 JSON 对象。
+按[登录配置](../packages/oidc/README.md)为每个域名设置 OIDC_PROVIDERS，配合 SITE_HOSTS 绑定店铺。邮件使用 MAIL_FROM 和独立 STORE_MAIL_KEYS。使用 Resend 时设置 RESEND_API_KEY，或设置 MAIL_GATEWAY_URL 和 MAIL_GATEWAY_TOKEN 切换至 HTTPS 网关。网关接收 Bearer 认证的 JSON POST，字段为 from、to 数组、subject、text，须按 Idempotency-Key 去重，成功返回含非空字符串 id 的 JSON 对象。
 
 MAIL_BRANDS 为按店铺 slug 索引的对象，可覆盖 sender、subject、footer。STORE_ALERT_LANG 默认 zh-CN。任务每 30 秒检查交易开关、财务及日结异常，向管理员排队发送提醒。凭据在授权页面领取。管理端业务读取与导出申请留痕，导出记录只能证明请求发生。

@@ -47,11 +47,29 @@ const labels: Record<string, string[]> = {
   ],
 };
 const state = z.object({ version: z.number(), remaining: z.string() });
-export function Rotation({ session, t, lang }: Props & { lang: string }) {
+const names: Record<string, string[]> = {
+  'zh-CN': ['验证器密钥轮换', '邮件密钥轮换', '未配置'],
+  'zh-TW': ['驗證器金鑰輪替', '郵件金鑰輪替', '未設定'],
+  en: ['Authenticator key rotation', 'Mail key rotation', 'Not configured'],
+  ja: ['認証用鍵の更新', 'メール鍵の更新', '未設定'],
+  ko: ['인증 키 교체', '메일 키 교체', '미설정'],
+};
+type Options = Props & { lang: string };
+export function Rotation(props: Options) {
+  return (
+    <>
+      {(['card', 'mfa', 'mail'] as const).map((scope) => (
+        <KeyPanel key={scope} scope={scope} {...props} />
+      ))}
+    </>
+  );
+}
+function KeyPanel({ session, t, lang, scope }: Options & { scope: 'card' | 'mfa' | 'mail' }) {
+  const [mfa, mail, disabled] = names[lang] ?? names.en;
   const [title, current, left, start, more, help] = labels[lang] ?? labels.en;
-  const path = '/manage/card-keys';
+  const path = `/manage/${scope}-keys`;
   const q = useQuery({
-    queryKey: ['cardKeys'],
+    queryKey: ['rotation', path],
     queryFn: () => api(state.extend({ available: z.array(z.number()) }), session, path),
     retry: false,
   });
@@ -82,12 +100,13 @@ export function Rotation({ session, t, lang }: Props & { lang: string }) {
   const d = q.data;
   return (
     <details>
-      <summary>{title}</summary>
-      <p>{help}</p>
+      <summary>{{ card: title, mfa, mail }[scope]}</summary>
+      <p>{q.data?.version === 0 ? disabled : help}</p>
       {q.error ? (
         <p role="alert">{t[issue(q.error)]}</p>
       ) : (
-        d && (
+        d &&
+        d.version > 0 && (
           <>
             <p>
               {current} · {d.version} / {left} · {change.isPending ? (leftCount ?? d.remaining) : d.remaining}

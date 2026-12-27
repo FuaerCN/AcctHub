@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { Hono } from 'hono';
@@ -86,7 +86,6 @@ it('领取快照不因商品变更漂移，过期不归还凭据，撤销或过�
     db.execute(sql`UPDATE stock_cards SET order_id=NULL WHERE order_id=${expired}`)
   ).rejects.toThrow();
   expect((await call(member, 'seats/language', { lang: 'en' })).status).toBe(200);
-  vi.stubEnv('STORE_MAIL_KEY', randomBytes(32).toString('hex'));
   vi.stubEnv('MAIL_FROM', 'test@test.org');
   vi.stubEnv('RESEND_API_KEY', 'offline');
   const inbox: string[] = [];

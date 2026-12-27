@@ -3,13 +3,15 @@ import { dirname, relative, resolve } from 'node:path';
 import ts from 'typescript';
 
 const rules = {
+  'packages/keys': [],
   'packages/money': [],
   'packages/contracts': ['packages/money'],
   'packages/ledger': [],
   'packages/jobs': [],
-  'packages/identity': ['packages/mail', 'packages/referrals'],
+  'packages/identity': ['packages/keys', 'packages/mail', 'packages/referrals'],
   'packages/finance': ['packages/ledger', 'packages/money', 'packages/contracts'],
   'packages/store': [
+    'packages/keys',
     'packages/finance',
     'packages/money',
     'packages/contracts',
@@ -42,12 +44,13 @@ const rules = {
   'packages/seats': ['packages/mail'],
   'packages/hooks': [],
   'packages/content': ['packages/mail'],
-  'packages/mail': [],
+  'packages/mail': ['packages/keys'],
   'packages/referrals': ['packages/finance', 'packages/store'],
   'packages/epay': ['packages/ledger', 'packages/money'],
   'packages/pricing': ['packages/store'],
   'packages/tiers': ['packages/ledger', 'packages/finance'],
   'apps/api': [
+    'packages/keys',
     'packages/tiers',
     'packages/fx',
     'packages/seats',
@@ -79,6 +82,7 @@ const rules = {
     'packages/contracts',
   ],
   'apps/jobs': [
+    'packages/keys',
     'packages/usdt',
     'packages/seats',
     'packages/hooks',
@@ -90,6 +94,26 @@ const rules = {
     'packages/group',
     'packages/finance',
   ],
+};
+// 限制静态 SQL 中关键事实的写入归属。动态表名仍由领域测试和数据库权限约束。
+const writers = {
+  ledger_entries: ['packages/ledger'],
+  ledger_balances: [],
+  withdrawals: ['packages/finance'],
+  payout_requests: ['packages/finance'],
+  period_checks: ['packages/finance'],
+  statement_checks: ['packages/finance'],
+  stripe_returns: ['packages/returns'],
+  channel_returns: ['packages/returns'],
+  usdt_returns: ['packages/usdt'],
+  admin_access: ['packages/audit'],
+  card_key_tags: ['packages/store'],
+  card_rotations: ['packages/store'],
+  data_key_tags: ['packages/keys'],
+  data_rotations: ['packages/keys'],
+  account_factors: ['packages/identity', 'packages/keys'],
+  mail_outbox: ['packages/mail', 'packages/keys'],
+  stock_cards: ['packages/store', 'packages/support'],
 };
 const checked = new Set();
 function verifyGraph(owner, path = []) {
@@ -125,6 +149,15 @@ for (const root of ['packages', 'apps']) {
       }
     }
     function visit(node) {
+      if (ts.isTaggedTemplateExpression(node) && node.tag.getText(source) === 'sql') {
+        const query = node.template.getText(source).replaceAll('"', '').toLowerCase();
+        for (const [, table] of query.matchAll(
+          /\b(?:insert\s+into|update|delete\s+from|truncate(?:\s+table)?)\s+(?:public\.)?([a-z_][a-z0-9_]*)/g
+        )) {
+          if (Object.hasOwn(writers, table) && !writers[table].includes(owner))
+            throw new Error(`跨域写入违规 ${path} → ${table}`);
+        }
+      }
       if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier)
         check(node.moduleSpecifier.text);
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {

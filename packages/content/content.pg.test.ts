@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
@@ -73,7 +73,6 @@ it('店铺公告和帮助只展示末版公开稿，冲突编辑只能提交一�
 it('同一缺货登记可取消，补货并发轮询仅投递一封加密排队邮件', async () => {
   const f = await fixture();
   vi.stubEnv('SITE_HOSTS', '{}');
-  vi.stubEnv('STORE_MAIL_KEY', randomBytes(32).toString('hex'));
   vi.stubEnv('MAIL_FROM', 'test@example.org');
   vi.stubEnv('RESEND_API_KEY', 'offline');
   const inbox: string[] = [];

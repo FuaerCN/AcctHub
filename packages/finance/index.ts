@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { balance, post } from '../ledger/index.ts';
 import { allocate } from '../money/index.ts';
+import { bindPayout, markPaid, release } from './payout.ts';
 import { FinanceConflict, lockAgent, offset, outstanding } from './reversals.ts';
 
 type Db = PostgresJsDatabase;
@@ -148,6 +149,12 @@ export function review(
     if (!row) return false;
     if (row.buyer === buyer) throw new FinanceConflict();
     const target = { approve: 'approved', reject: 'rejected', pay: 'paid' }[action];
+    const order = { tenant, id, buyer: row.buyer, cents: row.cents };
+    const [gateway] = await tx.execute(
+      sql`select state from payout_requests where tenant=${tenant} and id=${id}`
+    );
+    if (gateway && (action === 'pay' || (action === 'reject' && gateway.state === 'unknown')))
+      throw new FinanceConflict();
     if (row.state === target && row.reference === reference) return true;
     await lockAgent(tx, tenant, row.buyer);
     if (action !== 'reject') {
@@ -156,9 +163,7 @@ export function review(
     }
     if (action === 'pay') {
       if (row.state !== 'approved' || !reference) throw new FinanceConflict();
-      await tx.execute(sql`UPDATE withdrawals SET state='paid',payer=${buyer},paid_at=clock_timestamp(),reference=${reference}
-        WHERE tenant=${tenant} AND id=${id}`);
-      await post(tx, tenant, `paid:${id}`, 'payout_pending', 'cash', BigInt(row.cents));
+      await markPaid(tx, order, buyer, reference);
     } else {
       if (row.state !== 'pending' && !(row.state === 'approved' && action === 'reject'))
         throw new FinanceConflict();
@@ -167,9 +172,12 @@ export function review(
         approved_at=CASE WHEN ${action === 'approve'} THEN clock_timestamp() ELSE approved_at END
         WHERE tenant=${tenant} AND id=${id}`);
       if (action === 'reject') {
-        await post(tx, tenant, `reject:${id}`, 'payout_pending', `wallet:${row.buyer}`, BigInt(row.cents));
-        await offset(tx, tenant, row.buyer, `reject:${id}`);
-      }
+        if (gateway)
+          await tx.execute(
+            sql`update payout_requests set state='cancelled',resolved_at=clock_timestamp() where id=${id}`
+          );
+        await release(tx, order);
+      } else await bindPayout(tx, order);
     }
     return true;
   });

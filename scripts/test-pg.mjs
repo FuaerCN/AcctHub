@@ -39,7 +39,7 @@ try {
   const isolated = Object.fromEntries(
     Object.entries(process.env).filter(
       ([key]) =>
-        !/^(?:STORE_|ACCT_|DATABASE_URL$|USDT_|COINGECKO_|EPAY_|ALIPAY_|STRIPE_|STATEMENT_|OIDC_|UPSTREAM_|MAIL_|RESEND_|SITE_HOSTS$|LOCALE_AI$|FX_)/i.test(
+        !/^(?:STORE_|ACCT_|DATABASE_URL$|USDT_|PAYOUT_|COINGECKO_|EPAY_|ALIPAY_|STRIPE_|STATEMENT_|OIDC_|UPSTREAM_|MAIL_|RESEND_|SITE_HOSTS$|LOCALE_AI$|FX_)/i.test(
           key
         )
     )
@@ -52,6 +52,14 @@ try {
       2: randomBytes(32).toString('hex'),
     }),
     STORE_CARD_KEYS_FILE: '',
+    STORE_MFA_KEYS: JSON.stringify({
+      1: randomBytes(32).toString('hex'),
+      2: randomBytes(32).toString('hex'),
+    }),
+    STORE_MAIL_KEYS: JSON.stringify({
+      1: randomBytes(32).toString('hex'),
+      2: randomBytes(32).toString('hex'),
+    }),
     ACCT_TEST_URL: `postgres://postgres:${password}@127.0.0.1:${port}/postgres`,
   };
   if (

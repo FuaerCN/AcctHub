@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { uuid } from '../../packages/contracts/store.ts';
 import { FinanceConflict, relate, requestWithdrawal, review } from '../../packages/finance/index.ts';
 import { memberHistory, operate, operation, setRate } from '../../packages/finance/members.ts';
+import { sendPayout } from '../../packages/finance/payout.ts';
 import { finance, walletPage } from '../../packages/finance/read.ts';
 import { period, reports } from '../../packages/finance/reports.ts';
 import { reversals, reverse } from '../../packages/finance/reversals.ts';
@@ -112,6 +113,13 @@ export function installFinance(app: Hono<{ Variables: { actor: Actor } }>, db: P
     const actor = c.get('actor');
     if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
     const id = uuid.safeParse(c.req.param('id'));
+    if (id.success && c.req.param('action') === 'send') {
+      const input = z
+        .strictObject({ confirm: z.literal(true), cents: z.string().regex(/^[1-9]\d{0,18}$/) })
+        .safeParse(await c.req.json().catch(() => null));
+      if (!input.success) return c.json({ code: 'INVALID' }, 400);
+      return change(() => sendPayout(db, actor, id.data, input.data.cents));
+    }
     const action = z.enum(['approve', 'reject', 'pay']).safeParse(c.req.param('action'));
     if (!id.success || !action.success) return c.json({ code: 'INVALID' }, 400);
     let ref: string | null = null;

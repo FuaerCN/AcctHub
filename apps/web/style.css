@@ -55,6 +55,8 @@ select {
 button,
 select {
   cursor: pointer;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 button {
   border: none;
@@ -149,7 +151,7 @@ dialog {
 .login {
   margin: clamp(30px, 12vh, 140px) auto;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   max-width: 860px;
   box-shadow: 0 18px 58px #1a253f0c;
   padding: 10px;
@@ -197,6 +199,9 @@ article .between {
 }
 dialog {
   max-width: min(420px, 94%);
+  max-height: 90dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
   color: inherit;
 }
 dialog h2 {
@@ -217,7 +222,14 @@ dialog::backdrop {
 }
 @media (max-width: 680px) {
   .login {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 16px;
+  }
+  .login h1 {
+    margin-top: 8px;
+  }
+  :where(header, nav, .switch) :where(button, select) {
+    min-height: 44px;
   }
   form,
   .cover,
@@ -371,8 +383,8 @@ del {
 #order-search {
   margin-bottom: 18px;
 }
-.cover section {
-  max-height: 22rem;
+.login .cover > section {
+  max-height: min(40vh, 22rem);
   overflow-y: auto;
 }
 .cover article {
@@ -380,4 +392,31 @@ del {
   margin-top: 8px;
   color: #1a253f;
   overflow-wrap: anywhere;
+}
+.login > form,
+.login .cover,
+fieldset,
+form > *,
+:where(main article) {
+  min-width: 0;
+}
+button:focus-visible,
+summary:focus-visible,
+select:focus-visible {
+  outline: 3px solid var(--blue);
+  box-shadow: 0 0 0 2px white;
+  outline-offset: 2px;
+}
+.login .cover > section > h2 {
+  margin-block: 12px;
+}
+.login .cover > section > [role="alert"] {
+  color: white;
+}
+.cover article .between {
+  margin-top: 0;
+}
+.cover article strong {
+  font-size: 24px;
+  letter-spacing: normal;
 }

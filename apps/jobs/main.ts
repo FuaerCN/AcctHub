@@ -2,12 +2,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { dispatchRestock } from '../../packages/content/index.ts';
+import { reconcilePayouts } from '../../packages/finance/payout.ts';
 import { runSentinel } from '../../packages/finance/sentinel.ts';
 import { pullStatements } from '../../packages/finance/statements.ts';
 import { expireGroups } from '../../packages/group/index.ts';
 import { dispatchHooks } from '../../packages/hooks/index.ts';
 import { schedule } from '../../packages/jobs/schedule.ts';
 import { dueTenants, processNext } from '../../packages/jobs/timeline.ts';
+import { verifyDataKeys } from '../../packages/keys/index.ts';
 import { queueAlerts } from '../../packages/mail/alerts.ts';
 import { drainMail } from '../../packages/mail/index.ts';
 import { gateways } from '../../packages/payments/index.ts';
@@ -21,10 +23,17 @@ const url = process.env.DATABASE_URL;
 if (!url) throw new Error('缺少 DATABASE_URL');
 const client = postgres(url, { max: 6, connect_timeout: 5, connection: { statement_timeout: 15000 } });
 const db = drizzle(client);
+try {
+  await verifyDataKeys(db, 'mail');
+} catch {
+  await client.end();
+  throw new Error('无法确认邮件密钥版本，请核对密钥环和数据库迁移');
+}
 const controller = new AbortController();
 const providers = gateways();
 const channels = channelGateways();
 const loops = [
+  schedule('payouts', 60000, controller.signal, () => reconcilePayouts(db)),
   schedule('statements', 3600000, controller.signal, () => pullStatements(db)),
   schedule('usdt', 30000, controller.signal, () => pollUsdt(db)),
   schedule('alerts', 30000, controller.signal, () => queueAlerts(db)),

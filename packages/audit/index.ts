@@ -122,11 +122,15 @@ export async function audit(db: PostgresJsDatabase, tenant: string, input: z.inf
  UNION ALL SELECT 'refund','reverse',r.created_at,r.actor,p.buyer,p.id::text,p.price,NULL,NULL FROM order_reversals r JOIN purchases p ON p.tenant=r.tenant AND p.id=r.order_id WHERE r.tenant=${tenant}
  UNION ALL SELECT 'refund','hold',created_at,actor,buyer,topup::text,cents,NULL,NULL FROM stripe_returns WHERE tenant=${tenant}
  UNION ALL SELECT 'refund',CASE WHEN state='succeeded' THEN 'returned' ELSE 'release' END,resolved_at,NULL,buyer,topup::text,cents,NULL,NULL FROM stripe_returns WHERE tenant=${tenant} AND resolved_at IS NOT NULL
+ UNION ALL SELECT 'config','period',checked_at,actor,NULL,id::text,NULL,starts::text||' / '||ends::text||' · '||outcome,NULL FROM period_checks WHERE tenant=${tenant}
+ UNION ALL SELECT 'payout','dispatch',submitted_at,actor,buyer,id::text,cents,NULL,NULL FROM payout_requests WHERE tenant=${tenant} AND submitted_at IS NOT NULL
+ UNION ALL SELECT 'payout','dispatchFailed',resolved_at,NULL,buyer,id::text,cents,NULL,NULL FROM payout_requests WHERE tenant=${tenant} AND state='failed'
  UNION ALL SELECT 'config',kind,created_at,actor,NULL,id::text,NULL,area||coalesce(' · '||records,''),NULL FROM admin_access WHERE tenant=${tenant}
  UNION ALL SELECT 'config','tier',created_at,actor,NULL,level||':'||version,cents,bps||' bp',NULL FROM tier_configs WHERE tenant=${tenant}
  UNION ALL SELECT 'commission','upgrade',created_at,buyer,parent,request_id::text,cents,'L'||level,NULL FROM tier_upgrades WHERE tenant=${tenant}
  UNION ALL SELECT 'config','creditRate',created_at,actor,NULL,version::text,NULL,bps||' bp',NULL FROM credit_rates WHERE tenant=${tenant}
- UNION ALL SELECT 'config','rotate',created_at,actor,NULL,version::text,NULL,NULL,NULL FROM card_rotations WHERE tenant=${tenant}
+ UNION ALL SELECT 'config','rotate',created_at,actor,NULL,'card:'||version,NULL,'card',NULL FROM card_rotations WHERE tenant=${tenant}
+ UNION ALL SELECT 'config','rotate',created_at,actor,NULL,scope||':'||version,NULL,scope,NULL FROM data_rotations WHERE tenant=${tenant}
  UNION ALL SELECT 'config','limit',changed_at,actor,NULL,version::text,review_cents,capacity||' / '||minutes,NULL FROM fulfillment_limits WHERE tenant=${tenant}
  UNION ALL SELECT 'config','budget',changed_at,actor,NULL,version::text,cents,NULL,NULL FROM upstream_budgets WHERE tenant=${tenant}
  UNION ALL SELECT 'stock','approve',approved_at,actor,order_id,order_id::text,NULL,NULL,NULL FROM fulfillment_approvals WHERE tenant=${tenant}

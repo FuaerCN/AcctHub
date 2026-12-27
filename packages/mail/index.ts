@@ -1,13 +1,14 @@
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
+import { decrypt, encrypt, keysFor, material, writeKey } from '../keys/index.ts';
 
 type Db = PostgresJsDatabase;
 type Subject = { tenant: string; buyer: string };
 type Kind = 'registered' | 'changed' | 'reset' | 'restock' | 'expiry' | 'alert';
 function config() {
-  const key = process.env.STORE_MAIL_KEY,
+  const keys = keysFor('mail'),
     from = process.env.MAIL_FROM,
     gateway = process.env.MAIL_GATEWAY_URL,
     api = gateway ? process.env.MAIL_GATEWAY_TOKEN : process.env.RESEND_API_KEY;
@@ -19,15 +20,8 @@ function config() {
       new URL(gateway).password)
   )
     return null;
-  if (
-    !key ||
-    !/^[0-9a-f]{64}$/i.test(key) ||
-    process.env.STORE_MFA_KEY?.toLowerCase() === key.toLowerCase() ||
-    !from ||
-    !api
-  )
-    return null;
-  return { key: Buffer.from(key, 'hex'), from, api, url: gateway || 'https://api.resend.com/emails' };
+  if (!keys.size || !from || !api) return null;
+  return { keys, from, api, url: gateway || 'https://api.resend.com/emails' };
 }
 export function enabled() {
   return !!config();
@@ -119,10 +113,7 @@ async function enqueue(
   notAfter?: string
 ) {
   const message = Object.hasOwn(text, lang) ? text[lang as keyof typeof text] : text['zh-CN'];
-  const id = randomUUID(),
-    iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', cfg.key, iv);
-  cipher.setAAD(Buffer.from(`${id}:${tenant}:${buyer}`));
+  const id = randomUUID();
   const branding = z
     .record(
       z.string(),
@@ -145,14 +136,12 @@ async function enqueue(
     subject: branding?.subject ?? `AcctHub · ${account.slug}`,
     text: [message[kind], code, branding?.footer].filter((v) => v !== undefined).join('\n'),
   });
-  const sealed = Buffer.concat([
-    iv,
-    cipher.update(data, 'utf8'),
-    cipher.final(),
-    cipher.getAuthTag(),
-  ]).toString('base64');
-  await db.execute(sql`INSERT INTO mail_outbox(id,tenant,buyer,kind,sealed,expires_at)
- VALUES(${id},${tenant},${buyer},${kind},${sealed},least(${notAfter ?? null}::timestamptz,clock_timestamp()+CASE WHEN ${kind}::text in ('reset','guest') THEN interval '15 minutes' ELSE interval '12 hours' END))`);
+  await db.transaction(async (tx) => {
+    const { version, key } = await writeKey(tx, 'mail', tenant, cfg.keys);
+    const sealed = encrypt(key, `${id}:${tenant}:${buyer}`, data);
+    await tx.execute(sql`INSERT INTO mail_outbox(id,tenant,buyer,kind,sealed,key_version,expires_at)
+ VALUES(${id},${tenant},${buyer},${kind},${sealed},${version},least(${notAfter ?? null}::timestamptz,clock_timestamp()+CASE WHEN ${kind}::text in ('reset','guest') THEN interval '15 minutes' ELSE interval '12 hours' END))`);
+  });
 }
 export async function cancelReset(db: Db, { tenant, buyer }: Subject) {
   await db.execute(sql`DELETE FROM password_resets WHERE tenant=${tenant} AND buyer=${buyer}`);
@@ -172,19 +161,31 @@ export async function drainMail(db: Db, tenant?: string) {
     id: string;
     sealed: string;
     attempts: number;
+    key_version: number;
   }>(sql`
  UPDATE mail_outbox SET status='leased',attempts=attempts+1,due_at=clock_timestamp()+interval '90 seconds'
- WHERE id IN (SELECT id FROM mail_outbox WHERE (${tenant ?? null}::uuid IS NULL OR tenant=${tenant ?? null}) AND status IN ('ready','leased') AND due_at<=now() AND expires_at>now() AND attempts<6
- ORDER BY due_at,id LIMIT 4 FOR UPDATE SKIP LOCKED) RETURNING id,tenant,buyer,sealed,attempts`);
+ WHERE id IN (SELECT id FROM mail_outbox WHERE (${tenant ?? null}::uuid IS NULL OR tenant=${tenant ?? null}) AND status IN ('ready','leased') AND due_at<=now() AND expires_at>now() AND attempts<6 and key_version in (${sql.join(
+   [...cfg.keys.keys()].map((v) => sql`${v}`),
+   sql`,`
+ )})
+ ORDER BY due_at,id LIMIT 4 FOR UPDATE SKIP LOCKED) RETURNING id,tenant,buyer,sealed,attempts,key_version`);
   await Promise.all(
     rows.map(async (row) => {
+      let body: string;
+      try {
+        body = decrypt(
+          material(cfg.keys, row.key_version),
+          `${row.id}:${row.tenant}:${row.buyer}`,
+          row.sealed
+        );
+      } catch {
+        // 临时密钥配置不一致不能消耗外部投递次数，也不能清空密文。
+        await db.execute(sql`UPDATE mail_outbox SET status='ready',attempts=attempts-1,due_at=clock_timestamp()+interval '5 minutes'
+ WHERE id=${row.id} AND status='leased' AND attempts=${row.attempts}`);
+        return;
+      }
       let sent = false;
       try {
-        const raw = Buffer.from(row.sealed, 'base64');
-        const cipher = createDecipheriv('aes-256-gcm', cfg.key, raw.subarray(0, 12));
-        cipher.setAAD(Buffer.from(`${row.id}:${row.tenant}:${row.buyer}`));
-        cipher.setAuthTag(raw.subarray(-16));
-        const body = Buffer.concat([cipher.update(raw.subarray(12, -16)), cipher.final()]).toString('utf8');
         const response = await fetch(cfg.url, {
           method: 'POST',
           headers: {

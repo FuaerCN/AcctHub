@@ -123,8 +123,32 @@ export function Audit({ session, t, lang }: Props & { lang: string }) {
     s.split('|')
   );
   const extra: Record<string, string[]> = {
-    'zh-CN': ['读取', '申请导出', '轮换密钥', '履约限制', '采购额度', '等级设置', '代理升级', '消费金比例'],
-    'zh-TW': ['讀取', '申請匯出', '輪替金鑰', '交付限制', '採購額度', '等級設定', '代理升級', '消費金比例'],
+    'zh-CN': [
+      '读取',
+      '申请导出',
+      '轮换密钥',
+      '履约限制',
+      '采购额度',
+      '等级设置',
+      '代理升级',
+      '消费金比例',
+      '期间核对',
+      '提交打款',
+      '打款失败',
+    ],
+    'zh-TW': [
+      '讀取',
+      '申請匯出',
+      '輪替金鑰',
+      '交付限制',
+      '採購額度',
+      '等級設定',
+      '代理升級',
+      '消費金比例',
+      '期間核對',
+      '提交付款',
+      '付款失敗',
+    ],
     en: [
       'Read',
       'Export request',
@@ -134,9 +158,36 @@ export function Audit({ session, t, lang }: Props & { lang: string }) {
       'Tier settings',
       'Upgrade',
       'Credit rate',
+      'Period check',
+      'Payout submitted',
+      'Payout failed',
     ],
-    ja: ['閲覧', '出力申請', '鍵更新', '配布制限', '仕入予算', 'ランク設定', '昇格', '還元率'],
-    ko: ['조회', '내보내기 요청', '키 교체', '발급 한도', '구매 예산', '등급 설정', '승급', '적립률'],
+    ja: [
+      '閲覧',
+      '出力申請',
+      '鍵更新',
+      '配布制限',
+      '仕入予算',
+      'ランク設定',
+      '昇格',
+      '還元率',
+      '期間照合',
+      '振込依頼',
+      '振込失敗',
+    ],
+    ko: [
+      '조회',
+      '내보내기 요청',
+      '키 교체',
+      '발급 한도',
+      '구매 예산',
+      '등급 설정',
+      '승급',
+      '적립률',
+      '기간 대조',
+      '지급 요청',
+      '지급 실패',
+    ],
   };
   const extraNames = extra[lang] ?? extra.en;
   const [title, start, end, find, more, save, empty, note, ...headers] = head;
@@ -172,7 +223,19 @@ export function Audit({ session, t, lang }: Props & { lang: string }) {
         categories[groups.indexOf(r.category)] ?? r.category,
         names[actions.indexOf(r.action)] ??
           extraNames[
-            ['read', 'export', 'rotate', 'limit', 'budget', 'tier', 'upgrade', 'creditRate'].indexOf(r.action)
+            [
+              'read',
+              'export',
+              'rotate',
+              'limit',
+              'budget',
+              'tier',
+              'upgrade',
+              'creditRate',
+              'period',
+              'dispatch',
+              'dispatchFailed',
+            ].indexOf(r.action)
           ] ??
           r.action,
         r.actor ?? '',

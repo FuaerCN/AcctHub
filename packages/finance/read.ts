@@ -15,8 +15,8 @@ export function finance(db: Db, actor: { tenant: string; buyer: string; role?: s
     async (tx) => {
       const wallet = (await balance(tx, tenant, account)).toString();
       const withdrawals = await tx.execute(sql`
-      SELECT w.id,a.email,w.cents::text,w.state,w.reference
-      FROM withdrawals w JOIN accounts a USING(tenant,buyer)
+      SELECT w.id,a.email,w.cents::text,w.state,w.reference,p.state as gateway
+      FROM withdrawals w JOIN accounts a USING(tenant,buyer) LEFT JOIN payout_requests p ON p.tenant=w.tenant AND p.id=w.id
       WHERE w.tenant=${tenant} AND (${admin} OR w.buyer=${buyer})
       ORDER BY (w.state IN ('pending','approved')) DESC,w.created_at DESC,w.id LIMIT 100`);
       const data = {

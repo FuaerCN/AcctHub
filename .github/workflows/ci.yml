@@ -30,8 +30,10 @@ jobs:
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
       - name: 安装浏览器
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
       - name: 全量校验（含临时 PostgreSQL 和浏览器）
         run: pnpm run check
-      - name: 构建运行镜像
-        run: docker build -f Store.Dockerfile -t accthub:ci .
+      - name: 隔离镜像、双实例、证书及数据密钥轮换
+        run: pnpm run test:stack
+      - name: 中断恢复和并发交易
+        run: pnpm run test:resilience 60

@@ -31,6 +31,7 @@ const withdrawal = z.object({
   cents,
   state: z.enum(['pending', 'approved', 'rejected', 'paid']),
   reference: z.string().nullable(),
+  gateway: z.enum(['approved', 'unknown', 'failed', 'paid', 'cancelled']).nullable().optional(),
 });
 const schema = z.object({
   wallet: cents,
@@ -135,12 +136,50 @@ function Relation({ session, t, user, agents }: Props & { user: User; agents: Us
     </details>
   );
 }
-function Review({ session, t, row }: Props & { row: z.infer<typeof withdrawal> }) {
+const gatewayCopy: Record<string, string[]> = {
+  'zh-CN': [
+    '网关打款',
+    '将向预先核实的收款人实际转账。确认金额和收款人后继续。',
+    '等待网关核实，禁止重复转账',
+    '网关确认失败，余额已退回',
+  ],
+  'zh-TW': [
+    '閘道付款',
+    '將向預先核實的收款人實際轉帳。確認金額和收款人後繼續。',
+    '等待閘道核實，禁止重複轉帳',
+    '閘道確認失敗，餘額已退回',
+  ],
+  en: [
+    'Send payout',
+    'This transfers money to the verified recipient. Check the amount and recipient.',
+    'Awaiting confirmation. Do not transfer again.',
+    'Payout failed. Funds returned.',
+  ],
+  ja: [
+    '送金する',
+    '確認済みの受取人に送金します。金額と受取人を確認してください。',
+    '照会中。再送金しないでください。',
+    '送金失敗。残高に返金済み。',
+  ],
+  ko: [
+    '송금',
+    '검증된 수취인에게 송금합니다. 금액과 수취인을 확인하세요.',
+    '조회 중입니다. 중복 송금하지 마세요.',
+    '송금 실패. 잔액이 반환되었습니다.',
+  ],
+};
+function Review({ session, t, row, lang }: Props & { lang: string; row: z.infer<typeof withdrawal> }) {
   const client = useQueryClient();
+  const [send, warn, unknown, failed] = gatewayCopy[lang] ?? gatewayCopy.en;
   const update = useMutation({
     mutationFn: ({ action, reference }: { action: string; reference?: string }) =>
-      api(ok, session, `/withdrawals/${row.id}/${action}`, post({ reference })),
-    onSuccess: () => client.invalidateQueries(),
+      api(
+        ok,
+        session,
+        `/withdrawals/${row.id}/${action}`,
+        post(action === 'send' ? { confirm: true, cents: row.cents } : { reference })
+      ),
+    onSettled: () => client.invalidateQueries(),
   });
   return (
     <>
@@ -160,7 +199,33 @@ function Review({ session, t, row }: Props & { row: z.infer<typeof withdrawal> }
           ))}
         </div>
       )}
-      {row.state === 'approved' && (
+      {row.gateway === 'unknown' && <p role="status">{unknown}</p>}
+      {row.gateway === 'failed' && <p>{failed}</p>}
+      {row.gateway === 'approved' && (
+        <div className="buttons">
+          <button
+            type="button"
+            disabled={update.isPending}
+            onClick={() => {
+              if (window.confirm(`${row.email} · ${price(row.cents)}\n${warn}`))
+                update.mutate({ action: 'send' });
+            }}
+          >
+            {send}
+          </button>
+          <button
+            type="button"
+            className="plain"
+            disabled={update.isPending}
+            onClick={() => {
+              if (window.confirm(t.rejectUnpaid)) update.mutate({ action: 'reject' });
+            }}
+          >
+            {t.reject}
+          </button>
+        </div>
+      )}
+      {row.state === 'approved' && !row.gateway && (
         <form
           className="inline"
           onSubmit={(e) => {
@@ -331,7 +396,7 @@ export function Finance({ session, t, user, lang }: Props & { user: Person; lang
                 </b>
               </div>
               <code>{row.reference ?? row.id}</code>
-              {user.role === 'admin' && <Review session={session} t={t} row={row} />}
+              {user.role === 'admin' && <Review lang={lang} session={session} t={t} row={row} />}
             </article>
           ))}
         </>

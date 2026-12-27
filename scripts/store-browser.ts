@@ -1,18 +1,84 @@
-import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { chromium, expect } from '@playwright/test';
+import { chromium, expect, firefox, type Page, type Request, webkit } from '@playwright/test';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { createApp } from '../apps/api/app.ts';
+import { requestWithdrawal } from '../packages/finance/index.ts';
 import { processNext } from '../packages/jobs/timeline.ts';
-import { balance, reconcile } from '../packages/ledger/index.ts';
+import { balance, post, reconcile } from '../packages/ledger/index.ts';
 import { drainMail } from '../packages/mail/index.ts';
 import { configureLimit } from '../packages/store/fulfillment.ts';
 import { fixture } from './store-fixture.ts';
 
+const launches = {
+  chromium: () => chromium.launch(),
+  firefox: () => firefox.launch(),
+  webkit: () => webkit.launch(),
+  chrome: () => chromium.launch({ channel: 'chrome' }),
+  msedge: () => chromium.launch({ channel: 'msedge' }),
+};
+const explicit = process.env.PLAYWRIGHT_PROJECTS;
+const projects =
+  explicit === undefined
+    ? [
+        'chromium',
+        ...[firefox, webkit]
+          .filter((engine) => {
+            if (existsSync(engine.executablePath())) return true;
+            console.warn(`未安装 ${engine.name()}，跳过该引擎`);
+            return false;
+          })
+          .map((engine) => engine.name()),
+      ]
+    : [...new Set(explicit.split(',').map((v) => v.trim()))];
+const languages = [
+  ['en', 'Personal license', 'Sign in', 'Buy', 'Cancel'],
+  ['ko', '개인용 라이선스', '로그인', '구매', '취소'],
+  ['ja', '個人ライセンス', 'ログイン', '購入', 'キャンセル'],
+  ['zh-TW', '單人數位授權', '登入', '購買', '取消'],
+  ['zh-CN', '单人数字授权', '登录', '购买', '取消'],
+] as const;
+const mobile = { width: 360, height: 800 };
+const desktop = { width: 1440, height: 900 };
+async function checkLayout(page: Page, label: string) {
+  const overflow = await page.evaluate(() => {
+    const issues: string[] = [];
+    for (const el of document.querySelectorAll(
+      'html,header,main,dialog[open],.login .cover section, main article'
+    )) {
+      if (el.clientWidth && el.scrollWidth > el.clientWidth + 1)
+        issues.push(`${el.tagName}.${el.className} ${el.scrollWidth}/${el.clientWidth}`);
+    }
+    return issues;
+  });
+  expect(overflow, label).toEqual([]);
+}
+async function languagesAt(page: Page, stage: 'login' | 'buy') {
+  for (const size of [desktop, mobile]) {
+    await page.setViewportSize(size);
+    for (const [lang, title, login, buy, cancel] of languages) {
+      await page.locator('header select').selectOption(lang);
+      await expect(page.locator('html')).toHaveAttribute('lang', lang);
+      await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+      if (stage === 'login') {
+        await expect(page.locator('#auth-submit')).toHaveText(login);
+      } else {
+        await page.getByRole('button', { name: buy, exact: true }).click();
+        const modal = page.getByRole('dialog');
+        await expect(modal).toHaveAccessibleName(`${buy} · ${title}`);
+        await expect(modal).toContainText('12.90');
+        await checkLayout(page, `${stage} ${lang} ${size.width}`);
+        await modal.getByRole('button', { name: cancel, exact: true }).click();
+        await expect(modal).toHaveCount(0);
+      }
+      await checkLayout(page, `${stage} ${lang} ${size.width}`);
+    }
+  }
+}
 if (!process.env.ACCT_TEST_URL) throw new Error('仅支持独立测试库');
 const client = postgres(process.env.ACCT_TEST_URL);
 const db = drizzle(client);
@@ -23,186 +89,287 @@ try {
   await once(server, 'listening');
   const addr = server.address();
   if (!addr || typeof addr === 'string') throw new Error('未获取测试端口');
-  const { tenant, slug, email, password } = await fixture(db);
-  await db.execute(
-    sql`update offers set translations='{"en":{"title":"Personal license","category":"Keys","description":"English edition"}}'::jsonb where tenant=${tenant}`
-  );
-  const browser = await chromium.launch();
-  try {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    const errors: string[] = [];
-    const closed = () => expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 15000 });
-    page.on('response', (r) => {
-      if (r.status() >= 500) {
-        const failure = [r.status(), new URL(r.url()).pathname].join(' ');
-        console.error(failure);
-        errors.push(failure);
-      }
-    });
-    page.on('pageerror', (e) => errors.push(e.message));
-    page.setDefaultTimeout(6000);
-    await page.goto(`http://127.0.0.1:${addr.port}/`);
-    for (const lang of ['en', 'ko', 'ja', 'zh-TW', 'zh-CN']) {
-      await page.locator('select').selectOption(lang);
-      await expect(page.locator('html')).toHaveAttribute('lang', lang);
-    }
-    await page.fill('[name=slug]', slug);
-    await expect(page.getByText('单人数字授权')).toBeVisible();
-    await page.locator('header select').selectOption('en');
-    await expect(page.getByText('Personal license')).toBeVisible();
-    await page.locator('header select').selectOption('zh-CN');
-    await expect(page.getByText('单人数字授权')).toBeVisible();
-    await page.fill('[name=email]', email);
-    await page.fill('[name=password]', password);
-    await page.click('#auth-submit');
-    await page.locator('#nav-store').click();
-    // 服务器已提交但浏览器未收到回执，刷新后只允许重试原请求。
-    await page.route('**/api/orders', async (route) => {
-      if (route.request().method() !== 'POST') return route.continue();
-      await route.fetch();
-      await route.abort();
-    });
-    await page.getByRole('button', { name: '购买', exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: '购买', exact: true }).click();
-    await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
-    await page.unroute('**/api/orders');
-    await page.reload();
-    await page.getByRole('button', { name: '重试', exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: '重试', exact: true }).click();
-    await closed();
-    await expect(page.getByRole('button', { name: '申请退款', exact: true })).toHaveCount(1);
-    for (const name of ['申请退款', '购买', '领取授权']) {
-      await page.getByRole('button', { name, exact: true }).click();
-      await page.getByRole('dialog').getByRole('button', { name, exact: true }).click();
-      await closed();
-    }
-    await expect(page.getByText('复制授权编号')).toBeVisible();
-    await page.reload();
-    await page.click('#nav-finance');
-    await page.getByText('财务期间与巡检', { exact: true }).click();
-    const [download] = await Promise.all([
-      page.waitForEvent('download'),
-      page.getByText('导出 CSV', { exact: true }).click(),
-    ]);
-    const csv = await (await import('node:fs/promises')).readFile(await download.path(), 'utf8');
-    expect(csv.startsWith('\uFEFF')).toBe(true);
-    expect(csv).toContain('12.90');
-    await download.delete();
-    await page.getByText('渠道日结核对', { exact: true }).click();
-    const statement = page
-      .locator('details')
-      .filter({ has: page.getByText('渠道日结核对', { exact: true }) });
-    await statement.locator('input[type=file]').setInputFiles({
-      name: 'settlement.json',
-      mimeType: 'application/json',
-      buffer: Buffer.from(
-        JSON.stringify({ tenant, day: '2025-01-01', channel: 'stripe', complete: true, rows: [] })
-      ),
-    });
-    await statement.getByRole('button', { name: '核对', exact: true }).click();
-    await expect(statement.getByText(/差异 0/)).toBeVisible();
-    await page.click('#nav-manage');
-    await page.getByText('卡密密钥轮换', { exact: true }).click();
-    await page.getByRole('button', { name: '启用版本 2', exact: true }).click();
-    await expect(page.getByText(/当前版本 · 2/)).toBeVisible();
-    await page.getByText('暂停交易', { exact: true }).first().click();
-    await page.fill('input[name=reason]', '维护');
-    await page.getByRole('button', { name: '暂停交易', exact: true }).click();
-    await expect(page.getByRole('button', { name: '恢复交易', exact: true })).toBeVisible();
-    await page.click('#nav-store');
-    await expect(page.getByRole('button', { name: '购买', exact: true })).toBeDisabled();
-    await page.click('#nav-manage');
-    await page.fill('input[name=reason]', '维护结束');
-    await page.getByRole('button', { name: '恢复交易', exact: true }).click();
-    await expect(page.getByText('暂停交易', { exact: true }).first()).toBeVisible();
-    await page.fill('#voucher-form [name=cents]', '12.90');
-    await page.click('#voucher-form button');
-    const code = await page.locator('#voucher-code').textContent();
-    if (!code) throw new Error('未生成兑换码');
-    await page.click('#nav-account');
-    await page.fill('[name=bps]', '1000');
-    const [saved] = await Promise.all([
-      page.waitForResponse((r) => r.url().endsWith('/api/referrals') && r.request().method() === 'POST'),
-      page.locator('form:has([name=bps]) button[type=submit]').click(),
-    ]);
-    expect(saved.status()).toBe(200);
-    const invitation = await page.locator('input[aria-label="邀请注册"]').inputValue();
-    await page.click('#logout');
-    await expect(page.locator('#register-mode')).toBeVisible();
-    await page.goto(invitation);
-    await expect(page.locator('#register-mode')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('[name=slug]')).toHaveValue(slug);
-    await page.fill('[name=email]', 'guest@example.com');
-    await page.fill('[name=password]', password);
-    await page.click('#auth-submit');
-    await page.getByRole('button', { name: '购买', exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: '前往充值' }).click();
-    await page.reload();
-    await expect(page.locator('#funding')).toContainText('12.90');
-    await page.fill('#redeem-form input', code);
-    await page.click('#redeem-form button');
-    await expect(page.locator('#redeem-form [role=status]')).toContainText('12.90');
-    await expect(page.getByRole('button', { name: '申请退款', exact: true })).toHaveCount(0);
-    const [admin] = await db.execute<{ buyer: string }>(
-      sql`select buyer from accounts where tenant=${tenant} and role='admin'`
-    );
-    const policy = { minutes: 60, capacity: 1, version: 0, reviewCents: '1000' };
-    expect(await configureLimit(db, { tenant, buyer: admin.buyer }, policy)).toBe(true);
-    await page.click('#resume-buy');
-    await page.getByRole('dialog').getByRole('button', { name: '购买', exact: true }).click();
-    await closed();
-    await expect(page.getByText('店铺已达发货上限，请稍后再试。', { exact: true })).toBeVisible();
-    expect(
-      await configureLimit(db, { tenant, buyer: admin.buyer }, { ...policy, capacity: 0, version: 1 })
-    ).toBe(true);
-    await page.getByRole('button', { name: '购买', exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: '购买', exact: true }).click();
-    await expect(page.locator('.order').filter({ hasText: '待审核' })).toHaveCount(1);
-    await expect(page.getByRole('button', { name: '领取授权', exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: '申请退款', exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: '申请退款', exact: true }).click();
-    await closed();
-    await expect(page.locator('#nav-manage')).toHaveCount(0);
-    expect(new URL(page.url()).searchParams.has('invite')).toBe(false);
-    await page.click('#logout');
-    await expect(page.locator('#register-mode')).toBeVisible();
-    // 此处只允许进程内模拟投递，禁止发送外部邮件。
-    process.env.RESEND_API_KEY = 'mock';
-    process.env.MAIL_FROM = 'store@example.org';
-    process.env.STORE_MAIL_KEY = randomBytes(32).toString('hex');
-    const messages: string[] = [];
-    const original = globalThis.fetch;
-    globalThis.fetch = async (url, request) => {
-      if (String(url) !== 'https://api.resend.com/emails') throw new Error('禁止测试外呼');
-      messages.push(JSON.parse(String(request?.body)).text);
-      return Response.json({ id: 'test' });
-    };
+  for (const project of projects) {
+    if (!Object.hasOwn(launches, project)) throw new Error(`未知浏览器 ${project}`);
+    const browser = await launches[project as keyof typeof launches]();
     try {
-      await page.goto(`http://127.0.0.1:${addr.port}/?shop=${slug}`);
-      await page.getByText('游客购买', { exact: true }).click();
-      await page.locator('details:has(input[name=email]) [name=email]').fill('visitor@example.com');
-      await page.getByRole('button', { name: '发送登录码' }).click();
-      await expect(page.locator('[name=code][autocomplete=one-time-code]')).toBeVisible();
-      await drainMail(db);
-      const code = messages.map((v) => v.split('\n')[1]).find((v) => v?.length === 24);
-      if (!code) throw new Error('未生成游客登录码');
-      await page.locator('[name=code][autocomplete=one-time-code]').fill(code);
-      await page.locator('details:has(input[name=code]) button[type=submit]').click();
+      console.log(`开始浏览器回归 ${project} ${browser.version()}`);
+      const { tenant, slug, email, password } = await fixture(db);
+      const translations = Object.fromEntries(
+        languages
+          .filter(([lang]) => lang !== 'zh-CN')
+          .map(([lang, title]) => [lang, { title, category: '', description: '' }])
+      );
+      await db.execute(
+        sql`update offers set translations=${JSON.stringify(translations)}::jsonb where tenant=${tenant}`
+      );
+      const page = await browser.newPage({ viewport: mobile });
+      const errors: string[] = [];
+      const closed = () => expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 15000 });
+      const pending = new Set<Request>();
+      page.on('request', (r) => {
+        if (new URL(r.url()).pathname.startsWith('/api/')) pending.add(r);
+      });
+      page.on('requestfinished', (r) => pending.delete(r));
+      page.on('requestfailed', (r) => pending.delete(r));
+      const logout = async () => {
+        await page.click('#logout');
+        await expect(page.locator('#register-mode')).toBeVisible();
+        await expect(page.locator('#auth-submit')).toBeEnabled();
+        // 等登录页的店铺和登录方式查询完成，再整页跳转，避免中断尚未读完的响应。
+        await expect.poll(() => pending.size).toBe(0);
+      };
+      page.on('response', (r) => {
+        if (r.status() >= 500) {
+          const failure = [r.status(), new URL(r.url()).pathname].join(' ');
+          console.error(failure);
+          errors.push(failure);
+        }
+      });
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.setDefaultTimeout(6000);
+      await page.goto(`http://127.0.0.1:${addr.port}/`);
+      await page.fill('[name=slug]', slug);
+      await languagesAt(page, 'login');
+      await page.fill('[name=email]', email);
+      await page.fill('[name=password]', password);
+      await page.click('#auth-submit');
+      await page.locator('#nav-store').click();
+      await languagesAt(page, 'buy');
+      // 服务器已提交但浏览器未收到回执，刷新后只允许重试原请求。
+      const requests: string[] = [];
+      page.on('request', (req) => {
+        if (new URL(req.url()).pathname === '/api/orders' && req.method() === 'POST')
+          requests.push(req.postData() ?? '');
+      });
+      let committed = false;
+      await page.route('**/api/orders', async (route) => {
+        if (route.request().method() !== 'POST') return route.continue();
+        committed = (await route.fetch()).ok();
+        await route.abort();
+      });
+      await page.locator('header select').selectOption('en');
+      await page.getByRole('button', { name: 'Buy', exact: true }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Buy', exact: true }).click();
+      await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
+      expect(committed).toBe(true);
+      await page.unroute('**/api/orders');
+      await page.reload();
+      await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+      await page.locator('header select').selectOption('ko');
+      await page.getByRole('button', { name: '다시 시도', exact: true }).click();
+      await page.getByRole('dialog').getByRole('button', { name: '다시 시도', exact: true }).click();
+      await closed();
+      expect(requests).toHaveLength(2);
+      expect(requests[1]).toBe(requests[0]);
+      await expect(page.getByRole('button', { name: '환불', exact: true })).toHaveCount(1);
+      await page.setViewportSize(desktop);
+      for (const [lang, name] of [
+        ['ja', '返金'],
+        ['zh-TW', '購買'],
+        ['zh-CN', '领取授权'],
+      ]) {
+        await page.locator('header select').selectOption(lang);
+        await page.getByRole('button', { name, exact: true }).click();
+        await page.getByRole('dialog').getByRole('button', { name, exact: true }).click();
+        await closed();
+      }
+      await expect(page.getByText('复制授权编号')).toBeVisible();
+      await checkLayout(page, '桌面领取');
+      await page.setViewportSize(mobile);
+      await checkLayout(page, '移动领取');
+      await page.reload();
+      const beneficiary = crypto.randomUUID();
+      await db.execute(
+        sql`insert into accounts(tenant,buyer,email,password_hash,role) values(${tenant},${beneficiary},'agent@example.org','-','agent')`
+      );
+      await post(db, tenant, 'seed', 'commission', `wallet:${beneficiary}`, 500n);
+      await requestWithdrawal(db, { tenant, buyer: beneficiary }, crypto.randomUUID(), 500n);
+      await page.click('#nav-finance');
+      await page.getByText('财务期间与巡检', { exact: true }).click();
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        page.getByText('导出 CSV', { exact: true }).click(),
+      ]);
+      const csv = await (await import('node:fs/promises')).readFile(await download.path(), 'utf8');
+      expect(csv.startsWith('\uFEFF')).toBe(true);
+      expect(csv).toContain('12.90');
+      await download.delete();
+      await page.getByText('渠道日结核对', { exact: true }).click();
+      const statement = page
+        .locator('details')
+        .filter({ has: page.getByText('渠道日结核对', { exact: true }) });
+      await statement.locator('input[type=file]').setInputFiles({
+        name: 'settlement.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(
+          JSON.stringify({ tenant, day: '2025-01-01', channel: 'stripe', complete: true, rows: [] })
+        ),
+      });
+      await statement.getByRole('button', { name: '核对', exact: true }).click();
+      await expect(statement.getByText(/差异 0/)).toBeVisible();
+      await statement.locator('input[type=date]').first().fill('2025-01-01');
+      await statement.locator('input[type=date]').last().fill('2025-01-02');
+      await statement.getByRole('button', { name: '期末检查', exact: true }).click();
+      await expect(statement.getByText(/检查通过/)).toBeVisible();
+      page.once('dialog', (dialog) => dialog.accept());
+      await statement.getByRole('button', { name: '确认关账' }).click();
+      await expect(statement.getByText(/已关账/)).toBeVisible();
+      const fetchBefore = globalThis.fetch;
+      let submissions = 0;
+      const endpoint = 'https://payout.invalid';
+      process.env.PAYOUT_GATEWAYS = JSON.stringify([
+        {
+          url: endpoint,
+          tenant,
+          merchant: 'test',
+          token: crypto.randomUUID(),
+          beneficiaries: [{ buyer: beneficiary, recipient: 'test' }],
+        },
+      ]);
+      let payload: Record<string, string> = {};
+      globalThis.fetch = async (url, init) => {
+        if (String(url) === `${endpoint}/payouts` && init?.method === 'POST') {
+          submissions++;
+          payload = JSON.parse(String(init.body));
+          return Response.json({});
+        }
+        if (String(url) !== `${endpoint}/payouts/${payload.id}` || init?.method !== 'GET')
+          throw new Error('禁止测试外呼');
+        return Response.json({ ...payload, state: 'paid', reference: crypto.randomUUID() });
+      };
+      try {
+        await page.getByRole('button', { name: '批准', exact: true }).click();
+        const dispatch = page.getByRole('button', { name: '网关打款' });
+        page.once('dialog', (dialog) => dialog.dismiss());
+        await dispatch.click();
+        expect(submissions).toBe(0);
+        page.once('dialog', (dialog) => dialog.accept());
+        await dispatch.click();
+        await expect(page.getByText(/已打款/).first()).toBeVisible();
+        expect(submissions).toBe(1);
+        expect(payload.cents).toBe('500');
+      } finally {
+        globalThis.fetch = fetchBefore;
+        delete process.env.PAYOUT_GATEWAYS;
+      }
+      await page.click('#nav-manage');
+      for (const scope of ['卡密', '验证器', '邮件']) {
+        const title = page.getByText(`${scope}密钥轮换`, { exact: true });
+        const panel = title.locator('..');
+        await title.click();
+        await panel.getByRole('button', { name: '启用版本 2', exact: true }).click();
+        await expect(panel.getByText(/当前版本 · 2/)).toBeVisible();
+      }
+      await page.getByText('暂停交易', { exact: true }).first().click();
+      await page.fill('input[name=reason]', '维护');
+      await page.getByRole('button', { name: '暂停交易', exact: true }).click();
+      await expect(page.getByRole('button', { name: '恢复交易', exact: true })).toBeVisible();
+      await page.click('#nav-store');
+      await expect(page.getByRole('button', { name: '购买', exact: true })).toBeDisabled();
+      await page.click('#nav-manage');
+      await page.fill('input[name=reason]', '维护结束');
+      await page.getByRole('button', { name: '恢复交易', exact: true }).click();
+      await expect(page.getByText('暂停交易', { exact: true }).first()).toBeVisible();
+      await page.fill('#voucher-form [name=cents]', '12.90');
+      await page.click('#voucher-form button');
+      const code = await page.locator('#voucher-code').textContent();
+      if (!code) throw new Error('未生成兑换码');
       await page.click('#nav-account');
-      await expect(page.getByText('visitor@example.com', { exact: true })).toBeVisible();
-      await expect(page.locator('#password-form')).toHaveCount(0);
+      await page.fill('[name=bps]', '1000');
+      const [saved] = await Promise.all([
+        page.waitForResponse((r) => r.url().endsWith('/api/referrals') && r.request().method() === 'POST'),
+        page.locator('form:has([name=bps]) button[type=submit]').click(),
+      ]);
+      expect(saved.status()).toBe(200);
+      const invitation = await page.locator('input[aria-label="邀请注册"]').inputValue();
+      await logout();
+      await page.goto(invitation);
+      await expect(page.locator('#register-mode')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('[name=slug]')).toHaveValue(slug);
+      // 先等邀请页的异步商品列表就绪，避免移动端提交时表单被新内容推离点击位置。
+      await expect(page.getByText('单人数字授权', { exact: true })).toBeVisible();
+      await page.fill('[name=email]', 'guest@example.com');
+      await page.fill('[name=password]', password);
+      const [registered] = await Promise.all([
+        page.waitForResponse(
+          (r) => r.url().endsWith('/api/auth/register') && r.request().method() === 'POST',
+          { timeout: 15000 }
+        ),
+        page.locator('#auth-submit').click(),
+      ]);
+      expect(registered.status()).toBe(200);
+      await expect(page.locator('#nav-store')).toBeVisible({ timeout: 15000 });
+      await page.getByRole('button', { name: '购买', exact: true }).click();
+      await page.getByRole('dialog').getByRole('button', { name: '前往充值' }).click();
+      await page.reload();
+      await expect(page.locator('#funding')).toContainText('12.90');
+      await page.fill('#redeem-form input', code);
+      await page.click('#redeem-form button');
+      await expect(page.locator('#redeem-form [role=status]')).toContainText('12.90');
+      await expect(page.getByRole('button', { name: '申请退款', exact: true })).toHaveCount(0);
+      const [admin] = await db.execute<{ buyer: string }>(
+        sql`select buyer from accounts where tenant=${tenant} and role='admin'`
+      );
+      const policy = { minutes: 60, capacity: 1, version: 0, reviewCents: '1000' };
+      expect(await configureLimit(db, { tenant, buyer: admin.buyer }, policy)).toBe(true);
+      await page.click('#resume-buy');
+      await page.getByRole('dialog').getByRole('button', { name: '购买', exact: true }).click();
+      await closed();
+      await expect(page.getByText('店铺已达发货上限，请稍后再试。', { exact: true })).toBeVisible();
+      expect(
+        await configureLimit(db, { tenant, buyer: admin.buyer }, { ...policy, capacity: 0, version: 1 })
+      ).toBe(true);
+      await page.getByRole('button', { name: '购买', exact: true }).click();
+      await page.getByRole('dialog').getByRole('button', { name: '购买', exact: true }).click();
+      await expect(page.locator('.order').filter({ hasText: '待审核' })).toHaveCount(1);
+      await expect(page.getByRole('button', { name: '领取授权', exact: true })).toHaveCount(0);
+      await page.getByRole('button', { name: '申请退款', exact: true }).click();
+      await page.getByRole('dialog').getByRole('button', { name: '申请退款', exact: true }).click();
+      await closed();
+      await expect(page.locator('#nav-manage')).toHaveCount(0);
+      expect(new URL(page.url()).searchParams.has('invite')).toBe(false);
+      await logout();
+      // 此处只允许进程内模拟投递，禁止发送外部邮件。
+      process.env.RESEND_API_KEY = 'mock';
+      process.env.MAIL_FROM = 'store@example.org';
+
+      const messages: string[] = [];
+      const original = globalThis.fetch;
+      globalThis.fetch = async (url, request) => {
+        if (String(url) !== 'https://api.resend.com/emails') throw new Error('禁止测试外呼');
+        messages.push(JSON.parse(String(request?.body)).text);
+        return Response.json({ id: 'test' });
+      };
+      try {
+        await page.goto(`http://127.0.0.1:${addr.port}/?shop=${slug}`);
+        await page.getByText('游客购买', { exact: true }).click();
+        await page.locator('details:has(input[name=email]) [name=email]').fill('visitor@example.com');
+        await page.getByRole('button', { name: '发送登录码' }).click();
+        await expect(page.locator('[name=code][autocomplete=one-time-code]')).toBeVisible();
+        await drainMail(db, tenant);
+        const code = messages.map((v) => v.split('\n')[1]).find((v) => v?.length === 24);
+        if (!code) throw new Error('未生成游客登录码');
+        await page.locator('[name=code][autocomplete=one-time-code]').fill(code);
+        await page.locator('details:has(input[name=code]) button[type=submit]').click();
+        await page.click('#nav-account');
+        await expect(page.getByText('visitor@example.com', { exact: true })).toBeVisible();
+        await expect(page.locator('#password-form')).toHaveCount(0);
+      } finally {
+        globalThis.fetch = original;
+        delete process.env.RESEND_API_KEY;
+        delete process.env.MAIL_FROM;
+      }
+      expect(errors).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      for (let i = 0; i < 6; i++) expect(await processNext(db, tenant)).toBe('done');
+      expect(await balance(db, tenant, 'unearned')).toBe(0n);
+      expect(await balance(db, tenant, 'sales')).toBe(1290n);
+      expect(await reconcile(db, tenant)).toHaveLength(0);
+      console.log(`${project} 五语双视口、移动购买重试、桌面退款重购领取、时间线及对账通过`);
     } finally {
-      globalThis.fetch = original;
+      await browser.close();
     }
-    expect(errors).toEqual([]);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    for (let i = 0; i < 6; i++) expect(await processNext(db, tenant)).toBe('done');
-    expect(await balance(db, tenant, 'unearned')).toBe(0n);
-    expect(await balance(db, tenant, 'sales')).toBe(1290n);
-    expect(await reconcile(db, tenant)).toHaveLength(0);
-    console.log('五语种移动端购买、退款、重新购买、领取、时间线及对账通过');
-  } finally {
-    await browser.close();
   }
 } finally {
   server.close();

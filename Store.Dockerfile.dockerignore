@@ -9,6 +9,7 @@
 !scripts/
 !scripts/pg-migrate.mjs
 !scripts/reconcile.ts
+!scripts/keys.ts
 **/*.test.ts
 **/dist
 **/node_modules

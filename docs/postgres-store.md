@@ -4,7 +4,7 @@
 
 ## 首次开店
 
-通过密钥管理工具分别注入 STORE_PASSWORD、STORE_RUNTIME_PASSWORD、STORE_CARD_KEYS、STORE_MFA_KEY。STORE_CARD_KEYS 是版本号到十六进制密钥的 JSON 对象，首次安装必须包含版本 1。[轮换说明](integrations.md)介绍文件方式。每个版本、密码及验证器密钥分别使用不同的 32 字节随机数编码成 64 位十六进制。保管卡密与验证器密钥及数据库备份，重建容器时不要重新生成。另将首位管理员密码注入 ACCT_ADMIN_PASSWORD，长度 12 至 128 字符。不要将密钥写进仓库。
+通过密钥管理工具分别注入 STORE_PASSWORD、STORE_RUNTIME_PASSWORD、STORE_CARD_KEYS、STORE_MFA_KEYS。三个数据密钥环均为版本号到十六进制密钥的 JSON 对象，首次安装必须包含版本 1。[轮换说明](keys.md)介绍文件方式。每个版本、密码及验证器密钥分别使用不同的 32 字节随机数编码成 64 位十六进制。保管卡密与验证器密钥及数据库备份，重建容器时不要重新生成。另将首位管理员密码注入 ACCT_ADMIN_PASSWORD，长度 12 至 128 字符。不要将密钥写进仓库。
 
 ```powershell
 docker compose -f compose.postgres.yaml up -d --build
@@ -30,7 +30,7 @@ store 和 Stripe 的 origin 均为对应商店的 HTTPS 源，易支付 origin �
 
 UPSTREAM_SOURCES 是上游数组，每项包含本地 tenant UUID、来源 id、HTTPS origin 和上游分销 key。通过 [优先采购规则](../packages/upstream/README.md) 可在下单前自动择源。响应丢失时先核对原采购，不要直接切换供应商重复下单。
 
-邮件功能需设置 RESEND_API_KEY（或配置[独立邮件网关](integrations.md)）、MAIL_FROM 和独立的 64 位十六进制 STORE_MAIL_KEY。注册通知、找回码与改密通知由任务进程投递。启用两步验证的账号找回时仍需验证器或恢复码。邀请链接在个人中心生成，会员邀请仅统计来源。管理员可按基点设置代理邀请的毛利分成，为零时不创建新分佣关系。
+邮件功能需设置 RESEND_API_KEY（或配置[独立邮件网关](integrations.md)）、MAIL_FROM 和独立的 STORE_MAIL_KEYS 密钥环。注册通知、找回码与改密通知由任务进程投递。启用两步验证的账号找回时仍需验证器或恢复码。邀请链接在个人中心生成，会员邀请仅统计来源。管理员可按基点设置代理邀请的毛利分成，为零时不创建新分佣关系。
 
 USDT_NETWORKS 默认空数组。固定或动态报价、人工复核、三链自动核单和托管原路退款见 [USDT 接入](../packages/usdt/README.md)。
 
