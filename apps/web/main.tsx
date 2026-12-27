@@ -204,7 +204,18 @@ function Shell({ t, lang, setLang, session, changed, enter }: SessionProps) {
           <React.Suspense fallback={<main>{t.busy}</main>}>
             {tab === 'finance' && <Finance session={session} user={user} t={t} lang={lang} />}
             {tab === 'manage' && canManage && (
-              <Management key={manageDuty ?? 'owner'} session={session} lang={lang} t={t} duty={manageDuty} />
+              <Management
+                onSupport={(id) => {
+                  setSupportOrder(id);
+                  setTab('support');
+                }}
+                onFinance={() => setTab('finance')}
+                key={manageDuty ?? 'owner'}
+                session={session}
+                lang={lang}
+                t={t}
+                duty={manageDuty}
+              />
             )}
             {tab === 'agent' && user.role === 'agent' && (
               <main>

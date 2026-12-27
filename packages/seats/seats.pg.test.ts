@@ -11,6 +11,7 @@ import { issueSession } from '../identity/index.ts';
 import { drainMail } from '../mail/index.ts';
 import { reveal } from '../store/cards.ts';
 import type { Actor } from '../store/index.ts';
+import { snapshot } from '../store/read.ts';
 import { dispatchExpiry } from './index.ts';
 
 const url = process.env.ACCT_TEST_URL;
@@ -76,6 +77,7 @@ it('领取快照不因商品变更漂移，过期不归还凭据，撤销或过�
     items: z.array(z.object({ id: z.uuid(), state: z.string(), days: z.number() })),
   });
   expect(listing.parse(await (await call(admin, 'seats')).json()).items).toEqual([]);
+  expect((await snapshot(db, { tenant, buyer })).due).toBe(2);
   const entries = listing.parse(await (await call(member, 'seats')).json()).items;
   expect(entries).toContainEqual({ id: expired, state: 'expired', days: 2 });
   expect(entries).toContainEqual({ id: revoked, state: 'revoked', days: 2 });
@@ -93,6 +95,14 @@ it('领取快照不因商品变更漂移，过期不归还凭据，撤销或过�
     inbox.push(String(init.body));
     return Response.json({ id: randomUUID() });
   });
+  expect((await call(member, 'seats/language', { lang: 'en', hours: 0 })).status).toBe(200);
+  await dispatchExpiry(db);
+  expect(
+    await db.execute(sql`select 1 from mail_outbox where tenant=${tenant} and kind='expiry'`)
+  ).toHaveLength(0);
+  expect((await call(member, 'seats/language', { lang: 'en', hours: 168 })).status).toBe(200);
+  expect((await call(member, 'seats/language', { lang: 'en', hours: 9 })).status).toBe(400);
+  expect(await (await call(member, 'seats')).json()).toMatchObject({ hours: 168 });
   await Promise.all([dispatchExpiry(db), dispatchExpiry(db)]);
   await dispatchExpiry(db);
   const messages = await db.execute(
@@ -106,4 +116,24 @@ it('领取快照不因商品变更漂移，过期不归还凭据，撤销或过�
   expect(mine[0]).toContain(active);
   expect(mine[0]).toContain('expires soon');
   expect(mine[0]).not.toContain('测试密文');
+  await db.execute(sql`UPDATE seat_terms SET notified_at=null WHERE tenant=${tenant} and order_id=${active}`);
+  await dispatchExpiry(db);
+  // 服务期重算并重新入队后，旧通知不得使用新服务期的投递资格。
+  await db.execute(sql`UPDATE seat_terms SET notified_at=null WHERE tenant=${tenant} and order_id=${active}`);
+  await dispatchExpiry(db);
+  await drainMail(db, tenant);
+  expect(inbox.filter((message) => message.includes(tenant))).toHaveLength(2);
+  await db.execute(sql`UPDATE seat_terms SET notified_at=null WHERE tenant=${tenant} and order_id=${active}`);
+  await dispatchExpiry(db);
+  await call(member, 'seats/language', { lang: 'en', hours: 0 });
+  await drainMail(db, tenant);
+  expect(inbox.filter((message) => message.includes(tenant))).toHaveLength(2);
+  expect(
+    await db.execute(
+      sql`SELECT status,sealed FROM mail_outbox WHERE tenant=${tenant} AND kind='expiry' AND status='cancelled'`
+    )
+  ).toMatchObject([
+    { status: 'cancelled', sealed: null },
+    { status: 'cancelled', sealed: null },
+  ]);
 });

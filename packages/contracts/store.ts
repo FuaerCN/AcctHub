@@ -70,6 +70,7 @@ export const checkout = product.omit({ price: true }).extend({
 });
 export const catalog = z.object({
   checkout: checkout.nullable(),
+  due: z.number().int().nonnegative(),
   balance: cents,
   offers: z.array(offer),
   orders: z.array(order),

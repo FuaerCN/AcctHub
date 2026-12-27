@@ -1,14 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { z } from 'zod';
+import { advice } from './DeskAdvice';
 import { deskWords } from './DeskWords';
 import { Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
+const Analysis = lazy(() => import('./DeskAnalysis'));
 type Common = Props & {
   lang: string;
+  onSupport: (id: string) => void;
+  onFinance: () => void;
   duty?: 'operations' | 'finance' | 'audit';
-  openPage?: (page: 'sites' | 'catalog' | 'operations' | 'trading') => void;
+  openPage?: (
+    page: 'sites' | 'catalog' | 'operations' | 'trading' | 'supply' | 'upstream' | 'fulfillment' | 'hooks'
+  ) => void;
 };
 function manages({ duty }: Common) {
   return !duty || duty === 'operations';
@@ -58,6 +64,10 @@ const historyItem = z.object({
 });
 const incident = z.object({
   kind: topic,
+  reason: z.enum([...topic.options, 'unallocated', 'alipay', 'late', 'failed', 'review', 'unknown']),
+  sku: z.uuid().nullable(),
+  title: z.string().nullable(),
+  generation: z.number().nullable(),
   ref: z.string(),
   priority: z.number(),
   opened: z.string().nullable(),
@@ -157,7 +167,7 @@ function Pager({
     </div>
   );
 }
-function Overview({ session, t, lang, openPage }: Common) {
+function Overview({ session, t, lang, openPage, duty }: Common) {
   const w = deskWords(lang);
   const { data, error } = useDesk(summary, session, 'summary');
   if (error) return <p role="alert">{t[issue(error)]}</p>;
@@ -199,7 +209,7 @@ function Overview({ session, t, lang, openPage }: Common) {
             return (
               <li key={label}>
                 {ready[i] ? '✓' : '○'}{' '}
-                {page && openPage ? (
+                {page && openPage && !duty ? (
                   <button
                     type="button"
                     className="plain"
@@ -293,15 +303,55 @@ function Case({ item, selectOrder, ...props }: Panel & { item: z.infer<typeof in
       }),
   });
   const finance = ['funding', 'finance', 'statement', 'refund', 'payment', 'chain'].includes(item.kind);
+  const help = advice(lang);
+  const target =
+    item.kind === 'inventory'
+      ? 'supply'
+      : item.kind === 'supply'
+        ? 'upstream'
+        : item.kind === 'hook'
+          ? 'hooks'
+          : item.kind === 'fulfillment'
+            ? 'fulfillment'
+            : undefined;
+  const retry = useMutation({
+    mutationFn: () =>
+      api(
+        z.object({ ok: z.literal(true) }),
+        session,
+        '/manage/hooks/retry',
+        post({ id: item.ref, generation: item.generation })
+      ),
+    onSettled: () =>
+      client.invalidateQueries({
+        predicate: (q) =>
+          q.queryKey[0] === 'hooks' ||
+          (q.queryKey[0] === 'desk' && String(q.queryKey[1]).startsWith('issues?')),
+      }),
+  });
   return (
-    <article>
+    <article data-issue={item.kind}>
       <strong>
         {item.priority === 0 && `${w.high} · `}
         {w.kinds[item.kind]}
       </strong>
       <p>
         <code>{item.ref}</code>
-        {item.amount && ` · ${money(item.amount)}`}
+        {help.amount} · {item.amount ? money(item.amount) : help.unknown}
+      </p>
+      {item.sku && (
+        <p>
+          {item.title}
+          <code>SKU · {item.sku}</code>
+        </p>
+      )}
+      {item.purchase && (
+        <code>
+          {w.orderId} · {item.purchase}
+        </code>
+      )}
+      <p>
+        {help.guide} · {help.steps[item.reason]}
       </p>
       {item.receipt && (
         <p>
@@ -319,25 +369,40 @@ function Case({ item, selectOrder, ...props }: Panel & { item: z.infer<typeof in
         </p>
       )}
       <div className="inline">
+        {target && props.openPage && (!props.duty || target === 'supply') && (
+          <button type="button" className="plain" onClick={() => props.openPage?.(target)}>
+            {help[target]}
+          </button>
+        )}
+        {!props.duty && item.kind === 'hook' && item.generation !== null && item.generation > 0 && (
+          <button
+            type="button"
+            disabled={retry.isPending}
+            onClick={() => {
+              if (window.confirm(help.retry)) retry.mutate();
+            }}
+          >
+            {t.retry}
+          </button>
+        )}
+        {retry.error && <p role="alert">{t[issue(retry.error)]}</p>}
         {item.purchase && (
           <button type="button" className="plain" onClick={() => selectOrder(item.purchase ?? '')}>
             {w.lookup}
           </button>
         )}
         {finance && !props.duty && (
-          <button
-            type="button"
-            className="plain"
-            onClick={() => document.getElementById('nav-finance')?.click()}
-          >
+          <button type="button" className="plain" onClick={props.onFinance}>
             {w.financeLink}
           </button>
         )}
-        {item.kind === 'support' && !props.duty && (
+        {item.kind === 'support' && item.purchase && !props.duty && (
           <button
             type="button"
             className="plain"
-            onClick={() => document.getElementById('nav-support')?.click()}
+            onClick={() => {
+              if (item.purchase) props.onSupport(item.purchase);
+            }}
           >
             {w.supportLink}
           </button>
@@ -598,7 +663,7 @@ export default function Desk(props: Common) {
   const { lang, t } = props,
     w = deskWords(lang),
     client = useQueryClient();
-  const [tab, change] = useState<'issues' | 'people' | 'lookup'>('issues');
+  const [tab, change] = useState<'issues' | 'people' | 'lookup' | 'analysis'>('issues');
   const [id, setId] = useState('');
   function selectOrder(next: string) {
     setId(next);
@@ -620,11 +685,12 @@ export default function Desk(props: Common) {
       </div>
       <Overview {...props} />
       <div id="desk-panel" className="inline">
-        {(['issues', 'people', 'lookup'] as const)
+        {(['issues', 'people', 'lookup', 'analysis'] as const)
           .filter((key) => key !== 'people' || manages(props))
           .map((key) => (
             <button
               key={key}
+              id={`desk-${key}`}
               type="button"
               aria-pressed={tab === key}
               className={tab === key ? '' : 'plain'}
@@ -636,6 +702,10 @@ export default function Desk(props: Common) {
       </div>
       {tab === 'issues' ? (
         <Inbox {...props} selectOrder={selectOrder} />
+      ) : tab === 'analysis' ? (
+        <Suspense fallback={<p>{t.busy}</p>}>
+          <Analysis t={t} lang={lang} session={props.session} />
+        </Suspense>
       ) : tab === 'people' && manages(props) ? (
         <Customers {...props} selectOrder={selectOrder} />
       ) : (

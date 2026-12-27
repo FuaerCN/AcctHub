@@ -59,7 +59,8 @@ export async function useOriginalFunds(tx: Db, tenant: string, provider: string,
 }
 export function refundQueue(
   db: Db,
-  { tenant, buyer, role }: { tenant: string; buyer: string; role?: string }
+  { tenant, buyer, role }: { tenant: string; buyer: string; role?: string },
+  checkout?: string
 ) {
   return db.execute(sql`select r.payment,r.provider,r.receipt_id as receipt,r.cents::text,r.created_at as created,
  r.buyer=${buyer} as own,c.title,case when p.state='applied' then c.order_id end as "orderId",
@@ -71,6 +72,6 @@ export function refundQueue(
  left join stripe_returns s on s.tenant=r.tenant and s.topup=r.receipt_id and r.provider='stripe'
  left join channel_returns a on a.tenant=r.tenant and a.topup=r.receipt_id and a.provider=r.provider
  left join usdt_returns u on u.tenant=r.tenant and u.topup=r.receipt_id and r.provider='usdt'
- where r.tenant=${tenant} and (r.buyer=${buyer} or ${role === 'admin'})
+ where r.tenant=${tenant} and ${checkout ? sql`r.buyer=${buyer} and p.checkout_id=${checkout}` : sql`(r.buyer=${buyer} or ${role === 'admin'})`}
  order by (r.destination is null) desc,r.created_at desc limit 100`);
 }

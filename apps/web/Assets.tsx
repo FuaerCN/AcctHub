@@ -11,7 +11,12 @@ import { Card } from './manage';
 import { api, download, issue } from './shop';
 
 type Local = Props & { lang: string };
-type View = Local & { onSupport: (id: string) => void; admin: boolean; onBuy: (item: Offer) => void };
+type View = Local & {
+  due: number;
+  onSupport: (id: string) => void;
+  admin: boolean;
+  onBuy: (item: Offer) => void;
+};
 const ok = z.object({ ok: z.literal(true) });
 const kind = z.enum(['license', 'card']);
 const states = z.enum(['claimed', 'reserved', 'refunded', 'revoked']);
@@ -442,11 +447,11 @@ function Renewal({ session, t, lang, item, offer }: Local & { item: Asset; offer
   );
 }
 
-function Library({ session, t, lang, admin, onBuy, onSupport }: View) {
+function Library({ session, t, lang, admin, onBuy, onSupport, due }: View) {
   const w = words(lang);
   const [page, setPage] = useState(0);
   const [q, search] = useState('');
-  const [filter, choose] = useState('all');
+  const [filter, choose] = useState(due ? 'due' : 'all');
   const [sku, select] = useState('');
   const listing = useQuery({
     queryKey: ['assets', page, q, filter],
@@ -494,7 +499,20 @@ function Library({ session, t, lang, admin, onBuy, onSupport }: View) {
           );
         })}
       </section>
+      <button
+        id="due-assets"
+        type="button"
+        aria-pressed={filter === 'due'}
+        onClick={() => {
+          search('');
+          setPage(0);
+          choose('due');
+        }}
+      >
+        {w.due}
+      </button>
       <form
+        key={q}
         className="inline"
         onSubmit={(e) => {
           e.preventDefault();
@@ -502,7 +520,13 @@ function Library({ session, t, lang, admin, onBuy, onSupport }: View) {
           setPage(0);
         }}
       >
-        <input aria-label={w.lookup} name="search" maxLength={120} placeholder={t.orderSearch} />
+        <input
+          aria-label={w.lookup}
+          name="search"
+          defaultValue={q}
+          maxLength={120}
+          placeholder={t.orderSearch}
+        />
         <select
           aria-label={w.hub}
           value={filter}
@@ -599,7 +623,15 @@ export default function Assets(props: View) {
   const [open, setOpen] = useState(false);
   return (
     <details id="assets" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>{words(props.lang).hub}</summary>
+      <summary>
+        {words(props.lang).hub}
+        {props.due > 0 && (
+          <strong>
+            {' '}
+            · {words(props.lang).due} ({props.due})
+          </strong>
+        )}
+      </summary>
       {open && <Library {...props} />}
     </details>
   );

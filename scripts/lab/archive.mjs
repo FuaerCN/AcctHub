@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -12,10 +13,22 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
+import { acquire } from '../archive-lock.mjs';
 import { sample } from './archive-data.mjs';
 import { createVault } from './custody.mjs';
 import { build, cleanup, docker, image, label, network, ready, secret, start } from './docker.mjs';
 
+if (process.argv.length !== 2) throw new Error('隔离恢复演练不接收外部参数');
+acquire('archive-drill', label);
+const allowed =
+  /^(PATH|SystemRoot|TEMP|TMP|TMPDIR|USERPROFILE|HOME|APPDATA|LOCALAPPDATA|ProgramData|ProgramFiles|XDG_RUNTIME_DIR|DOCKER_CONFIG|DOCKER_CONTEXT|DOCKER_HOST)$/i;
+for (const name of Object.keys(process.env)) if (!allowed.test(name)) delete process.env[name];
+process.env.ACCT_LAB_SERIAL = '1';
+const daemon = docker(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}']);
+for (const host of [daemon, process.env.DOCKER_HOST ?? daemon]) {
+  if (!/^(unix:\/\/\/|npipe:\/\/\/\/\.\/pipe\/)/.test(host)) throw new Error('隔离演练只允许本机 Docker');
+}
+const tenants = [randomUUID(), randomUUID()];
 const dir = mkdtempSync(join(tmpdir(), label));
 const bind = ['-v', `${resolve('scripts/lab')}:/app/scripts/lab:ro`];
 const token = secret(),
@@ -51,13 +64,15 @@ async function cluster(name, provider) {
       {
         DATABASE_URL: `postgres://accthub_runtime:${runtime}@${name}/postgres`,
         ...provider.env,
-        ...(files ? { ASSET_FILES_DIR: '/restored' } : {}),
+        ASSET_FILES_DIR: '/objects',
+        ARCHIVE_TENANTS: JSON.stringify(tenants),
       },
       [
         ...provider.flags,
         // Linux 挂载保留宿主机的 0700 和 0600 权限，按实际恢复用户回读。
-        ...(files && process.platform === 'linux' ? ['--user', String(process.getuid())] : []),
-        ...(files ? ['-v', `${files}:/restored:ro`] : []),
+        ...(process.platform === 'linux' ? ['--user', String(process.getuid())] : []),
+        '-v',
+        `${files}:/objects:ro`,
       ],
       false
     );
@@ -89,27 +104,16 @@ try {
   const provider = await createVault(dir);
   const source = await cluster('source', provider);
   source.migrate();
-  const before = source.check('seed');
   const assets = join(dir, 'source-files');
   const restored = join(dir, 'target-files');
-  const tenants = docker([
-    'exec',
-    source.id,
-    'psql',
-    '-U',
-    'postgres',
-    '-XAtc',
-    "select tenant,slug from tenants where slug like 'archive-%' order by slug",
-  ])
-    .split(/\r?\n/)
-    .map((line) => line.split('|'));
-  assert.equal(tenants.length, 2);
-  const objects = tenants.flatMap(([tenant, slug]) => {
-    assert.match(tenant, /^[a-f0-9-]{36}$/);
+  const objects = tenants.flatMap((tenant, n) => {
+    const slug = `archive-${n}`;
     mkdirSync(join(assets, tenant), { recursive: true });
     writeFileSync(join(assets, tenant, '0'.repeat(64)), '未发布内容');
     return [1, 2].map((version) => ({ tenant, ...sample(slug, version) }));
   });
+  for (const { tenant, digest, bytes } of objects) writeFileSync(join(assets, tenant, digest), bytes);
+  const before = source.check('seed', assets);
   const ca = join(dir, 'root.crt');
   for (let i = 0; ; i++) {
     try {
@@ -124,13 +128,7 @@ try {
   }
   const port = docker(['port', edge, '443/tcp']).split(':').at(-1);
   function cli(container, args, expected, days = 3650) {
-    const env = Object.fromEntries(
-      Object.entries(process.env).filter(([k]) =>
-        /^(PATH|SystemRoot|TEMP|TMP|USERPROFILE|HOME|APPDATA|LOCALAPPDATA|ProgramData|ProgramFiles|DOCKER_CONFIG)$/i.test(
-          k
-        )
-      )
-    );
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => allowed.test(k)));
     Object.assign(env, {
       BACKUP_ENDPOINT: `https://localhost:${port}/objects`,
       NODE_EXTRA_CA_CERTS: ca,
@@ -155,10 +153,10 @@ try {
     return JSON.parse(run.stdout);
   }
   const started = Date.now();
-  cli(source.id, ['push'], /私有文件缺失/);
-  for (const { tenant, digest, bytes } of objects) writeFileSync(join(assets, tenant, digest), bytes);
   const old = objects[0];
   const path = join(assets, old.tenant, old.digest);
+  rmSync(path);
+  cli(source.id, ['push'], /私有文件缺失/);
   writeFileSync(path, '损坏');
   cli(source.id, ['push'], /私有文件摘要不一致/);
   writeFileSync(path, old.bytes);
@@ -166,6 +164,36 @@ try {
   const backup = cli(source.id, ['push']);
   assert.equal(backup.assets, objects.length);
   assert.ok(Date.parse(backup.retainUntil) >= started + 3650 * 86400000);
+  const register = join(dir, 'register.jsonl');
+  const tokenFile = join(dir, 'reader');
+  writeFileSync(register, [short, backup].map((entry) => JSON.stringify(entry)).join('\n'), { mode: 0o600 });
+  writeFileSync(tokenFile, reader, { mode: 0o600 });
+  function review(days, expected) {
+    const run = spawnSync(process.execPath, ['--max-old-space-size=96', 'scripts/archive-review.mjs'], {
+      env: {
+        SystemRoot: process.env.SystemRoot,
+        TMPDIR: dir,
+        TEMP: dir,
+        TMP: dir,
+        BACKUP_ENDPOINT: `https://localhost:${port}/objects`,
+        NODE_EXTRA_CA_CERTS: ca,
+        BACKUP_REVIEW_TOKEN_FILE: tokenFile,
+        BACKUP_REVIEW_REGISTER: register,
+        BACKUP_REVIEW_MIN_DAYS: String(days),
+      },
+      encoding: 'utf8',
+      timeout: 60000,
+    });
+    assert.equal(run.status, expected.failed ? 1 : 0, run.stderr);
+    const reports = run.stdout
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(reports.at(-1), expected);
+    assert.equal(reports[0].id, backup.id);
+    assert.equal(existsSync(join(dir, 'accthub-archive-review.lock')), false);
+  }
+  review(0, { eligible: 2, checked: 2, failed: 0 });
   const verify = ['verify', backup.id, backup.sha256, backup.retainUntil];
   assert.ok(cli(source.id, verify).verified);
   cli(source.id, ['verify', short.id, short.sha256, backup.retainUntil], /保留期不足/);
@@ -220,6 +248,7 @@ try {
       `import {openSync,closeSync,readSync,writeSync} from 'node:fs';const fd=openSync('/tmp/${backup.id}.pg.enc','r+');const b=Buffer.alloc(1);readSync(fd,b,0,1,13);b[0]^=1;writeSync(fd,b,0,1,13);closeSync(fd)`,
     ]);
   flip();
+  review(365, { eligible: 1, checked: 1, failed: 1 });
   cli(target.id, verify, /归档摘要不一致/);
   cli(target.id, restore, /归档认证失败/);
   assert.equal(existsSync(restored), false);
@@ -236,6 +265,7 @@ try {
     '0'
   );
   flip();
+  review(365, { eligible: 1, checked: 1, failed: 0 });
   assert.ok(cli(target.id, verify).verified);
   mkdirSync(restored);
   writeFileSync(join(restored, 'sentinel'), '原始内容');
@@ -245,7 +275,7 @@ try {
   const result = cli(target.id, restore);
   assert.equal(result.restored, true);
   assert.equal(result.assets, objects.length);
-  for (const [tenant] of tenants) assert.equal(readdirSync(join(restored, tenant)).length, 2);
+  for (const tenant of tenants) assert.equal(readdirSync(join(restored, tenant)).length, 2);
   for (const { tenant, digest, bytes } of objects)
     assert.deepEqual(readFileSync(join(restored, tenant, digest)), bytes);
   console.log('两店私有文件、历史版本、引用去重、缺失损坏拒绝与目录防覆盖通过');
@@ -253,7 +283,7 @@ try {
   assert.equal(target.check('verify', restored), before);
   cli(target.id, restore, /目标库非空/);
   console.log(
-    '损坏拒绝、空库恢复、两店业务对账、解密、历史订单下载、原单重放与防覆盖通过，耗时毫秒',
+    '保留期复核、损坏拒绝、空库恢复、两店账本、历史版本下载、撤销与额度拒绝、同号去重、试下载回滚通过，耗时毫秒',
     Date.now() - started
   );
 } finally {

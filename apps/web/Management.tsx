@@ -30,7 +30,12 @@ type GroupName = keyof typeof groups;
 type Leaf = (typeof groups)[GroupName][number];
 type Page = 'desk' | 'operations' | Leaf;
 type Destination = Page | GroupName;
-type Options = Props & { lang: string; duty?: Exclude<Person['duty'], 'support'> };
+type Options = Props & {
+  lang: string;
+  duty?: Exclude<Person['duty'], 'support'>;
+  onSupport: (id: string) => void;
+  onFinance: () => void;
+};
 
 function labels(lang: string): Record<Destination, string> {
   const i = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko'].indexOf(lang);
@@ -149,7 +154,25 @@ export default function Management(options: Options) {
     }
     if (page === 'desk') {
       if (duty === 'warehouse' || duty === 'procurement') return null;
-      return <Desk t={t} lang={lang} session={session} duty={duty} openPage={duty ? undefined : open} />;
+      return (
+        <Desk
+          t={t}
+          lang={lang}
+          session={session}
+          duty={duty}
+          onSupport={options.onSupport}
+          onFinance={options.onFinance}
+          openPage={
+            duty === 'operations'
+              ? (page) => {
+                  if (page === 'supply') open(page);
+                }
+              : duty
+                ? undefined
+                : open
+          }
+        />
+      );
     }
     if (duty) return null;
     if (page === 'products' || page === 'storefront' || page === 'system')

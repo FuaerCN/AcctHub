@@ -9,7 +9,10 @@ export const setting = z.strictObject({
   version: z.int().positive().max(2147483646),
   days: z.int().min(0).max(3650),
 });
-export const preference = z.strictObject({ lang: z.enum(['zh-CN', 'zh-TW', 'en', 'ja', 'ko']) });
+export const preference = z.strictObject({
+  hours: z.union([z.literal(0), z.literal(24), z.literal(72), z.literal(168)]).optional(),
+  lang: z.enum(['zh-CN', 'zh-TW', 'en', 'ja', 'ko']),
+});
 export function settings(db: Db, tenant: string) {
   return db.execute(sql`
  SELECT o.sku,o.title,o.version,o.service_days AS days,
@@ -33,8 +36,8 @@ export async function configure(db: Db, a: Actor, input: z.infer<typeof setting>
   });
 }
 export async function list(db: Db, a: Actor, page: number) {
-  const [pref] = await db.execute<{ lang: string }>(
-    sql`SELECT seat_lang AS lang FROM accounts WHERE tenant=${a.tenant} AND buyer=${a.buyer}`
+  const [pref] = await db.execute<{ lang: string; hours: number }>(
+    sql`SELECT notice_hours as hours,seat_lang AS lang FROM accounts WHERE tenant=${a.tenant} AND buyer=${a.buyer}`
   );
   const rows = await db.execute(sql`
  SELECT s.order_id AS id,p.title,s.service_days AS days,s.expires_at AS "expiresAt",
@@ -43,11 +46,17 @@ export async function list(db: Db, a: Actor, page: number) {
  LEFT JOIN order_reversals r ON r.tenant=s.tenant AND r.order_id=s.order_id
  WHERE s.tenant=${a.tenant} AND p.buyer=${a.buyer} AND p.channel='store'
  ORDER BY s.expires_at DESC,s.order_id LIMIT 21 OFFSET ${page * 20}`);
-  return { items: rows.slice(0, 20), more: rows.length > 20, lang: pref.lang, mail: enabled() };
+  return {
+    items: rows.slice(0, 20),
+    more: rows.length > 20,
+    lang: pref.lang,
+    hours: pref.hours,
+    mail: enabled(),
+  };
 }
 export function setLanguage(db: Db, a: Actor, input: z.infer<typeof preference>) {
   return db.execute(
-    sql`UPDATE accounts SET seat_lang=${input.lang} WHERE tenant=${a.tenant} AND buyer=${a.buyer}`
+    sql`UPDATE accounts SET seat_lang=${input.lang},notice_hours=coalesce(${input.hours ?? null}::integer,notice_hours) WHERE tenant=${a.tenant} AND buyer=${a.buyer}`
   );
 }
 export async function dispatchExpiry(db: Db) {
@@ -58,14 +67,23 @@ export async function dispatchExpiry(db: Db) {
  to_char(s.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') AS expires
  FROM seat_terms s JOIN purchases p ON p.tenant=s.tenant AND p.id=s.order_id
  JOIN accounts a ON a.tenant=p.tenant AND a.buyer=p.buyer
- WHERE s.notified_at IS NULL AND s.expires_at>now() AND s.expires_at<=now()+interval '24 hours'
- AND (s.service_days>1 OR s.expires_at<=now()+interval '12 hours') AND NOT a.suspended
+ WHERE s.notified_at IS NULL AND s.expires_at>now() AND s.expires_at<=now()+interval '7 days'
+ AND a.notice_hours>0 AND s.expires_at<=now()+least(a.notice_hours,s.service_days*12)*interval '1 hour'
+ AND p.channel='store' AND NOT a.suspended
  AND NOT EXISTS(SELECT FROM order_reversals r WHERE r.tenant=s.tenant AND r.order_id=s.order_id)
  ORDER BY s.expires_at,s.tenant,s.order_id LIMIT 12 FOR UPDATE OF s SKIP LOCKED`);
     for (const row of due) {
-      if (await notify(tx, row, 'expiry', `${row.title}\n${row.id}\n${row.expires}`, row.lang, row.expires))
+      const notice = await notify(
+        tx,
+        row,
+        'expiry',
+        `${row.title}\n${row.id}\n${row.expires}`,
+        row.lang,
+        row.expires
+      );
+      if (notice)
         await tx.execute(
-          sql`UPDATE seat_terms SET notified_at=clock_timestamp() WHERE tenant=${row.tenant} AND order_id=${row.id}`
+          sql`UPDATE seat_terms SET notice_id=${notice},notified_at=clock_timestamp() WHERE tenant=${row.tenant} AND order_id=${row.id}`
         );
     }
   });

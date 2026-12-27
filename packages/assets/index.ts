@@ -127,7 +127,7 @@ export async function shelf(db: Db, { tenant, buyer }: Actor, { page, q, filter 
     ), batch AS (
       SELECT * FROM selected WHERE ${filter}='all' OR kind=${filter} OR state=${filter}
        OR (${filter}='subscription' AND "expiresAt" IS NOT NULL) OR (${filter}='download' AND filename IS NOT NULL)
-      ORDER BY acquired DESC,id DESC LIMIT 21 OFFSET ${page * 20}
+      ORDER BY CASE WHEN ${filter}='due' THEN "expiresAt" END,acquired DESC,id DESC LIMIT 21 OFFSET ${page * 20}
     )
     SELECT b.id,b.sku,b.title,b.kind,b.acquired,b."expiresAt",b.state,b.guide,b.capacity,b.days,
       CASE WHEN b.days>0 AND b.state<>'revoked' THEN current_rule.days ELSE 0 END AS "renewDays",
@@ -146,7 +146,7 @@ export async function shelf(db: Db, { tenant, buyer }: Actor, { page, q, filter 
     LEFT JOIN LATERAL(SELECT filename,digest FROM asset_rules WHERE tenant=b.tenant AND sku=b.sku AND filename IS NOT NULL
         AND b.filename IS NOT NULL AND (revision=b.asset_revision OR (b.updates AND revision>b.asset_revision))
         ORDER BY revision DESC LIMIT 1) f ON true
-    ORDER BY b.acquired DESC,b.id DESC`);
+    ORDER BY CASE WHEN ${filter}='due' THEN b."expiresAt" END,b.acquired DESC,b.id DESC`);
   return { items: items.slice(0, 20), more: items.length > 20 };
 }
 

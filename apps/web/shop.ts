@@ -107,6 +107,9 @@ export function useShop(session: string, key: string) {
       return Promise.all([
         client.invalidateQueries({ queryKey: ['store'] }),
         client.invalidateQueries({ queryKey: ['orders'] }),
+        client.invalidateQueries({ queryKey: ['results'] }),
+        client.invalidateQueries({ queryKey: ['assets'] }),
+        client.invalidateQueries({ queryKey: ['seats'] }),
       ]);
     },
   });
@@ -117,6 +120,7 @@ export function useShop(session: string, key: string) {
     refresh: () =>
       Promise.all([
         store.refetch(),
+        client.invalidateQueries({ queryKey: ['results'] }),
         client.invalidateQueries({ queryKey: ['orders'] }),
         client.invalidateQueries({ queryKey: ['groups'] }),
       ]),

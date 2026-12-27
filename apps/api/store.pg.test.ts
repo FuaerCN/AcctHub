@@ -6,6 +6,7 @@ import { afterAll, expect, it } from 'vitest';
 import { checkPurchases } from '../../packages/finance/reconcile.ts';
 import { createTenant, issueSession } from '../../packages/identity/index.ts';
 import { balance, post, reconcile } from '../../packages/ledger/index.ts';
+import { preflight } from '../../packages/store/checkout.ts';
 import { createApp } from './app.ts';
 
 if (!process.env.ACCT_TEST_URL) throw new Error('请使用隔离测试库');
@@ -29,6 +30,47 @@ async function setup(stock = 1, amount = 200n) {
   return { tenant, buyer, sku, send, get, buy, headers };
 }
 
+it('预检无副作用，预留冻结说明和规格，支付中心与订单详情仅对本人可见', async () => {
+  const f = await setup(),
+    other = await setup();
+  const requestId = randomUUID(),
+    input = { sku: f.sku, requestId, expectedCents: '200' };
+  const get = (path: string, headers = f.headers) => app.request(`/api/${path}`, { headers });
+  const inspect = (headers = f.headers) =>
+    app.request('/api/checkout/preflight', { method: 'POST', headers, body: JSON.stringify({ sku: f.sku }) });
+  expect(await preflight(db, f, f.sku)).toMatchObject({ hasForm: false });
+  await db.execute(
+    sql`update offers set description='旧说明',family='套餐',variant='月度' where tenant=${f.tenant}`
+  );
+  expect(await (await inspect()).json()).toMatchObject({
+    price: '200',
+    balance: '200',
+    available: 1,
+    reservable: true,
+    review: false,
+  });
+  expect(await (await inspect(other.headers)).json()).toEqual({ code: 'SOLD_OUT' });
+  expect(await f.get()).toMatchObject({ offers: [{ available: 1 }], orders: [] });
+  const reserve = await app.request('/api/checkout', {
+    method: 'POST',
+    headers: f.headers,
+    body: JSON.stringify(input),
+  });
+  expect(reserve.status).toBe(200);
+  const result = `checkout/results?id=${requestId}`;
+  expect(await (await get(result)).json()).toMatchObject({ items: [{ state: 'pending', id: requestId }] });
+  await db.execute(sql`update offers set description='新说明',variant='年度' where tenant=${f.tenant}`);
+  const { id } = await (await f.buy(requestId)).json();
+  expect(await (await get(result)).json()).toMatchObject({ items: [{ state: 'paid', orderId: id }] });
+  expect(await (await get(result, other.headers)).json()).toMatchObject({ items: [] });
+  expect((await get(`orders/${id}`, other.headers)).status).toBe(404);
+  expect(await (await get(`orders/${id}`)).json()).toMatchObject({
+    id,
+    requestId,
+    delivery: { copy: { description: '旧说明', variant: '月度' } },
+  });
+  expect((await get('checkout/results?page=-1')).status).toBe(400);
+});
 it('价格变化需确认，余额不足时库存、订单和资金全部回滚', async () => {
   const f = await setup(1, 199n);
   expect((await app.request('/api/store')).status).toBe(401);

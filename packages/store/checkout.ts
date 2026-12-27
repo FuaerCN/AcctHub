@@ -5,7 +5,7 @@ import { Conflict } from './conflict.ts';
 import { captureForm } from './forms.ts';
 import { checkLimit } from './fulfillment.ts';
 import type { Actor } from './index.ts';
-import { resolveSale } from './promotions.ts';
+import { previewSale, resolveSale } from './promotions.ts';
 
 type Hold = {
   tenant: string;
@@ -139,13 +139,7 @@ export async function openCheckout(db: Db, actor: Actor, input: BuyCommand) {
       from offers where tenant=${tenant} and sku=${input.sku} and published and not restricted and available>0 for update`);
     if (!item) throw new Conflict('SOLD_OUT');
     if (item.instant !== (input.instant ?? false)) throw new Conflict('STALE');
-    if (item.kind === 'card') {
-      const [stock] =
-        await tx.execute(sql`select exists(select 1 from sellable_cards where tenant=${tenant} and sku=${input.sku}
-        and (expires_at is null or expires_at>clock_timestamp()+interval '15 minutes')
-        offset (select count(*) from checkouts where tenant=${tenant} and sku=${input.sku} and state='pending') limit 1) as ready`);
-      if (!stock.ready) throw new Conflict('SOLD_OUT');
-    }
+    if (item.kind === 'card' && !(await reservable(tx, tenant, input.sku))) throw new Conflict('SOLD_OUT');
     const { price, discount } = await resolveSale(tx, actor, item, input, 'purchase');
     if (price !== input.expectedCents) throw new Conflict('PRICE_CHANGED');
     await captureForm(tx, actor, input, false);
@@ -156,4 +150,58 @@ export async function openCheckout(db: Db, actor: Actor, input: BuyCommand) {
     );
     return currentCheckout(tx, actor);
   });
+}
+
+async function reservable(tx: Db, tenant: string, sku: string) {
+  const [stock] =
+    await tx.execute(sql`select exists(select 1 from sellable_cards where tenant=${tenant} and sku=${sku}
+        and (expires_at is null or expires_at>clock_timestamp()+interval '15 minutes')
+        offset (select count(*) from checkouts where tenant=${tenant} and sku=${sku} and state='pending') limit 1) as ready`);
+  return Boolean(stock.ready);
+}
+
+// 只读提示不占库存。成交仍在原事务内复核所有限制。
+export function preflight(db: Db, actor: Actor, sku: string, coupon?: string) {
+  const { tenant, buyer } = actor;
+  return db.transaction(
+    async (tx) => {
+      const [row] = await tx.execute<{
+        available: number;
+        kind: string;
+        paused: boolean;
+        balance: string;
+        instant: boolean;
+        warranty: number;
+        hasForm: boolean;
+        price: string;
+        days: number;
+        review: string;
+      }>(sql`
+   select o.available,o.kind,t.paused,o.instant,o.warranty_days as warranty,
+   retail_price(o.tenant,${buyer},o.price,o.cost,o.member_bps)::text as price,
+   coalesce((select cents from ledger_balances where tenant=o.tenant::text and account=${`wallet:${buyer}`}),0)::text as balance,
+   coalesce((select jsonb_array_length(fields)>0 from purchase_forms where tenant=o.tenant and sku=o.sku order by revision desc limit 1),false) as "hasForm",
+   coalesce((select review_cents from fulfillment_limits where tenant=o.tenant order by version desc limit 1),0)::text as review,
+   case when kind='card' then service_days else coalesce((select days from asset_rules where tenant=o.tenant and sku=o.sku order by revision desc limit 1),0) end as days
+   from offers o join tenants t using(tenant) where o.tenant=${tenant} and o.sku=${sku} and published and not restricted and o.price>=o.cost`);
+      if (!row?.available) throw new Conflict('SOLD_OUT');
+      if (row.paused) throw new Conflict('PAUSED');
+      await checkLimit(tx, tenant, 'reserve');
+      if (
+        row.kind === 'card' &&
+        !(
+          await tx.execute(sql`select 1 from sellable_cards where tenant=${tenant} and sku=${sku}
+     offset (select count(*) from checkouts where tenant=${tenant} and sku=${sku} and state='pending') limit 1`)
+        ).length
+      )
+        throw new Conflict('SOLD_OUT');
+      const total = coupon ? (await previewSale(tx, actor, sku, coupon)).price : row.price;
+      return {
+        ...row,
+        review: BigInt(row.review) > 0n && BigInt(total) >= BigInt(row.review),
+        reservable: row.kind !== 'card' || (await reservable(tx, tenant, sku)),
+      };
+    },
+    { isolationLevel: 'repeatable read', accessMode: 'read only' }
+  );
 }

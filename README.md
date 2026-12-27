@@ -4,6 +4,8 @@
 
 多租户数字商品商城。React 前端、Node.js API 和后台任务共用一套业务模块，PostgreSQL 保存交易、库存、复式账本及待处理任务。
 
+买家可从[收银台](docs/checkout.md)核对支付、交付与退款，在[资产中心](docs/assets.md)管理临期服务。商家可从[经营工作台](docs/desk.md)追踪异常和订单贡献，通过[供应管理](docs/supply.md)追溯批次与安排补货。
+
 [文档目录](docs/README.md) · [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [版本变化](CHANGELOG.md) · [Apache-2.0](LICENSE)
 
 ## 首次使用

@@ -132,12 +132,13 @@ const refunds = z.array(
     status: z.enum(['waiting', 'processing', 'returned', 'failed', 'wallet']),
   })
 );
-export function RefundQueue({ session, t, lang }: Props & { lang: string }) {
+export function RefundQueue({ session, t, lang, checkout }: Props & { lang: string; checkout?: string }) {
   const w = service(lang);
   const client = useQueryClient();
   const list = useQuery({
-    queryKey: ['refunds'],
-    queryFn: ({ signal }) => api(refunds, session, '/refunds', { signal }),
+    queryKey: ['refunds', checkout],
+    queryFn: ({ signal }) =>
+      api(refunds, session, checkout ? `/refunds?checkout=${checkout}` : '/refunds', { signal }),
     refetchInterval: (q) =>
       q.state.data?.some((r) => r.status === 'processing' || r.status === 'waiting') ? 15000 : false,
   });

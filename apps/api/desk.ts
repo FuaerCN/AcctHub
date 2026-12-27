@@ -16,6 +16,7 @@ import {
   overview,
   peopleQuery,
 } from '../../packages/operations/desk.ts';
+import { analysisQuery, deskAnalysis } from '../../packages/operations/desk-analysis.ts';
 import type { Actor } from '../../packages/store/index.ts';
 
 function manages(actor: Actor) {
@@ -30,6 +31,11 @@ export function installDesk(app: Hono<{ Variables: { actor: Actor } }>, db: Db) 
     await next();
   });
   app.get('/api/manage/desk/summary', async (c) => c.json(await overview(db, c.get('actor').tenant)));
+  app.get('/api/manage/desk/analysis', async (c) => {
+    const input = analysisQuery.safeParse(c.req.query());
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await deskAnalysis(db, c.get('actor').tenant, input.data));
+  });
   app.get('/api/manage/desk/issues', async (c) => {
     const input = incidentQuery.safeParse(c.req.query());
     if (!input.success) return c.json({ code: 'INVALID' }, 400);

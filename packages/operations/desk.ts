@@ -69,56 +69,58 @@ function sources(tenant: string) {
   return sql`
    select 'funding' as kind,r.provider||':'||r.payment as ref,0 as priority,r.created_at as opened,
     r.cents::text as amount,0 as attempts,r.receipt_id as receipt,r.provider,
-    case when x.state='applied' then c.order_id end as purchase
+    case when x.state='applied' then c.order_id end as purchase, c.sku,
+    case when x.state='applied' then 'funding' else 'unallocated' end as reason
    from checkout_refunds r join checkout_payments x on (x.tenant,x.buyer,x.request_id)=(r.tenant,r.buyer,r.payment)
    join checkouts c on (c.tenant,c.buyer,c.request_id)=(x.tenant,x.buyer,x.checkout_id)
    where r.tenant=${tenant} and r.destination is null
    union all
-   select 'payment',id::text,0,created_at,cents::text,attempts,id,'stripe',null from topups
+   select 'payment',id::text,0,created_at,cents::text,attempts,id,'stripe',null,null,'payment' from topups
     where tenant=${tenant} and state in ('unknown','pending') and review_needed
    union all
-   select 'payment',id::text,0,created_at,cents::text,0,id,'alipay',null from alipay_topups
+   select 'payment',id::text,0,created_at,cents::text,0,id,'alipay',null,null,'alipay' from alipay_topups
     where tenant=${tenant} and state='unknown' and created_at<=now()-interval '5 minutes'
    union all
-   select 'chain',id::text,1,created_at,cents::text,checks,id,'usdt',null from usdt_topups
+   select 'chain',id::text,1,created_at,cents::text,checks,id,'usdt',null,null,case when automatic then 'late' else 'chain' end from usdt_topups
     where tenant=${tenant} and state='review' and (not automatic or next_check<=now()-interval '5 minutes' or expires_at<=now())
    union all
-   select 'refund','stripe:'||topup,0,created_at,cents::text,attempts,topup,'stripe',null from stripe_returns
+   select 'refund','stripe:'||topup,0,created_at,cents::text,attempts,topup,'stripe',null,null,case when state='failed' then 'failed' else 'refund' end from stripe_returns
     where tenant=${tenant} and (state='failed' or (resolved_at is null and created_at<=now()-interval '10 minutes'))
    union all
-   select 'refund',provider||':'||topup,0,created_at,cents::text,attempts,topup,provider,null from channel_returns
+   select 'refund',provider||':'||topup,0,created_at,cents::text,attempts,topup,provider,null,null,case when state='failed' then 'failed' else 'refund' end from channel_returns
     where tenant=${tenant} and (state='failed' or (resolved_at is null and created_at<=now()-interval '10 minutes'))
    union all
-   select 'refund','usdt:'||topup,0,created_at,cents::text,checks,topup,'usdt',null from usdt_returns
+   select 'refund','usdt:'||topup,0,created_at,cents::text,checks,topup,'usdt',null,null,case when state='failed' then 'failed' else 'refund' end from usdt_returns
     where tenant=${tenant} and (state='failed' or (resolved_at is null and created_at<=now()-interval '10 minutes'))
    union all
-   select 'supply',request_id::text,0,created_at,cents::text,0,null,null,null from upstream_orders
+   select 'supply',request_id::text,0,created_at,cents::text,0,null,null,null,sku,case when state='review' then 'review' else 'supply' end from upstream_orders
     where tenant=${tenant} and (state='review' or (state='unknown' and created_at<=now()-interval '2 minutes'))
    union all
-   select 'fulfillment',p.id::text,1,r.requested_at,p.price::text,0,null,null,p.id
+   select 'fulfillment',p.id::text,1,r.requested_at,p.price::text,0,null,null,p.id,p.sku,'fulfillment'
    from fulfillment_reviews r join purchases p on (p.tenant,p.id)=(r.tenant,r.order_id)
    left join fulfillment_approvals a on (a.tenant,a.order_id)=(r.tenant,r.order_id)
    where r.tenant=${tenant} and p.state='reserved' and a.actor is null
    union all
-   select 'support',e.order_id::text,1,e.created_at,p.price::text,0,null,null,e.order_id
+   select 'support',e.order_id::text,1,e.created_at,p.price::text,0,null,null,e.order_id,p.sku,'support'
    from (select distinct on(order_id) tenant,order_id,created_at,staff,action from support_events
      where tenant=${tenant} order by order_id,revision desc) e join purchases p on (p.tenant,p.id)=(e.tenant,e.order_id)
    where e.action='message' and not e.staff
+    and not exists(select 1 from order_reversals r where (r.tenant,r.order_id)=(e.tenant,e.order_id))
    union all
-   select 'inventory',sku::text,2,null,null,0,null,null,null from offers where tenant=${tenant} and published and available=0
+   select 'inventory',sku::text,2,null,null,0,null,null,null,sku,'inventory' from offers where tenant=${tenant} and published and available=0
    union all
-   select 'finance',tenant::text,0,checked_at,null,0,null,null,null from finance_status where tenant=${tenant} and issues>0
+   select 'finance',tenant::text,0,checked_at,null,0,null,null,null,null,'finance' from finance_status where tenant=${tenant} and issues>0
    union all
-   select 'statement',channel||':'||day,0,checked_at,null,0,null,channel,null from (
+   select 'statement',channel||':'||day,0,checked_at,null,0,null,channel,null,null,'statement' from (
     select distinct on(channel,day) channel,day,issues,checked_at from statement_checks
     where tenant=${tenant} order by channel,day,checked_at desc,id desc
    ) reports where issues>0
    union all
-   select 'mail',id::text,2,due_at,null,attempts,null,null,null from mail_outbox where tenant=${tenant} and status='dead'
+   select 'mail',id::text,2,due_at,null,attempts,null,null,null,null,'mail' from mail_outbox where tenant=${tenant} and status='dead'
    union all
-   select 'hook',id::text,2,occurred_at,null,attempts,null,null,order_id from hook_deliveries where tenant=${tenant} and status='dead'
+   select 'hook',id::text,2,occurred_at,null,attempts,null,null,order_id,null,'hook' from hook_deliveries where tenant=${tenant} and status='dead'
    union all
-   select 'job',job_key,1,created_at,null,generation,null,null,null from jobs where tenant=${tenant} and status in ('unknown','dead')`;
+   select 'job',job_key,1,created_at,null,generation,null,null,null,null,case when status='unknown' then 'unknown' else 'job' end from jobs where tenant=${tenant} and status in ('unknown','dead')`;
 }
 
 export function incidents(db: Db, tenant: string, { kind, page }: z.infer<typeof incidentQuery>) {
@@ -127,14 +129,24 @@ export function incidents(db: Db, tenant: string, { kind, page }: z.infer<typeof
       sql`select kind,count(*)::int as total from (${sources(tenant)}) s group by kind order by min(priority),kind`
     );
     const rows =
-      await tx.execute(sql`select s.*,coalesce(a.revision,0) as revision,a.action,a.note,a.changed,a.owner from (
+      await tx.execute(sql`select s.kind,s.ref,s.priority,s.opened,s.attempts,s.receipt,s.provider,s.reason,
+       p.id as purchase,coalesce(s.sku,p.sku) as sku,coalesce(p.title,o.title) as title,coalesce(s.amount,p.price::text) as amount,h.generation,
+       coalesce(a.revision,0) as revision,a.action,a.note,a.changed,a.owner from (
      select * from (${sources(tenant)}) i where ${kind ? sql`kind=${kind}` : sql`true`}
      order by priority,opened nulls last,kind,ref limit 21 offset ${(page - 1) * 20}
-   ) s left join lateral (
+   ) s
+   left join checkout_payments x on s.kind='refund' and x.tenant=${tenant} and x.provider=s.provider and x.receipt_id=s.receipt and x.state='applied'
+   left join checkouts c on (c.tenant,c.buyer,c.request_id)=(x.tenant,x.buyer,x.checkout_id)
+   left join purchases p on p.tenant=${tenant} and p.id=coalesce(s.purchase,c.order_id,
+     case when s.kind='job' and s.ref ~ '^(claimed|refunded|reserved):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+       then split_part(s.ref,':',2)::uuid end)
+   left join offers o on o.tenant=${tenant} and o.sku=coalesce(s.sku,p.sku)
+   left join hook_deliveries h on h.tenant=${tenant} and h.id=case when s.kind='hook' then s.ref::uuid end
+   left join lateral (
      select revision,action,note,d.created_at as changed,${masked} as owner from desk_actions d
      join accounts a on (a.tenant,a.buyer)=(d.tenant,d.actor)
      where d.tenant=${tenant} and d.kind=s.kind and d.ref=s.ref order by revision desc limit 1
-   ) a on true order by priority,opened nulls last,kind,ref`);
+   ) a on true order by s.priority,s.opened nulls last,s.kind,s.ref`);
     return { counts, items: rows.slice(0, 20), more: rows.length > 20 };
   }, read);
 }

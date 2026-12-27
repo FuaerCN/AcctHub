@@ -74,6 +74,7 @@ async function languagesAt(page: Page, stage: 'login' | 'buy') {
         const modal = page.getByRole('dialog');
         await expect(modal).toHaveAccessibleName(`${buy} · ${title}`);
         await expect(modal).toContainText('12.90');
+        await expect(modal.locator('#preflight')).toContainText('50.00');
         await expect(modal.locator('#wallet-estimate')).toContainText('37.10');
         await checkLayout(page, `${stage} ${lang} ${size.width}`);
         await modal.getByRole('button', { name: cancel, exact: true }).click();
@@ -235,6 +236,13 @@ try {
       const claimed = await finish('claim', '领取授权', '重试');
       expect(claimed).not.toBe(refunded);
       await expect(page.getByText('复制授权编号')).toBeVisible();
+      await page.locator(`[data-detail="${claimed}"]`).click();
+      const detail = page.locator('#order-detail');
+      await expect(detail).toContainText('付款明细');
+      await detail.getByText('交付快照').click();
+      await expect(detail).toContainText('质保');
+      await checkLayout(page, '订单详情');
+      await detail.getByRole('button', { name: '隐藏' }).click();
       const search = page.locator('#order-search');
       await search.locator('input').fill(refunded);
       await search.locator('button[type=submit]').click();
@@ -247,6 +255,11 @@ try {
       await page.setViewportSize(mobile);
       await checkLayout(page, '移动领取');
       await page.locator('#assets > summary').click();
+      const due = page.locator('#due-assets');
+      await due.click();
+      await expect(due).toHaveAttribute('aria-pressed', 'true');
+      await page.locator('#assets select:has(option[value="due"])').selectOption('all');
+      await expect(due).toHaveAttribute('aria-pressed', 'false');
       const again = page.locator('#assets').getByRole('button', { name: /再次购买/ });
       await expect(again).toHaveCount(1);
       await checkLayout(page, '移动资产');
@@ -254,7 +267,8 @@ try {
       await expect(page.getByRole('dialog')).toContainText('12.90');
       await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
       await page.locator('#assets').getByRole('button', { name: '售后', exact: true }).click();
-      await expect(page.locator('article details[open] summary')).toContainText(claimed.slice(-8));
+      await expect(page.locator('article > details[open] > summary')).toContainText(claimed.slice(-8));
+      await expect(page.locator('article > details[open]')).toContainText('交付快照');
       await page.getByLabel('问题类型').selectOption('description');
       await page.getByLabel('描述问题，请勿发送密码或卡密').fill('说明与版本不符');
       await page.getByRole('button', { name: '发送', exact: true }).click();
@@ -341,10 +355,16 @@ try {
       await desk.locator('button[type=submit]').click();
       await expect(desk).toContainText('最近 100 条凭证');
       await expect(desk).toContainText('12.90');
+      await page.click('#desk-analysis');
+      await expect(page.locator('#desk-analysis-result')).toContainText('12.90');
+      await page.click('#desk-by-batch');
+      await expect(page.locator('#desk-analysis-result')).toContainText('12.90');
       await checkLayout(page, '移动经营工作台');
       await page.click('#manage-group-products');
       await page.click('#manage-supply');
       await expect(page.locator('#supply')).toContainText('近 30 天上游采购质量');
+      await expect(page.locator('#supply-trace')).toBeVisible();
+      await expect(page.locator('[data-supply-sku] [data-suggested]').first()).toBeVisible();
       await checkLayout(page, '移动供应');
       await page.click('#manage-group-system');
       await page.click('#manage-rotation');
@@ -447,6 +467,13 @@ try {
         sql`select id from purchases where tenant=${tenant} and sku=${admin.sku} and state='reserved'`
       );
       expect((await orderAnswers(db, owner, placed.id, true))?.items[0].value).toBe('receipt@example.org');
+      const center = page.locator('#payment-results');
+      await expect(center).toContainText('已成交');
+      await center.getByRole('button', { name: /订单详情/ }).click();
+      await expect(detail).toContainText(placed.id);
+      await expect(detail).toContainText('待审核');
+      await detail.getByRole('button', { name: '隐藏' }).click();
+      await center.locator('summary').click();
       await expect(page.getByRole('button', { name: '领取授权', exact: true })).toHaveCount(0);
       await page.getByRole('button', { name: '申请退款', exact: true }).click();
       await page.getByRole('dialog').getByRole('button', { name: '申请退款', exact: true }).click();

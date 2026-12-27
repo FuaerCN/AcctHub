@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { z } from 'zod';
 import { Notice, type Props, post } from './fields';
+import { journey } from './JourneyText';
 import { api, issue } from './shop';
 
 type Local = Props & { lang: string };
@@ -13,7 +14,6 @@ type Words = {
   active: string;
   expired: string;
   language: string;
-  email: string;
 };
 const words: Record<string, Words> = {
   'zh-CN': {
@@ -24,7 +24,6 @@ const words: Record<string, Words> = {
     active: '服务中',
     expired: '已到期',
     language: '到期提醒邮件语言',
-    email: '到期前一天提醒，单日席位提前 12 小时提醒。',
   },
   'zh-TW': {
     title: '合租席位',
@@ -34,7 +33,6 @@ const words: Record<string, Words> = {
     active: '服務中',
     expired: '已到期',
     language: '到期提醒郵件語言',
-    email: '到期前一天提醒，單日席位提前 12 小時提醒。',
   },
   en: {
     title: 'Shared seats',
@@ -44,7 +42,6 @@ const words: Record<string, Words> = {
     active: 'Active',
     expired: 'Expired',
     language: 'Expiry email language',
-    email: 'Reminder one day before expiry, or 12 hours for a one-day seat.',
   },
   ja: {
     title: '共有席',
@@ -54,7 +51,6 @@ const words: Record<string, Words> = {
     active: '利用中',
     expired: '期限切れ',
     language: '期限通知の言語',
-    email: '期限の1日前、1日席は12時間前に通知します。',
   },
   ko: {
     title: '공유 좌석',
@@ -64,7 +60,6 @@ const words: Record<string, Words> = {
     active: '이용 중',
     expired: '만료',
     language: '만료 알림 이메일 언어',
-    email: '만료 하루 전, 1일 좌석은 12시간 전에 알려드립니다.',
   },
 };
 const labels = { 'zh-CN': '简体中文', 'zh-TW': '繁體中文', en: 'English', ja: '日本語', ko: '한국어' };
@@ -78,6 +73,7 @@ const setting = z.object({
 const result = z.object({ ok: z.literal(true) });
 const listing = z.object({
   mail: z.boolean(),
+  hours: z.number(),
   lang: z.string(),
   more: z.boolean(),
   items: z.array(
@@ -172,23 +168,41 @@ export function Seats({ t, session, lang }: Local) {
     refetchInterval: 60000,
   });
   const save = useMutation({
-    mutationFn: (lang: string) => api(result, session, '/seats/language', post({ lang })),
+    mutationFn: (input: { lang: string; hours?: number }) =>
+      api(result, session, '/seats/language', post(input)),
     onSuccess: () => q.refetch(),
   });
   if (q.error) return <p role="alert">{t[issue(q.error)]}</p>;
   if (!q.data?.items.length && !page) return null;
   return (
     <section style={{ gridColumn: '1/-1' }}>
-      <h2>{w.title}</h2>
+      <h2>{journey(lang)('subscriptions')}</h2>
       {q.data?.mail && (
         <>
-          <small>{w.email}</small>
+          <small>{journey(lang)('rule')}</small>
+          <label>
+            {journey(lang)('reminder')}
+            <select
+              id="notice-hours"
+              disabled={save.isPending}
+              value={q.data.hours}
+              onChange={(e) =>
+                save.mutate({ hours: Number(e.currentTarget.value), lang: q.data?.lang ?? lang })
+              }
+            >
+              {[0, 24, 72, 168].map((h) => (
+                <option key={h} value={h}>
+                  {h ? `${h} ${journey(lang)('hours')}` : journey(lang)('off')}
+                </option>
+              ))}
+            </select>
+          </label>
           <label>
             {w.language}
             <select
               disabled={save.isPending}
               value={q.data.lang}
-              onChange={(e) => save.mutate(e.currentTarget.value)}
+              onChange={(e) => save.mutate({ lang: e.currentTarget.value })}
             >
               {Object.entries(labels).map(([code, label]) => (
                 <option key={code} value={code}>

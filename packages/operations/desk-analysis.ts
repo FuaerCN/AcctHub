@@ -1,0 +1,84 @@
+import { sql } from 'drizzle-orm';
+import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
+import { z } from 'zod';
+
+export const analysisQuery = z.strictObject({
+  days: z.enum(['7', '30', '90']).default('30'),
+  by: z.enum(['sku', 'batch']).default('sku'),
+  sku: z.uuid().optional(),
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+});
+
+// 同一个发起时段的订单跟踪到当前状态。只有首次使用收银台的订单才有独立的未支付阶段。
+// 每笔凭证按唯一事件键归属一笔订单，先按订单汇总，再关联首发卡批次，防止换卡和多层分佣彼此相乘。
+export async function deskAnalysis(
+  db: Db,
+  tenant: string,
+  { days, by, sku, page }: z.infer<typeof analysisQuery>
+) {
+  const batch = by === 'batch';
+  const rows = await db.execute(sql`with period as (
+  select ((statement_timestamp() at time zone 'UTC')::date-(${Number(days)}::int-1))::timestamp at time zone 'UTC' as since
+ ), starts as (
+  select c.sku,c.order_id as id,false as direct from checkouts c,period
+  where c.tenant=${tenant} and c.created_at>=period.since ${sku ? sql`and c.sku=${sku}` : sql``}
+  union all
+  select p.sku,p.id,true from purchases p,period
+  where p.tenant=${tenant} and p.created_at>=period.since ${sku ? sql`and p.sku=${sku}` : sql``}
+   and not exists(select 1 from checkouts c where c.tenant=p.tenant and c.order_id=p.id)
+ ), paid as (
+  select p.id,p.sku,p.state,p.kind from starts s join purchases p on p.id=s.id and p.sku=s.sku where p.tenant=${tenant}
+ ), refs as (
+  select id,n||':'||id as event from paid cross join (values
+   ('sale'),('cost'),('refund'),('promo_refund'),('reversal'),('promo_reverse'),('promo_reward'),('promo_revoke'),('service_credit')
+  ) e(n)
+  union all
+  select p.id,n||':'||p.id||':'||c.beneficiary from paid p join commission_plan c
+   on c.tenant=${tenant} and c.purchase=p.id cross join (values ('commission'),('clawback')) e(n)
+  union all
+  select p.id,'warranty:'||p.id||':'||e.revision from paid p join support_events e
+   on e.tenant=${tenant} and e.order_id=p.id and e.action='replace'
+ ), book as (
+  select id,
+   sum(case when credit='sales' then cents when debit='sales' then -cents else 0 end) as sales,
+   sum(case when debit='cost_of_sales' then cents else 0 end) as cost,
+   sum(case when debit in ('unearned','sales') and split_part(credit,':',1) in ('wallet','promo') then cents else 0 end) as refunds,
+   sum(case when debit='commission' then cents when credit='commission' then -cents else 0 end) as commission,
+   sum(case when debit='promo_expense' then cents when credit='promo_expense' then -cents else 0 end) as incentives,
+   sum(case when debit='service_cost' then cents else 0 end) as compensation,
+   sum(case when debit='warranty_cost' then cents else 0 end) as replacements
+  from refs join ledger_entries using(event) where tenant=${tenant} group by id
+ ), facts as (
+  select s.sku,s.direct,p.id,p.state,r.order_id as revoked,b.sales,b.cost,b.refunds,b.commission,b.incentives,b.compensation,b.replacements,
+  ${batch ? sql`card.batch_id` : sql`null::uuid`} as batch
+  from starts s left join paid p on p.id=s.id
+  left join book b on b.id=p.id
+  left join order_reversals r on r.tenant=${tenant} and r.order_id=p.id
+  ${
+    batch
+      ? sql`left join stock_cards card on card.tenant=${tenant} and card.sku=p.sku and p.kind='card' and card.id=coalesce(
+    (select e.old_card from support_events e where e.tenant=${tenant} and e.order_id=p.id and e.action='replace' order by e.revision limit 1),
+    (select c.id from stock_cards c where c.tenant=${tenant} and c.order_id=p.id)
+  )`
+      : sql``
+  }
+ ), sums as (
+  select sku,batch,count(*) filter(where direct)::int as direct,count(*)::int as started,count(id)::int as paid,
+   count(*) filter(where state='claimed')::int as claimed,
+   count(*) filter(where state='claimed' and revoked is null)::int as retained,
+   coalesce(sum(sales),0) as sales,coalesce(sum(cost),0) as cost,coalesce(sum(refunds),0) as refunds,
+   coalesce(sum(commission),0) as commission,coalesce(sum(incentives),0) as incentives,
+   coalesce(sum(compensation),0) as compensation,coalesce(sum(replacements),0) as replacements
+  from facts group by grouping sets ((sku,batch),())
+ ), shown as (
+  select * from sums where sku is null
+  union all
+  (select * from sums where sku is not null order by sales desc,sku,batch nulls last limit 21 offset ${(page - 1) * 20})
+ )
+ select s.sku,s.batch,o.title,s.direct,s.started,s.paid,s.claimed,s.retained,s.sales::text,s.cost::text,s.refunds::text,
+ s.commission::text,s.incentives::text,s.compensation::text,s.replacements::text,
+ (s.sales-s.cost-s.commission-s.incentives-s.compensation-s.replacements)::text as profit
+ from shown s left join offers o on o.tenant=${tenant} and o.sku=s.sku
+ order by s.sku is null desc,s.sales desc,s.sku,s.batch nulls last`);
+  return { total: rows[0], items: rows.slice(1, 21), more: rows.length > 21 };
+}

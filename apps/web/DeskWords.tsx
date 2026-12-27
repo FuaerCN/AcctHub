@@ -99,6 +99,7 @@ export function deskWords(lang: string) {
     supportLink: w('前往售后', '前往售後', 'Go to support', 'サポートへ', '지원으로 이동'),
     receipt: w('收款记录号', '收款紀錄號', 'Receipt ID', '入金 ID', '입금 ID'),
     people: w('客户档案', '客戶檔案', 'Customers', '顧客情報', '고객 정보'),
+    analysis: w('成交与利润', '成交與利潤', 'Conversion & profit', '成約と利益', '전환 및 수익'),
     search: w(
       '邮箱、客户编号或标签',
       '信箱、客戶編號或標籤',

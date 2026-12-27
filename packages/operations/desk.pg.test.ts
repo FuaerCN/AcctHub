@@ -6,10 +6,12 @@ import { createApp } from '../../apps/api/app.ts';
 import { acceptWalletRefund } from '../finance/refund-routing.ts';
 import { reverse } from '../finance/reversals.ts';
 import { issueSession } from '../identity/index.ts';
+import { processNext } from '../jobs/timeline.ts';
 import { post } from '../ledger/index.ts';
-import { openCheckout } from '../store/checkout.ts';
+import { cancelCheckout, openCheckout } from '../store/checkout.ts';
 import { buy, finish } from '../store/index.ts';
 import { preparePayment, receive } from '../store/tenders.ts';
+import { submit } from '../support/index.ts';
 import { inbox } from './notifications.ts';
 
 if (!process.env.ACCT_TEST_URL) throw new Error('需要隔离测试库');
@@ -18,9 +20,9 @@ const db = drizzle(client),
   app = createApp(db);
 afterAll(() => client.end());
 
-function asUser(token: string) {
+function asUser(token: string, scope: 'desk' | 'hooks' = 'desk') {
   return (path: string, body?: object) =>
-    app.request(`/api/manage/desk/${path}`, {
+    app.request(`/api/manage/${scope}/${path}`, {
       method: body ? 'POST' : 'GET',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined,
@@ -47,7 +49,7 @@ it('工作台只呈现本店数据，按入账确认收入，撤销收入后保�
     other = await setup();
   const order = await buy(db, { tenant, buyer }, { requestId: randomUUID(), sku, expectedCents: '500' });
   const path = `orders/${order.id}`;
-  for (const endpoint of [path, 'summary', 'customers', 'issues', `customers/${buyer}`]) {
+  for (const endpoint of [path, 'summary', 'analysis', 'customers', 'issues', `customers/${buyer}`]) {
     expect((await member(endpoint)).status).toBe(403);
   }
   expect((await other.admin(path)).status).toBe(404);
@@ -72,6 +74,18 @@ it('工作台只呈现本店数据，按入账确认收入，撤销收入后保�
     ]),
   });
   await reverse(db, { tenant, buyer: actor }, order.id, '测试撤销');
+  expect(await (await admin('analysis')).json()).toMatchObject({
+    total: {
+      started: 1,
+      paid: 1,
+      claimed: 1,
+      retained: 0,
+      sales: '0',
+      refunds: '500',
+      cost: '210',
+      profit: '-210',
+    },
+  });
   expect(await (await admin(path)).json()).toMatchObject({
     order: { state: 'revoked' },
     entries: expect.arrayContaining([expect.objectContaining({ contribution: '-210' })]),
@@ -116,6 +130,7 @@ it('财务与审计只读，运营可维护客户，岗位撤销后旧会话即�
   for (const duty of ['finance', 'audit', 'operations']) {
     await client`insert into staff_assignments(tenant,buyer,issuer,duty,accepted_at) values(${tenant},${buyer},${actor},${duty},now())`;
     expect((await member('summary')).status).toBe(200);
+    expect((await member('analysis')).status).toBe(200);
     expect((await member('customers')).status).toBe(duty === 'operations' ? 200 : 403);
     expect((await member(profile)).status).toBe(duty === 'operations' ? 200 : 403);
     expect((await member(profile, note)).status).toBe(duty === 'operations' ? 200 : 403);
@@ -148,13 +163,31 @@ it('收银台关联实收、重复渠道到账和退款去向分别跟踪，待�
   const queue = async () => (await admin('issues?kind=funding')).json();
   const messages = async () =>
     (await inbox(db, actor, { page: 1, unread: '0' })).items.filter((row) => row.kind === 'payment');
-  expect(await queue()).toMatchObject({ items: [{ receipt: second, provider: 'stripe', purchase: null }] });
+  expect(await queue()).toMatchObject({
+    items: [
+      { receipt: second, provider: 'stripe', purchase: null, reason: 'unallocated', sku, amount: '500' },
+    ],
+  });
   expect(await messages()).toMatchObject([{ purchase: null, cents: '500' }]);
   expect(await acceptWalletRefund(db, actor, late.requestId)).toBe(true);
   expect(await queue()).toMatchObject({ items: [] });
   expect(await messages()).toHaveLength(0);
   await finish(db, actor, id, 'refunded');
-  expect(await queue()).toMatchObject({ items: [{ receipt: first, provider: 'alipay', purchase: id }] });
+  expect(await queue()).toMatchObject({
+    items: [{ receipt: first, provider: 'alipay', purchase: id, reason: 'funding', sku, amount: '500' }],
+  });
+  expect(await (await admin('analysis')).json()).toMatchObject({
+    total: {
+      started: 1,
+      paid: 1,
+      claimed: 0,
+      retained: 0,
+      sales: '0',
+      refunds: '500',
+      cost: '0',
+      profit: '0',
+    },
+  });
   expect(await messages()).toMatchObject([{ purchase: id, cents: '500' }]);
   expect(await acceptWalletRefund(db, actor, applied.requestId)).toBe(true);
   expect(await (await admin(`orders/${id}`)).json()).toMatchObject({
@@ -164,4 +197,98 @@ it('收银台关联实收、重复渠道到账和退款去向分别跟踪，待�
       expect.objectContaining({ event: `route_release:${applied.requestId}` }),
     ]),
   });
+});
+
+it('按发起统计未成交和直接购买，多层分佣、补偿和跨批次换卡只入一次，按首发批次归属', async () => {
+  const { tenant, buyer, actor, admin, sku } = await setup();
+  const other = await setup();
+  const user = { tenant, buyer },
+    owner = { tenant, buyer: actor, role: 'admin' };
+  const requestId = randomUUID();
+  await openCheckout(db, user, { requestId, sku, expectedCents: '500' });
+  await cancelCheckout(db, user, requestId);
+  const first = randomUUID(),
+    second = randomUUID(),
+    cards = randomUUID(),
+    a = randomUUID(),
+    b = randomUUID();
+  await client`insert into accounts(tenant,buyer,role,email,password_hash) values
+  (${tenant},${a},'agent','first@example.org','-'),(${tenant},${b},'agent','second@example.org','-')`;
+  await client`insert into agent_relations(tenant,buyer,parent,bps) values
+  (${tenant},${buyer},${a},1000),(${tenant},${a},${b},1000)`;
+  await client`insert into offers(tenant,sku,title,price,cost,available,kind,warranty_days)
+ values(${tenant},${cards},'批次测试',500,100,2,'card',30)`;
+  await post(db, tenant, 'cards', 'inventory', 'equity', 200n);
+  for (const batch of [first, second]) {
+    await client`insert into inventory_batches(tenant,sku,id,quantity,unit_cost,source)
+   values(${tenant},${cards},${batch},1,100,'自营')`;
+    await client`insert into stock_cards(tenant,sku,batch_id,fingerprint,sealed)
+   values(${tenant},${cards},${batch},${batch},'test')`;
+  }
+  const { id } = await buy(db, user, { requestId: randomUUID(), sku: cards, expectedCents: '500' });
+  await finish(db, user, id, 'claimed');
+  await submit(db, user, { orderId: id, revision: 0, action: 'message', body: '请换货' });
+  expect(await (await admin('issues?kind=support')).json()).toMatchObject({
+    items: [{ reason: 'support', sku: cards, purchase: id, title: '批次测试', amount: '500' }],
+  });
+  await submit(db, owner, { orderId: id, revision: 1, action: 'replace', body: '' });
+  await submit(db, user, { orderId: id, revision: 2, action: 'message', body: '申请补偿' });
+  await submit(db, owner, {
+    orderId: id,
+    revision: 3,
+    action: 'close',
+    body: '批准补偿',
+    decision: 'credit',
+    creditCents: '30',
+  });
+  const expected = {
+    sales: '500',
+    cost: '100',
+    commission: '80',
+    replacements: '100',
+    compensation: '30',
+    profit: '190',
+    refunds: '0',
+  };
+  const path = `analysis?days=7&by=batch&sku=${cards}`;
+  expect(await (await admin(path)).json()).toMatchObject({
+    total: { ...expected, started: 1, paid: 1, claimed: 1, retained: 1 },
+    items: [{ ...expected, sku: cards, batch: first }],
+    more: false,
+  });
+  expect(await (await admin('analysis')).json()).toMatchObject({
+    total: { ...expected, direct: 1, started: 2, paid: 1, claimed: 1, retained: 1 },
+    items: [
+      { ...expected, sku: cards, batch: null },
+      { sku, direct: 0, started: 1, paid: 0, profit: '0' },
+    ],
+  });
+  expect(await (await other.admin(path)).json()).toMatchObject({
+    total: { started: 0, profit: '0' },
+    items: [],
+  });
+  expect((await admin('analysis?days=365')).status).toBe(400);
+  expect((await admin('analysis?by=tenant')).status).toBe(400);
+  expect((await admin('analysis?sku=bad')).status).toBe(400);
+});
+
+it('失败回调关联原订单和金额，跨店与普通账号不能重试，按代次投递一次后退出待办', async () => {
+  const { tenant, actor, buyer, sku, admin } = await setup(),
+    other = await setup();
+  const order = await buy(db, { tenant, buyer }, { requestId: randomUUID(), sku, expectedCents: '500' });
+  expect(await processNext(db, tenant)).toBe('done');
+  const [hook] = await client`update hook_deliveries set status='dead',attempts=6,generation=6
+  where tenant=${tenant} and order_id=${order.id} and state='reserved' returning id,generation`;
+  const queue = async () => (await admin('issues?kind=hook')).json();
+  expect(await queue()).toMatchObject({
+    items: [{ purchase: order.id, reason: 'hook', sku, ref: hook.id, generation: 6, amount: '500' }],
+  });
+  const retry = asUser(await issueSession(db, tenant, actor), 'hooks');
+  expect((await asUser(await issueSession(db, tenant, buyer), 'hooks')('retry', hook)).status).toBe(403);
+  expect(
+    (await asUser(await issueSession(db, other.tenant, other.actor), 'hooks')('retry', hook)).status
+  ).toBe(409);
+  expect((await retry('retry', hook)).status).toBe(200);
+  expect((await retry('retry', hook)).status).toBe(409);
+  expect(await queue()).toMatchObject({ items: [] });
 });

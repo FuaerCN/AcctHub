@@ -1,12 +1,13 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { catalog, command, uuid } from '../../packages/contracts/store.ts';
+import { catalog, command, coupon, uuid } from '../../packages/contracts/store.ts';
 import { unavailable } from '../../packages/database/availability.ts';
 import { platformDatabase, tenantDatabase } from '../../packages/database/scope.ts';
 import { grantAgent } from '../../packages/identity/agents.ts';
-import { cancelCheckout, currentCheckout, openCheckout } from '../../packages/store/checkout.ts';
+import { cancelCheckout, currentCheckout, openCheckout, preflight } from '../../packages/store/checkout.ts';
 import { type Actor, buy, Conflict, finish } from '../../packages/store/index.ts';
+import { orderDetail, paymentResults } from '../../packages/store/journey.ts';
 import { snapshot } from '../../packages/store/read.ts';
 import { preparePayment, tender } from '../../packages/store/tenders.ts';
 import { installAlipay, installAlipayWebhook } from './alipay.ts';
@@ -131,6 +132,30 @@ export function createApp(root: PostgresJsDatabase) {
     const { tenant, buyer } = c.get('actor');
     const data = await snapshot(db, { tenant, buyer });
     return c.json(catalog.parse(data));
+  });
+  app.get('/api/orders/:id', async (c) => {
+    const id = uuid.safeParse(c.req.param('id'));
+    if (!id.success) return c.json({ code: 'INVALID' }, 400);
+    const row = await orderDetail(db, c.get('actor'), id.data);
+    return row ? c.json(row) : c.json({ code: 'UNAVAILABLE' }, 404);
+  });
+  app.post('/api/checkout/preflight', async (c) => {
+    const input = z
+      .strictObject({ sku: uuid, coupon: coupon.optional() })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await preflight(db, c.get('actor'), input.data.sku, input.data.coupon));
+  });
+  app.get('/api/checkout/results', async (c) => {
+    const page = z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(100000)
+      .safeParse(c.req.query('page') ?? 0);
+    const id = uuid.optional().safeParse(c.req.query('id'));
+    if (!page.success || !id.success || (page.data && id.data)) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await paymentResults(db, c.get('actor'), page.data, id.data));
   });
   app.get('/api/checkout', async (c) => c.json(await currentCheckout(db, c.get('actor'))));
   app.post('/api/checkout', async (c) => {

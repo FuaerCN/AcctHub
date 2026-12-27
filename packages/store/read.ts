@@ -7,8 +7,12 @@ import { orderFields } from './promotions.ts';
 export async function snapshot(db: PostgresJsDatabase, { tenant, buyer }: Actor) {
   return await db.transaction(
     async (tx) => {
-      const [wallet] = await tx.execute<{ amount: string }>(
-        sql`select cents::text as amount from ledger_balances where tenant=${tenant} and account=${`wallet:${buyer}`}`
+      const [wallet] = await tx.execute<{ amount: string; due: number }>(
+        sql`select coalesce((select cents::text from ledger_balances where tenant=${tenant} and account=${`wallet:${buyer}`}), '0') as amount,
+          (select count(*)::int from seat_terms s join purchases p on p.tenant=s.tenant and p.id=s.order_id
+            where s.tenant=${tenant} and p.buyer=${buyer} and p.channel='store' and p.state='claimed'
+            and s.expires_at>now() and s.expires_at<=now()+interval '7 days'
+            and not exists(select 1 from order_reversals r where r.tenant=s.tenant and r.order_id=s.order_id)) as due`
       );
       const offers = await tx.execute<{ sku: string; title: string; price: string; available: number }>(
         sql`select sku,kind,title,coalesce((select jsonb_array_length(f.fields)>0 from purchase_forms f where f.tenant=offers.tenant and f.sku=offers.sku order by f.revision desc limit 1),false) as "hasForm",retail_price(tenant,${buyer},price,cost,member_bps)::text as price,price::text as retail,category,tags,description,translations,family,variant,featured,priority,instant,warranty_days as "warrantyDays",service_days as "serviceDays",available from offers where published and price>=cost and not restricted and tenant=${tenant} order by featured desc,priority,title,sku`
@@ -18,7 +22,8 @@ export async function snapshot(db: PostgresJsDatabase, { tenant, buyer }: Actor)
       );
       return {
         checkout: await currentCheckout(tx, { tenant, buyer }),
-        balance: wallet?.amount ?? '0',
+        balance: wallet.amount,
+        due: wallet.due,
         offers,
         orders,
       };

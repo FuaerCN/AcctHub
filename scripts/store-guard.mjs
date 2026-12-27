@@ -28,7 +28,7 @@ const rules = {
     'packages/jobs',
   ],
   'apps/web': ['packages/fx', 'packages/contracts', 'packages/money'],
-  'packages/support': ['packages/ledger', 'packages/finance'],
+  'packages/support': ['packages/store', 'packages/ledger', 'packages/finance'],
   'packages/reseller': ['packages/contracts', 'packages/store', 'packages/database'],
   'packages/payments': ['packages/store', 'packages/ledger', 'packages/money'],
   'packages/group': ['packages/contracts', 'packages/store'],
@@ -115,6 +115,7 @@ const rules = {
 // 关键事实可由写入方读取，其他领域的读取依赖必须显式登记。
 const writers = {
   checkout_refunds: ['packages/finance'],
+  support_events: ['packages/support'],
   support_credits: ['packages/support'],
   developer_apps: ['packages/developer'],
   developer_calls: ['packages/developer'],
@@ -177,7 +178,15 @@ const writers = {
   stock_cards: ['packages/store', 'packages/support'],
 };
 const extraReaders = {
-  support_credits: ['packages/finance', 'packages/operations'],
+  asset_rules: ['packages/store'],
+  support_events: [
+    'packages/store',
+    'packages/operations',
+    'packages/audit',
+    'packages/finance',
+    'packages/developer',
+  ],
+  support_credits: ['packages/store', 'packages/finance', 'packages/operations'],
   checkout_refunds: ['packages/operations'],
   inventory_batches: ['packages/support', 'packages/pricing', 'packages/sites'],
   sellable_cards: ['packages/store', 'packages/support', 'packages/pricing', 'packages/sites'],
@@ -203,6 +212,7 @@ const extraReaders = {
   commission_plan: ['packages/operations', 'packages/audit'],
   member_actions: ['packages/audit'],
   order_reversals: [
+    'packages/mail',
     'packages/developer',
     'packages/assets',
     'packages/audit',
@@ -235,7 +245,7 @@ const extraReaders = {
   card_rotations: ['packages/audit'],
   custody_releases: ['packages/keys', 'packages/store'],
   data_rotations: ['packages/audit'],
-  stock_cards: ['packages/pricing', 'packages/sites'],
+  stock_cards: ['packages/operations', 'packages/pricing', 'packages/sites'],
 };
 for (const [table, owners] of [...Object.entries(writers), ...Object.entries(extraReaders)]) {
   if (!Object.hasOwn(writers, table) || owners.some((owner) => !Object.hasOwn(rules, owner))) {

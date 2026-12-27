@@ -176,18 +176,56 @@ export async function manageSupply(db: Db, actor: Actor, input: Command) {
   });
 }
 
-export async function supplyReport(db: Db, tenant: string, page: number, batchPage: number) {
+export async function supplyReport(
+  db: Db,
+  tenant: string,
+  page: number,
+  batchPage: number,
+  configured: string[] = []
+) {
   return db.transaction(
     async (tx) => {
       const products = await tx.execute(sql`
-      with sold as (select sku,count(*)::integer as volume from purchases p
-        where tenant=${tenant} and state='claimed' and finished_at>=statement_timestamp()-interval '168 hours'
-        and not exists(select from order_reversals r where r.tenant=p.tenant and r.order_id=p.id) group by sku)
+      with items as materialized (
+        select sku,title,price,cost,version,available,kind,published,member_bps,restricted,reorder_at,instant,warranty_days
+        from offers where tenant=${tenant} order by (available<=reorder_at) desc,available,sku limit 51 offset ${page * 50}
+      ), sold as (
+        select sku,count(*)::integer as volume from purchases p join items using(sku)
+        where p.tenant=${tenant} and state='claimed' and finished_at>=now()-interval '168 hours'
+        and not exists(select from order_reversals r where r.tenant=p.tenant and r.order_id=p.id) group by sku
+      ), delivery as (
+        select sku,count(*)::integer as samples,ceil(percentile_cont(0.95) within group(
+          order by greatest(0,extract(epoch from u.imported_at-u.created_at)))/3600)::integer as hours
+        from upstream_orders u join items using(sku) where u.tenant=${tenant} and u.state='imported'
+        and u.created_at>=now()-interval '720 hours' group by sku
+      ), plan as (
+        select i.*,coalesce(s.volume,0) as volume,d.hours,coalesce(d.samples,0) as samples,168+coalesce(d.hours,0) as horizon,
+          (select count(*) from checkouts c where c.tenant=${tenant} and c.sku=i.sku and c.state='pending') as held,
+          exists(select from upstream_orders u where u.tenant=${tenant} and u.sku=i.sku and u.state in ('unknown','review')) as awaiting
+        from items i left join sold s using(sku) left join delivery d using(sku)
+      ), deadlines as (
+        select b.sku,b.expires_at,count(*)::integer as quantity
+        from plan p join inventory_batches b using(sku)
+        join stock_cards c on c.tenant=b.tenant and c.sku=b.sku and c.batch_id=b.id
+        where b.tenant=${tenant} and b.closed_at is null and b.expires_at<=now()+p.horizon*interval '1 hour'
+          and c.order_id is null and c.corrupted_at is null group by b.sku,b.expires_at
+      ), loss as (
+        select sku,sum(quantity) filter(where expires_at<=now()) as expired,
+          max(cumulative-floor(volume::numeric*greatest(0,extract(epoch from expires_at-now()))/604800)
+              -case when expires_at>now()+interval '15 minutes' then held else 0 end) as unsold
+        from (select sku,volume,held,expires_at,sum(quantity) over(partition by sku order by expires_at) as cumulative,quantity
+          from deadlines join plan using(sku)) d group by sku
+      ), forecast as (
+        select p.*,coalesce(l.expired,0)::integer as expired,greatest(0,p.available-coalesce(l.expired,0))::integer as usable,
+           greatest(0,p.available-greatest(coalesce(l.expired,0),coalesce(l.unsold,0)))::integer as effective,
+           ceil(p.volume::numeric*p.horizon/168)::integer as demand
+        from plan p left join loss l using(sku)
+      )
       select o.sku,o.title,o.price::text,o.cost::text,o.version,o.available,o.kind,o.published,case when o.restricted then null else o.member_bps end as "memberBps",o.reorder_at as "reorderAt",
-        o.instant,o.warranty_days as "warrantyDays",coalesce(s.volume,0) as volume,
-        greatest(0,coalesce(s.volume,0)+o.reorder_at-o.available) as suggested
-      from offers o left join sold s using(sku) where o.tenant=${tenant}
-      order by (o.available<=o.reorder_at) desc,o.available,o.sku limit 51 offset ${page * 50}`);
+        o.instant,o.warranty_days as "warrantyDays",o.volume,o.hours as "leadHours",o.samples as "leadSamples",
+        o.expired,o.usable,o.usable-o.effective as "atRisk",o.demand,o.awaiting,
+        greatest(0,o.demand+o.reorder_at-o.effective) as suggested
+      from forecast o order by (o.available<=o.reorder_at) desc,o.available,o.sku`);
       const batches = await tx.execute(sql`
       with recent as (select * from inventory_batches where tenant=${tenant}
         order by acquired_at desc,id,sku limit 31 offset ${batchPage * 30})
@@ -203,15 +241,39 @@ export async function supplyReport(db: Db, tenant: string, page: number, batchPa
         where c.tenant=b.tenant and c.sku=b.sku and c.batch_id=b.id) q
       order by b.acquired_at desc,b.id,b.sku`);
       const suppliers = await tx.execute(sql`
-      with recent as (select * from upstream_orders where tenant=${tenant} and created_at>=statement_timestamp()-interval '720 hours'),
-      quality as (select b.source,count(*) filter(where c.corrupted_at is not null)::int as bad from recent u
-        join inventory_batches b on b.tenant=u.tenant and b.upstream_request=u.request_id
-        join stock_cards c on c.tenant=b.tenant and c.sku=b.sku and c.batch_id=b.id group by b.source)
-      select u.source,count(*)::int as attempts,count(*) filter(where u.state='imported')::int as imported,
-        count(*) filter(where u.state in ('unknown','review'))::int as pending,coalesce(q.bad,0) as bad,
-        round(avg(u.cents) filter(where u.state='imported'))::text as "avgCost",
-        round((percentile_cont(0.95) within group(order by extract(epoch from u.imported_at-u.created_at)))::numeric,2)::text as "p95"
-        from recent u left join quality q on q.source=u.source group by u.source,q.bad order by attempts desc,u.source limit 100`);
+      with recent as (
+        select tenant,request_id,source,cents,state,created_at,imported_at from upstream_orders
+        where tenant=${tenant} and created_at>=now()-interval '720 hours'
+      ), receipts as (
+        select source,count(*)::int as attempts,count(*) filter(where state='imported')::int as imported,
+         count(*) filter(where state in ('unknown','review'))::int as pending,
+         round(avg(cents) filter(where state='imported'))::text as "avgCost",
+         round((percentile_cont(0.95) within group(order by greatest(0,extract(epoch from imported_at-created_at)))
+            filter(where state='imported'))::numeric,2)::text as p95
+        from recent group by source
+      ), material as (
+        select b.tenant,b.sku,b.id,b.upstream_request is null as manual,coalesce(u.source,b.source) as source
+        from inventory_batches b left join recent u on u.tenant=b.tenant and u.request_id=b.upstream_request
+        where b.tenant=${tenant} and (u.state='imported' or
+          (b.upstream_request is null and b.source<>'' and b.acquired_at>=now()-interval '720 hours'))
+      ), quality as (
+        select b.source,b.manual,count(*) filter(where c.corrupted_at is not null)::int as bad,
+          count(*) filter(where c.corrupted_at is not null or p.state='claimed')::int as samples
+        from material b join stock_cards c on c.tenant=b.tenant and c.sku=b.sku and c.batch_id=b.id
+        left join purchases p on p.tenant=c.tenant and p.id=c.order_id group by b.source,b.manual
+      ), providers as (
+        select source,false as manual from receipts
+        union select jsonb_array_elements_text(${JSON.stringify(configured)}::jsonb),false
+        union select source,manual from quality
+      ), summary as (
+        select s.source,s.manual,coalesce(r.attempts,0) as attempts,coalesce(r.imported,0) as imported,
+          coalesce(r.pending,0) as pending,coalesce(q.bad,0) as bad,coalesce(q.samples,0) as samples,r."avgCost",r.p95
+        from providers s left join quality q using(source,manual)
+        left join receipts r on not s.manual and r.source=s.source
+      )
+      select *,case when samples>0 then round(100::numeric*(samples-bad)/samples*
+        case when manual then 1 else imported::numeric/nullif(attempts-pending,0) end)::int end as score
+      from summary order by attempts desc,samples desc,source,manual limit 100`);
       return {
         products: products.slice(0, 50),
         batches: batches.slice(0, 30),
@@ -231,5 +293,18 @@ export async function batchOrders(db: Db, tenant: string, sku: string, id: strin
     from stock_cards where tenant=${tenant} and sku=${sku} and batch_id=${id}
     and coalesce(order_id,original_order_id) is not null
     group by coalesce(order_id,original_order_id) order by max(stock_cards.id) desc limit 31 offset ${page * 30}`);
+  return { items: rows.slice(0, 30), more: rows.length > 30 };
+}
+
+export async function traceOrder(db: Db, tenant: string, order: string, page: number) {
+  // 原卡和新卡可能同批，按批次合并，同时保留当前归属及被换出的数量。
+  const rows = await db.execute(sql`
+   select b.sku,b.id,p.title,b.source,b.acquired_at as "acquiredAt",b.upstream_request as "upstreamRequest",
+     b.expires_at as "expiresAt",b.closed_at as "closedAt",bool_or(c.order_id is not null) as active,
+     count(*) filter(where c.original_order_id is not null)::integer as replaced
+   from purchases p join stock_cards c on c.tenant=p.tenant and c.sku=p.sku and (c.order_id=p.id or c.original_order_id=p.id)
+   join inventory_batches b on b.tenant=c.tenant and b.sku=c.sku and b.id=c.batch_id
+   where p.tenant=${tenant} and p.id=${order} and p.kind='card'
+   group by b.tenant,b.sku,b.id,p.title order by active desc,b.acquired_at desc,b.id limit 31 offset ${page * 30}`);
   return { items: rows.slice(0, 30), more: rows.length > 30 };
 }

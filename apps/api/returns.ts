@@ -14,7 +14,11 @@ export function installReturns(
   providers = gateways(),
   channels = channelGateways()
 ) {
-  app.get('/api/refunds', async (c) => c.json(await refundQueue(db, c.get('actor'))));
+  app.get('/api/refunds', async (c) => {
+    const target = z.uuid().optional().safeParse(c.req.query('checkout'));
+    if (!target.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await refundQueue(db, c.get('actor'), target.data));
+  });
   app.post('/api/refunds/:id/wallet', async (c) => {
     const id = uuid.safeParse(c.req.param('id'));
     if (!id.success) return c.json({ code: 'INVALID' }, 400);

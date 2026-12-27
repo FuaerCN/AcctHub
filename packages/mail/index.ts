@@ -30,7 +30,7 @@ export function enabled() {
 const text = {
   'zh-CN': {
     alert: '运营提醒，请登录核对。finance 表示财务异常，paused 表示暂停，resumed 表示恢复。',
-    expiry: '您的合租席位即将到期。以下为商品、订单和到期时间（UTC）。',
+    expiry: '您的订阅或席位即将到期。以下为商品、订单和到期时间（UTC）。',
     restock: '您订阅的商品已补货，库存以店铺当前显示为准。',
     price: '商品已降至目标价格，实际价格以结账时为准。',
     guest: '游客登录码，15 分钟内有效，请勿转发。',
@@ -40,7 +40,7 @@ const text = {
   },
   'zh-TW': {
     alert: '營運提醒，請登入核對。finance 為財務異常，paused 為暫停，resumed 為恢復。',
-    expiry: '您的合租席位即將到期。以下為商品、訂單與到期時間（UTC）。',
+    expiry: '您的訂閱或席位即將到期。以下為商品、訂單與到期時間（UTC）。',
     restock: '您訂閱的商品已補貨，庫存以商店目前顯示為準。',
     price: '商品已降至目標價格，實際價格以結帳時為準。',
     guest: '訪客登入碼，15 分鐘內有效，請勿轉發。',
@@ -50,7 +50,7 @@ const text = {
   },
   en: {
     alert: 'Sign in to review this finance discrepancy or trading status change.',
-    expiry: 'Your shared seat expires soon. Item, order and expiry time (UTC) follow.',
+    expiry: 'Your subscription or seat expires soon. Item, order and expiry time (UTC) follow.',
     restock: 'Your item is back in stock. Check the store for current availability.',
     price: 'Your item reached its target price. Confirm the current price at checkout.',
     guest: 'Guest sign-in code. Expires in 15 minutes. Do not share it.',
@@ -60,7 +60,8 @@ const text = {
   },
   ja: {
     alert: '照合異常または取引状態の変更です。ログインして確認してください。',
-    expiry: '共有席の期限が近づいています。商品、注文番号、有効期限（UTC）をご確認ください。',
+    expiry:
+      'サブスクリプションまたは共有席の期限が近づいています。商品、注文番号、有効期限（UTC）をご確認ください。',
     restock: 'ご希望の商品が再入荷しました。最新の在庫は店舗でご確認ください。',
     price: '商品が希望価格まで下がりました。購入時に最新の価格をご確認ください。',
     guest: 'ゲストログインコード。有効期限は15分です。共有しないでください。',
@@ -70,7 +71,7 @@ const text = {
   },
   ko: {
     alert: '정산 오류 또는 거래 상태 변경입니다. 로그인하여 확인하세요.',
-    expiry: '공유 좌석 이용 기간이 곧 만료됩니다. 상품, 주문 번호 및 만료 시각(UTC)을 확인하세요.',
+    expiry: '구독 또는 공유 좌석 이용 기간이 곧 만료됩니다. 상품, 주문 번호 및 만료 시각(UTC)을 확인하세요.',
     restock: '신청하신 상품이 재입고되었습니다. 현재 재고는 매장에서 확인하세요.',
     price: '상품이 목표 가격에 도달했습니다. 결제 시 최신 가격을 확인하세요.',
     guest: '게스트 로그인 코드입니다. 15분간 유효하며 공유하지 마세요.',
@@ -92,8 +93,7 @@ export async function notify(
   const [account] = await db.execute<{ email: string; slug: string }>(
     sql`SELECT email,slug FROM accounts JOIN tenants USING(tenant) WHERE tenant=${tenant} AND buyer=${buyer}`
   );
-  await enqueue(db, tenant, buyer, account, kind, code, lang, cfg, notAfter);
-  return true;
+  return enqueue(db, tenant, buyer, account, kind, code, lang, cfg, notAfter);
 }
 export async function sendGuestCode(
   db: Db,
@@ -148,6 +148,7 @@ async function enqueue(
     await tx.execute(sql`INSERT INTO mail_outbox(id,tenant,buyer,kind,sealed,key_version,expires_at)
  VALUES(${id},${tenant},${buyer},${kind},${sealed},${version},least(${notAfter ?? null}::timestamptz,clock_timestamp()+CASE WHEN ${kind}::text in ('reset','guest') THEN interval '15 minutes' ELSE interval '12 hours' END))`);
   });
+  return id;
 }
 export async function cancelReset(db: Db, { tenant, buyer }: Subject) {
   await db.execute(sql`DELETE FROM password_resets WHERE tenant=${tenant} AND buyer=${buyer}`);
@@ -168,15 +169,31 @@ export async function drainMail(db: Db, tenant?: string) {
     sealed: string;
     attempts: number;
     key_version: number;
+    kind: string;
   }>(sql`
  UPDATE mail_outbox SET status='leased',attempts=attempts+1,due_at=clock_timestamp()+interval '90 seconds'
  WHERE id IN (SELECT id FROM mail_outbox WHERE (${tenant ?? null}::uuid IS NULL OR tenant=${tenant ?? null}) AND status IN ('ready','leased') AND due_at<=now() AND expires_at>now() AND attempts<6 and key_version in (${sql.join(
    [...cfg.versions].map((v) => sql`${v}`),
    sql`,`
  )})
- ORDER BY due_at,id LIMIT 4 FOR UPDATE SKIP LOCKED) RETURNING id,tenant,buyer,sealed,attempts,key_version`);
+ ORDER BY due_at,id LIMIT 4 FOR UPDATE SKIP LOCKED) RETURNING id,tenant,buyer,sealed,attempts,key_version,kind`);
   await Promise.all(
     rows.map(async (row) => {
+      if (row.kind === 'expiry') {
+        // 续费重置 notified_at，重排后 notice_id 改变。失效的密文不再解密。
+        const eligible = await db.execute(sql`WITH lease AS (
+          SELECT m.id, m.expires_at>clock_timestamp() AND EXISTS(
+          SELECT 1 FROM seat_terms s JOIN accounts a ON a.tenant=s.tenant AND a.buyer=m.buyer
+          WHERE s.tenant=m.tenant AND s.notice_id=m.id AND s.notified_at IS NOT NULL
+            AND s.expires_at>clock_timestamp() AND a.notice_hours>0 AND NOT a.suspended
+            AND NOT EXISTS(SELECT 1 FROM order_reversals r WHERE r.tenant=s.tenant AND r.order_id=s.order_id)
+        ) AS valid FROM mail_outbox m
+          WHERE m.id=${row.id} AND m.status='leased' AND m.attempts=${row.attempts} FOR UPDATE
+        ), cancelled AS (
+          UPDATE mail_outbox SET status='cancelled',sealed=NULL WHERE id IN (SELECT id FROM lease WHERE NOT valid)
+        ) SELECT id FROM lease WHERE valid`);
+        if (!eligible.length) return;
+      }
       let body: string;
       try {
         body = decryptVersion('mail', row.key_version, `${row.id}:${row.tenant}:${row.buyer}`, row.sealed);

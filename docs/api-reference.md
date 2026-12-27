@@ -27,6 +27,10 @@
 
 ## 收银台与售后
 
+- `POST /api/checkout/preflight` 提交 `sku` 和可选的 `coupon`。返回基础报价、余额、可售数、期限、表单要求、能否预留及是否预计审核。试算不生成订单。
+- `GET /api/checkout/results?page=0` 每页 10 笔预留，传 `id` 精确查询购买请求号。`GET /api/refunds?checkout=<购买请求号>` 定位本人的关联退款。
+- `GET /api/orders/:id` 用订单号读取本人的商城订单、交付快照、最近售后动作和补偿。
+- `GET /api/manage/desk/analysis` 的统计口径见[经营工作台](desk.md)。`GET /api/manage/supply/trace` 的批次查询见[库存与供应](supply.md)。
 - `POST /api/checkout` 使用下面的购买命令预留商品，`GET /api/checkout` 恢复并返回剩余秒数 `secondsLeft`，无有效预留时返回 `null`，`POST /api/checkout/:id/cancel` 取消。此处 id 为购买请求号。
 - `POST /api/checkout/:id/payments` 提交 `provider,cents` 取得渠道请求号，金额为现金应付全额或钱包缺口。易支付还需 `method` 指定 alipay 或 wxpay，USDT 指定 TRC20、ERC20 或 BEP20。继续用返回的请求号与金额调用对应渠道接口，保留原支付方式。
 - `GET /api/refunds` 读取退款队列。买家明确同意改退钱包时调用 `POST /api/refunds/:id/wallet`，id 为队列中的 payment。管理员按 receipt 发起渠道原退。
@@ -35,7 +39,7 @@
 
 ## 钱包与购买
 
-1. 用 `GET /api/store` 获取 `balance,offers,orders,checkout`，按登录后的实际报价选择 SKU。用券时先 `POST /api/quote` 提交 `sku,coupon` 读取 `price`，试算不占名额。
+1. 用 `GET /api/store` 获取 `balance,offers,orders,checkout,due`，按登录后的实际报价选择 SKU。用券时先 `POST /api/quote` 提交 `sku,coupon` 读取 `price`，试算不占名额。
 2. `POST /api/orders` 提交下面的请求，示例金额为 12.50 元。实际请求使用店铺返回的 SKU 和价格。无券时省略 `coupon`。
 
 ```json
@@ -58,7 +62,7 @@
 | GET、POST `/api/bundles`，POST `/api/bundles/:sku/buy`，GET `/api/bundles/receipts/:request` | 管理员以 `title,price,skus` 建套餐。列表返回 `parts`，含 `sku,title,form`。购买传 `requestId,expectedCents`，按子商品 SKU 提交 `forms`，回执按请求号查询                                                 |
 | GET、POST `/api/pricing`，POST `/api/pricing/{unlock,checkout}`                              | 管理员配置 `ordinary,secret,pick,flash,bulk` 规则。解锁传 `pass`。结账传 `rule,requestId,quantity,expectedCents`，按规则带 `pass` 或 `selection`，表单答案传 `form`                                      |
 | GET、POST `/api/support`                                                                     | 查询从 `page=0` 开始。传 `orderId` 时限第一页，返回对应的可见会话。写入 `orderId,revision,action,body`，动作 `message,close,replace`，换卡仅工作人员可操作                                               |
-| GET、POST `/api/restock-alerts`，GET `/api/seats`，POST `/api/seats/language`                | 到货订阅、席位期限与提醒语言                                                                                                                                                                             |
+| GET、POST `/api/restock-alerts`，GET `/api/seats`，POST `/api/seats/language`                | 到货订阅、席位期限与提醒语言。设置传 `lang` 和可选的 `hours`（0、24、72、168）                                                                                                                           |
 
 支付平台通知入口为 `POST /api/webhooks/stripe/:merchant`、`POST /api/webhooks/alipay/:merchant`、`GET /api/webhooks/epay/:merchant`。易支付浏览器回跳为 `GET /api/webhooks/epay/:merchant/return`。这些路径不使用买家令牌。
 

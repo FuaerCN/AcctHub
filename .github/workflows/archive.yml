@@ -1,0 +1,30 @@
+name: 合成数据恢复演练
+
+on:
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: archive-drill
+  cancel-in-progress: false
+
+jobs:
+  restore:
+    name: 只读复核与隔离恢复
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+      - name: 文件与抽样边界
+        run: node --test --test-concurrency=1 scripts/archive-assets.test.mjs
+      - name: 双店历史归档、下载权限和账本恢复
+        run: node --max-old-space-size=128 scripts/lab/archive.mjs

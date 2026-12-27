@@ -24,6 +24,13 @@ const product = z.object({
   warrantyDays: n,
   volume: n,
   suggested: n,
+  leadHours: n.nullable(),
+  leadSamples: n,
+  expired: n,
+  usable: n,
+  atRisk: n,
+  demand: n,
+  awaiting: z.boolean(),
 });
 const batch = z.object({
   sku: id,
@@ -46,6 +53,9 @@ const batch = z.object({
 const supplier = z.object({
   source: s,
   attempts: n,
+  manual: z.boolean(),
+  samples: n,
+  score: n.nullable(),
   imported: n,
   pending: n,
   bad: n,
@@ -56,13 +66,130 @@ const report = z.object({
   products: z.array(product),
   batches: z.array(batch),
   suppliers: z.array(supplier),
+  configError: z.boolean(),
   more: z.boolean(),
   moreBatches: z.boolean(),
 });
 const money = (v: string | bigint) => `¥${formatCny(BigInt(v))}`;
 const percent = (value: number, total: number) => (total ? `${((100 * value) / total).toFixed(1)}%` : '—');
 const val = (f: FormData, key: string) => String(f.get(key) ?? '').trim();
-function Orders({ row, t, lang, session }: Props & { row: z.infer<typeof batch>; lang: string }) {
+function Trace({ session, t, lang }: Props & { lang: string }) {
+  const w = supplyLabels(lang);
+  const [order, setOrder] = useState(''),
+    [page, go] = useState(0);
+  const [invalid, setInvalid] = useState(false);
+  const result = useQuery({
+    queryKey: ['supply-trace', order, page],
+    enabled: !!order,
+    gcTime: 0,
+    queryFn: ({ signal }) =>
+      api(
+        z.object({
+          items: z.array(
+            batch
+              .pick({
+                id: true,
+                sku: true,
+                title: true,
+                source: true,
+                acquiredAt: true,
+                upstreamRequest: true,
+                expiresAt: true,
+                closedAt: true,
+              })
+              .extend({ active: z.boolean(), replaced: n })
+          ),
+          more: z.boolean(),
+        }),
+        session,
+        `/manage/supply/trace?order=${order}&page=${page}`,
+        { signal }
+      ),
+  });
+  return (
+    <div id="supply-trace">
+      <h3>{w('trace')}</h3>
+      <form
+        className="inline"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const input = id.safeParse(val(new FormData(event.currentTarget), 'order'));
+          setInvalid(!input.success);
+          if (!input.success) {
+            setOrder('');
+            return;
+          }
+          if (input.data === order && page === 0) void result.refetch();
+          go(0);
+          setOrder(input.data);
+        }}
+      >
+        <input
+          name="order"
+          required
+          maxLength={36}
+          autoComplete="off"
+          aria-label={t.orderNumber}
+          placeholder={t.orderNumber}
+          onChange={() => {
+            setOrder('');
+            setInvalid(false);
+          }}
+        />
+        <button type="submit" disabled={result.isFetching}>
+          {w('find')}
+        </button>
+      </form>
+      {invalid && <p role="alert">{t.INVALID}</p>}
+      {result.error && <p role="alert">{t[issue(result.error)]}</p>}
+      {result.isFetching && <p>{t.busy}</p>}
+      {result.data && !result.data.items.length && <p role="status">{w('noTrace')}</p>}
+      {result.data?.items.map((row) => (
+        <article key={row.id} data-trace-batch={row.id}>
+          <b>
+            {row.title} · {row.source || '—'}
+          </b>
+          <code>{row.id}</code>
+          <p>
+            {row.active && <strong>{w('current')} </strong>}
+            {w('bad')} {row.replaced} · {new Date(row.acquiredAt).toLocaleString(lang)}
+          </p>
+          {row.upstreamRequest && (
+            <p>
+              {w('purchase')} <code>{row.upstreamRequest}</code>
+            </p>
+          )}
+          {row.expiresAt && (
+            <p>
+              {w('untilDate')} {new Date(row.expiresAt).toLocaleString(lang)}
+            </p>
+          )}
+          {row.closedAt && (
+            <p>
+              {w('closed')} · {new Date(row.closedAt).toLocaleString(lang)}
+            </p>
+          )}
+          <Orders row={row} session={session} lang={lang} t={t} />
+        </article>
+      ))}
+      {result.data && (page > 0 || result.data.more) && (
+        <div className="buttons">
+          <button type="button" disabled={result.isFetching || page === 0} onClick={() => go(page - 1)}>
+            {t.previous}
+          </button>
+          <button
+            type="button"
+            disabled={result.isFetching || !result.data.more}
+            onClick={() => go(page + 1)}
+          >
+            {t.next}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+function Orders({ row, t, lang, session }: Props & { row: { id: string; sku: string }; lang: string }) {
   const [opened, setOpened] = useState(false);
   const [page, go] = useState(0);
   const w = supplyLabels(lang);
@@ -259,6 +386,7 @@ export default function Supply({
           {t.refresh}
         </button>
       </div>
+      <Trace session={session} lang={lang} t={t} />
       {query.isPending && <p>{t.busy}</p>}
       {query.error && <p role="alert">{t[issue(query.error)]}</p>}
       {save.error && issue(save.error) === 'CONFLICT' ? (
@@ -344,10 +472,11 @@ export default function Supply({
               </form>
             </>
           )}
+          <small>{w('forecast')}</small>
           {!data.products.length && <p>{t.empty}</p>}
           <div className="grid">
             {data.products.map((item) => (
-              <article key={item.sku}>
+              <article key={item.sku} data-supply-sku={item.sku}>
                 {edit ? (
                   <label>
                     <input
@@ -368,15 +497,29 @@ export default function Supply({
                   <b>{item.title}</b>
                 )}
                 {!item.published && <small>{w('unavailable')} · </small>}
-                {item.available <= item.reorderAt && <strong>{w('low')}</strong>}
+                {item.usable <= item.reorderAt && <strong>{w('low')}</strong>}
                 <p>
-                  {t.stock} {item.available} · {w('warn')} {item.reorderAt} · {w('warranty')}{' '}
-                  {item.warrantyDays} · {w(item.instant ? 'instant' : 'manual')}
+                  {t.stock} {item.usable} · {w('warn')} {item.reorderAt} · {w('warranty')} {item.warrantyDays}{' '}
+                  · {w(item.instant ? 'instant' : 'manual')}
                 </p>
                 <p>
                   {w('sold')} {item.volume} · {w('cover')}{' '}
-                  {item.volume ? ((item.available * 7) / item.volume).toFixed(1) : '—'} · {w('suggested')}{' '}
-                  {item.suggested}
+                  {item.volume ? ((item.usable * 7) / item.volume).toFixed(1) : w('none')}
+                </p>
+                <p>
+                  {w('lead')} {item.leadHours ?? w('none')} · {w('samples')} {item.leadSamples}
+                </p>
+                {(item.expired > 0 || item.atRisk > 0) && (
+                  <p>
+                    {w('expired')} {item.expired} · {w('atRisk')} {item.atRisk}
+                  </p>
+                )}
+                <p>
+                  {w('demand')} {item.demand} ·{' '}
+                  <strong data-suggested={item.suggested}>
+                    {w('suggested')} {item.suggested}
+                  </strong>
+                  {item.awaiting && <small>{w('awaiting')}</small>}
                 </p>
                 <p>
                   {t.price} {money(item.price)} · {t.cost} {money(item.cost)}
@@ -459,7 +602,7 @@ export default function Supply({
               </p>
               {row.upstreamRequest && (
                 <p>
-                  {t.orderNumber} <code>{row.upstreamRequest}</code>
+                  {w('purchase')} <code>{row.upstreamRequest}</code>
                 </p>
               )}
               <p>
@@ -514,17 +657,31 @@ export default function Supply({
           ))}
           {navigation(batches, data.moreBatches, setBatches)}
           <h3>{w('quality')}</h3>
-          {!data.suppliers.length && <p>{t.empty}</p>}
+          <small>{w('calculation')}</small>
+          {data.configError && <p role="alert">{w('configError')}</p>}
+          {!data.suppliers.length && <p>{w('none')}</p>}
           {data.suppliers.map((row) => (
-            <article key={row.source}>
-              <b>{row.source}</b>
+            <article key={String(row.manual) + row.source}>
+              <b>
+                {row.source} · {w(row.manual ? 'offline' : 'online')}
+              </b>
               <p>
-                {w('rate')} {row.imported}/{row.attempts} ({percent(row.imported, row.attempts)}) ·{' '}
-                {w('pending')} {row.pending} · {w('bad')} {row.bad}
+                <strong data-supplier-score={row.score ?? 'none'}>
+                  {w('score')} {row.score === null ? w('none') : `${row.score}/100`}
+                </strong>{' '}
+                · {w('samples')} {row.samples} · {w('bad')} {row.bad} ({percent(row.bad, row.samples)})
               </p>
-              <p>
-                {w('avg')} {row.avgCost ? money(row.avgCost) : '—'} · {w('p95')} {row.p95 ?? '—'}
-              </p>
+              {!row.manual && (
+                <>
+                  <p>
+                    {w('rate')} {row.imported}/{row.attempts} ({percent(row.imported, row.attempts)}) ·{' '}
+                    {w('pending')} {row.pending}
+                  </p>
+                  <p>
+                    {w('avg')} {row.avgCost ? money(row.avgCost) : '—'} · {w('p95')} {row.p95 ?? '—'}
+                  </p>
+                </>
+              )}
             </article>
           ))}
         </>

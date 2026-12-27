@@ -8,8 +8,10 @@ import { balance, post } from '../ledger/index.ts';
 import { confirm, gateways, parseSession } from '../payments/index.ts';
 import { ReturnConflict, start } from '../returns/index.ts';
 import { submit } from '../support/index.ts';
-import { cancelCheckout, currentCheckout, expireCheckouts, openCheckout } from './checkout.ts';
+import { cancelCheckout, currentCheckout, expireCheckouts, openCheckout, preflight } from './checkout.ts';
+import { configureLimit } from './fulfillment.ts';
 import { buy, finish } from './index.ts';
+import { orderDetail, paymentResults } from './journey.ts';
 import { history } from './promotions.ts';
 import { preparePayment, receive } from './tenders.ts';
 
@@ -229,6 +231,24 @@ it('渠道确认与原号重放同事务完成订单，额外渠道到账不再�
     );
     expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(0n);
     expect(await balance(db, tenant, `return_due:${buyer}`)).toBe(500n);
+    const center = await paymentResults(db, actor, 0, input.requestId);
+    expect(center.items).toMatchObject([
+      {
+        state: 'paid',
+        orderId,
+        payments: expect.arrayContaining([
+          expect.objectContaining({ state: 'unallocated', id: other.requestId }),
+          expect.objectContaining({ state: 'applied', id: stripe.requestId }),
+        ]),
+      },
+    ]);
+    expect(await orderDetail(db, actor, orderId)).toMatchObject({
+      id: orderId,
+      state: 'revoked',
+      service: { action: 'close' },
+    });
+    expect(await refundQueue(db, actor, input.requestId)).toHaveLength(2);
+    expect(await refundQueue(db, actor, randomUUID())).toHaveLength(0);
     expect(await acceptWalletRefund(db, actor, other.requestId)).toBe(true);
     expect(await acceptWalletRefund(db, actor, other.requestId)).toBe(true);
     expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(500n);
@@ -325,6 +345,20 @@ it('即时交付要求买家确认，预留后商家变更不影响已确认策�
     expect(await buy(db, actor, agreed)).toEqual(result);
     await expect(buy(db, actor, input)).rejects.toThrow('REQUEST_CHANGED');
     expect(await balance(db, tenant, 'sales')).toBe(400n);
+  } finally {
+    await client.end();
+  }
+});
+
+it('预检按券后价提示审核，重复试算不消耗券或库存', async () => {
+  const { client, db, actor, sku, stock } = await fixture();
+  try {
+    expect(
+      await configureLimit(db, actor, { version: 0, minutes: 60, capacity: 0, reviewCents: '500' })
+    ).toBe(true);
+    expect((await preflight(db, actor, sku)).review).toBe(true);
+    for (let i = 0; i < 2; i++) expect((await preflight(db, actor, sku, 'SAVE')).review).toBe(false);
+    expect(await stock()).toMatchObject({ available: 1, remaining: 1 });
   } finally {
     await client.end();
   }

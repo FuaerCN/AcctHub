@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Copy, RefreshCw, Ticket } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
@@ -11,6 +11,8 @@ import { FxPrice } from './Fx';
 import { post, type Text } from './fields';
 import { Group } from './Group';
 import { HoldClock } from './HoldClock';
+import { OrderDialog, Payments } from './Journey';
+import { journey } from './JourneyText';
 import { Card, Redeem } from './manage';
 import { type Action, pendingOrder, snapshot } from './order-intent';
 import { History } from './orders';
@@ -35,6 +37,29 @@ const sources = {
   secret: ['专属价', '專屬價', 'Private price', '限定価格', '전용 가격'],
   reseller: ['分销价', '分銷價', 'Reseller price', '卸価格', '리셀러 가격'],
 };
+// 渠道面板负责发起请求。这里只订阅可用状态，避免晚到的渠道结果漏显示。
+function useChannel(key: string) {
+  return useQuery<{ enabled: boolean }, Error, boolean>({
+    queryKey: [key],
+    enabled: false,
+    select: (row) => row.enabled,
+  }).data;
+}
+
+function useChannels(cash: string) {
+  const epay = useChannel('epay'),
+    alipay = useChannel('alipay'),
+    stripe = useChannel('topups');
+  const networks = useQuery<{ networks: { network: string }[] }>({ queryKey: ['usdt'], enabled: false }).data
+    ?.networks;
+  return [
+    ...(epay ? ['Epay'] : []),
+    ...(alipay ? ['Alipay'] : []),
+    ...(stripe && BigInt(cash) >= 500n ? ['Stripe'] : []),
+    ...(networks ?? []).map((row) => `USDT ${row.network}`),
+  ];
+}
+
 function PriceLines({
   lang,
   t,
@@ -117,6 +142,33 @@ export default function Shop({
   const site = useStorefront(slug);
   const [cmd, setCmd] = useState<Action | undefined>(() => pendingOrder(pendingKey));
   const held = store.data?.checkout;
+  const receiptKey = `${pendingKey}.reservation`;
+  const [receipt, setReceipt] = useState(() => {
+    try {
+      return z.uuid().safeParse(sessionStorage.getItem(receiptKey)).data ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const [inspected, inspect] = useState('');
+  useEffect(() => {
+    if (!held?.requestId) return;
+    setReceipt(held.requestId);
+    try {
+      sessionStorage.setItem(receiptKey, held.requestId);
+    } catch {
+      /* 仍可通过支付结果列表找回。 */
+    }
+  }, [held?.requestId, receiptKey]);
+  const resultId = !held && receipt && store.data ? receipt : '';
+  useEffect(() => {
+    if (!resultId) return;
+    try {
+      sessionStorage.removeItem(receiptKey);
+    } catch {
+      /* 此标识不影响资金操作。 */
+    }
+  }, [resultId, receiptKey]);
   const draft: Action | undefined = held
     ? {
         kind: 'buy',
@@ -206,13 +258,43 @@ export default function Shop({
   const maxCredit = quote.data?.price === due ? quote.data.maximum : '0';
   const promoCents = selected?.promoCents ?? (redeem || undefined);
   const cash = (BigInt(due) - BigInt(promoCents ?? '0')).toString();
-  const client = useQueryClient();
-  const online =
-    ['epay', 'alipay', 'topups'].some(
-      (key) =>
-        (key !== 'topups' || BigInt(cash) >= 500n) &&
-        client.getQueryData<{ enabled: boolean }>([key])?.enabled
-    ) || !!client.getQueryData<{ networks: unknown[] }>(['usdt'])?.networks.length;
+  const activeCoupon = applied ? coupon.trim() || undefined : undefined;
+  const w = journey(lang);
+  const validating = !!selected && !resuming && !unknown;
+  const audit = useQuery({
+    queryKey: ['preflight', selected?.requestId, activeCoupon],
+    enabled: validating && !blocked,
+    queryFn: ({ signal }) =>
+      api(
+        z.object({
+          price: z.string(),
+          balance: z.string(),
+          days: z.number(),
+          warranty: z.number(),
+          instant: z.boolean(),
+          hasForm: z.boolean(),
+          review: z.boolean(),
+          available: z.number(),
+          reservable: z.boolean(),
+        }),
+        session,
+        '/checkout/preflight',
+        { ...post({ sku: selected?.item.sku, coupon: activeCoupon }), signal }
+      ),
+    retry: false,
+    gcTime: 0,
+  });
+  const inspection = validating ? audit.data : undefined;
+  const stale =
+    inspection &&
+    selected &&
+    (inspection.price !== selected.item.price ||
+      inspection.instant !== !!selected.item.instant ||
+      inspection.hasForm !== !!selected.item.hasForm ||
+      inspection.warranty !== (selected.item.warrantyDays ?? 0));
+  const balance = inspection?.balance ?? data?.balance ?? '0';
+  const channels = useChannels(cash);
+  const online = channels.length > 0;
   function gap(value: string) {
     return BigInt(value) - BigInt(data?.balance ?? '0');
   }
@@ -220,10 +302,13 @@ export default function Shop({
     draft?.kind === 'buy'
       ? gap(draft.expectedCents ?? draft.item.price) - BigInt(draft.promoCents ?? '0')
       : 0n;
-  const shortfall = cmd?.kind === 'buy' && !unknown && !needsQuote && data ? gap(cash) : 0n;
+  const shortfall =
+    cmd?.kind === 'buy' && !unknown && !needsQuote && data ? BigInt(cash) - BigInt(balance) : 0n;
+  const stop =
+    validating && (!inspection || !!audit.error || stale || (!inspection.reservable && shortfall > 0n));
   const estimate =
     data && !unknown && !action.isPending && !needsQuote && shortfall <= 0n && cmd && cmd.kind !== 'claim'
-      ? BigInt(data.balance) +
+      ? BigInt(balance) +
         (cmd.kind === 'buy'
           ? -BigInt(cash)
           : BigInt(cmd.item.price) -
@@ -248,7 +333,7 @@ export default function Shop({
     : undefined;
   const otherHold = Boolean(held && !resuming && shortfall > 0n);
   function submit(external = false) {
-    if (!cmd || action.isPending || reserve.isPending || needsQuote) return;
+    if (!cmd || stop || action.isPending || reserve.isPending || needsQuote) return;
     const filling = cmd.kind === 'buy' && cmd.item.hasForm && !resuming && !unknown;
     if (filling && !form.current) return;
     const values = filling ? form.current?.capture() : undefined;
@@ -334,6 +419,28 @@ export default function Shop({
             </p>
           </section>
           {site.data?.paused && <p role="alert">{t.PAUSED}</p>}
+          {active && (
+            <Payments
+              session={session}
+              lang={lang}
+              t={t}
+              target={resultId}
+              clear={() => setReceipt('')}
+              show={inspect}
+            />
+          )}
+          {active && inspected && (
+            <OrderDialog
+              id={inspected}
+              session={session}
+              lang={lang}
+              t={t}
+              close={() => inspect('')}
+              ask={ask}
+              onSupport={onSupport}
+              blocked={blocked}
+            />
+          )}
           <div id="funding">
             {cancel.error && <p role="alert">{t[issue(cancel.error)]}</p>}
             {draft?.kind === 'buy' && !unknown && (
@@ -415,6 +522,7 @@ export default function Shop({
             {t.offers}
           </h2>
           <Assets
+            due={data.due}
             onSupport={onSupport}
             admin={admin}
             t={t}
@@ -510,6 +618,14 @@ export default function Shop({
                     </small>
                   )}
                   <code>{item.id}</code>
+                  <button
+                    type="button"
+                    className="plain"
+                    data-detail={item.id}
+                    onClick={() => inspect(item.id)}
+                  >
+                    {w('detail')}
+                  </button>
                   {item.group_id && ['forming', 'reserved'].includes(item.state) && (
                     <small>{t.groupHint}</small>
                   )}
@@ -687,6 +803,39 @@ export default function Shop({
                 )}
               </b>
             )}
+            {validating && (
+              <section id="preflight">
+                <b>{w('preflight')}</b>
+                {audit.error || stale ? (
+                  <p role="alert">
+                    {audit.error ? t[issue(audit.error)] : t.STALE}{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (stale) {
+                          dialog.current?.close();
+                          void refresh();
+                        } else void audit.refetch();
+                      }}
+                    >
+                      {t.refresh}
+                    </button>
+                  </p>
+                ) : !inspection ? (
+                  <p>{t.busy}</p>
+                ) : (
+                  <>
+                    <small>
+                      {t.stock} {inspection.available} · {t.wallet} {price(balance)}{' '}
+                      {inspection.days > 0 && <Term days={inspection.days} />}
+                    </small>
+                    <small>{[t.redeem, ...(inspection.reservable ? channels : [])].join(' · ')}</small>
+                    {!inspection.reservable && <p>{w('limited')}</p>}
+                    {inspection.review && <p>{t.reviewLabel}</p>}
+                  </>
+                )}
+              </section>
+            )}
             {estimate !== null && estimate >= 0n && estimate <= MAX_CENTS && (
               <p id="wallet-estimate">
                 {t.afterBalance} · {price(estimate.toString())}
@@ -732,21 +881,27 @@ export default function Shop({
               >
                 {unknown ? t.hide : t.cancel}
               </button>
-              {cmd.kind === 'buy' && !unknown && !held && online && shortfall <= 0n && (
-                <button
-                  type="button"
-                  className="plain"
-                  disabled={blocked || needsQuote || site.data?.paused}
-                  onClick={() => submit(true)}
-                >
-                  {t.onlinePay}
-                </button>
-              )}
+              {cmd.kind === 'buy' &&
+                !unknown &&
+                !held &&
+                online &&
+                inspection?.reservable &&
+                shortfall <= 0n && (
+                  <button
+                    type="button"
+                    className="plain"
+                    disabled={stop || blocked || needsQuote || site.data?.paused}
+                    onClick={() => submit(true)}
+                  >
+                    {t.onlinePay}
+                  </button>
+                )}
               <button
                 type="button"
                 disabled={
                   action.isPending ||
                   reserve.isPending ||
+                  stop ||
                   otherHold ||
                   needsQuote ||
                   (!unknown && cmd.kind === 'buy' && site.data?.paused)

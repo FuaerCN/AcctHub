@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { z } from 'zod';
 import { formatCny } from '../../packages/money';
 import type { Person } from './auth';
+import { Delivery, delivery } from './Delivery';
 import { Notice, type Props, post } from './fields';
 import { RefundQueue, service } from './RefundQueue';
 import { api, issue } from './shop';
@@ -137,6 +138,7 @@ const schema = z.array(
     title: z.string(),
     kind: z.string(),
     own: z.boolean(),
+    delivery,
     paid: z.string(),
     compensation: z.string().nullable(),
     reversed: z.boolean(),
@@ -271,6 +273,7 @@ function Conversation({
         <small>
           {order.id} · ¥{formatCny(BigInt(order.paid))}
         </small>
+        <Delivery info={order.delivery} lang={lang} />
         {order.compensation && (
           <p>
             {words.grant} · ¥{formatCny(BigInt(order.compensation))}

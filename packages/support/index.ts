@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { reverse } from '../finance/reversals.ts';
 import { post } from '../ledger/index.ts';
+import { deliveryFacts } from '../store/journey.ts';
 
 type Db = PostgresJsDatabase;
 type Principal = { tenant: string; buyer: string; role?: string; duty?: string | null };
@@ -19,7 +20,7 @@ export class SupportError extends Error {}
 // 质保按首次报障时间判定，避免管理员处理延迟损害用户权益。
 export async function threads(db: Db, { tenant, buyer, role, duty }: Principal, page = 0, orderId?: string) {
   return db.execute(sql`
- SELECT p.id,p.title,p.kind,(p.price-p.promo_cents)::text as paid, (select cents::text from support_credits where tenant=p.tenant and order_id=p.id) as compensation,p.buyer=${buyer} AS own,
+ SELECT p.id,p.title,p.kind,${deliveryFacts} as delivery,(p.price-p.promo_cents)::text as paid, (select cents::text from support_credits where tenant=p.tenant and order_id=p.id) as compensation,p.buyer=${buyer} AS own,
  EXISTS(SELECT 1 FROM order_reversals r WHERE r.tenant=p.tenant AND r.order_id=p.id) AS reversed,
  p.finished_at + p.warranty_days * interval '24 hours' AS deadline,
  p.warranty_days>0 AND coalesce(e.opened_at,statement_timestamp()) < p.finished_at + p.warranty_days * interval '24 hours' AS covered,
