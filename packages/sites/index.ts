@@ -30,7 +30,7 @@ export async function storefront(db: Db, slug: string) {
   const [row] = await db.execute(sql`
  SELECT slug,brand,announcement,paused,
  COALESCE((SELECT jsonb_agg(jsonb_build_object('sku',sku,'kind',kind,'title',title,'price',price::text,
- 'available',available,'category',category,'description',description) ORDER BY title,sku)
+ 'available',available,'category',category,'description',description,'translations',o.translations) ORDER BY title,sku)
  FROM offers o WHERE o.tenant=t.tenant AND o.published AND NOT o.restricted),'[]'::jsonb) AS offers
  FROM tenants t WHERE slug=${slug}`);
   return row;

@@ -51,6 +51,13 @@ async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     SELECT 'topup:'||id,'stripe_clearance','wallet:'||buyer,cents
     FROM topups WHERE tenant=${tenant} AND state='paid'
     UNION ALL
+    SELECT x.kind||':'||r.topup,x.debit,x.credit,r.cents
+    FROM stripe_returns r CROSS JOIN LATERAL (VALUES
+      ('return_hold','wallet:'||r.buyer,'stripe_refund_pending',true),
+      ('return_paid','stripe_refund_pending','stripe_clearance',r.state='succeeded'),
+      ('return_release','stripe_refund_pending','wallet:'||r.buyer,r.state='failed')
+    ) x(kind,debit,credit,required) WHERE r.tenant=${tenant} AND x.required
+    UNION ALL
     SELECT 'alipay:'||id,'alipay_clearance','wallet:'||buyer,cents
     FROM alipay_topups WHERE tenant=${tenant} AND state='paid'
     UNION ALL
@@ -83,13 +90,16 @@ async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     ) stock WHERE delta<>0
   ), actual AS (
     SELECT event,debit,credit,cents FROM ledger_entries WHERE tenant=${tenant}
-    AND split_part(event,':',1) IN ('commission','withdraw','reject','paid','voucher','warranty','topup','reversal','clawback','offset','upstream','restock','stock','alipay','epay','usdt')
+    AND split_part(event,':',1) IN ('commission','withdraw','reject','paid','voucher','warranty','topup','reversal','clawback','offset','upstream','restock','stock','alipay','epay','usdt','return_hold','return_paid','return_release')
   )
   SELECT event FROM expected FULL JOIN actual USING(event)
   WHERE (expected.debit,expected.credit,expected.cents)
     IS DISTINCT FROM (actual.debit,actual.credit,actual.cents)
   UNION ALL
-  SELECT 'overpaid:'||order_id FROM commission_debts WHERE tenant=${tenant} AND remaining<0`);
+  SELECT 'overpaid:'||order_id FROM commission_debts WHERE tenant=${tenant} AND remaining<0
+  UNION ALL
+  SELECT 'return_unresolved:'||topup FROM stripe_returns WHERE tenant=${tenant}
+    AND resolved_at IS NULL AND created_at<now()-interval '24 hours'`);
 }
 
 /** 三组检查必须在调用方的同一可重复读事务里执行。只保留有限诊断样本。 */

@@ -47,19 +47,30 @@ const copy: Record<string, Copy> = {
     submit: '비밀번호 재설정',
   },
 };
-export function Mail({ t, lang, slug }: { t: Text; lang: string; slug: string }) {
+export function Mail({
+  t,
+  lang,
+  slug,
+  upgrade,
+}: {
+  upgrade?: { email: string; changed: () => void };
+  t: Text;
+  lang: string;
+  slug: string;
+}) {
   const w = copy[lang] ?? copy.en;
   const config = useQuery({
     queryKey: ['mail'],
     queryFn: () => api(z.object({ enabled: z.boolean() }), '', '/auth/mail'),
   });
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(upgrade?.email ?? '');
   const ok = z.object({ ok: z.literal(true) });
   const send = useMutation({
     mutationFn: () => api(ok, '', '/auth/mail/request', post({ email, lang, slug })),
   });
   const reset = useMutation({
     gcTime: 0,
+    onSuccess: () => upgrade?.changed(),
     mutationFn: (form: FormData) => {
       if (!form.get('code')) form.delete('code');
       return api(ok, '', '/auth/mail/reset', post({ email, lang, slug, ...Object.fromEntries(form) }));
@@ -69,7 +80,7 @@ export function Mail({ t, lang, slug }: { t: Text; lang: string; slug: string })
   const error = send.error ?? reset.error;
   return (
     <details style={{ gridColumn: '1/-1' }}>
-      <summary>{w.title}</summary>
+      <summary>{upgrade ? t.newPassword : w.title}</summary>
       {reset.isSuccess ? (
         <p role="status">{t.changed}</p>
       ) : (
@@ -89,6 +100,7 @@ export function Mail({ t, lang, slug }: { t: Text; lang: string; slug: string })
               type="email"
               required
               value={email}
+              readOnly={!!upgrade}
               autoComplete="email"
               disabled={send.isSuccess || send.isPending}
               onChange={(e) => setEmail(e.target.value)}
@@ -112,10 +124,12 @@ export function Mail({ t, lang, slug }: { t: Text; lang: string; slug: string })
                   autoComplete="new-password"
                 />
               </label>
-              <label>
-                {w.otp}
-                <input name="code" autoComplete="one-time-code" maxLength={32} />
-              </label>
+              {!upgrade && (
+                <label>
+                  {w.otp}
+                  <input name="code" autoComplete="one-time-code" maxLength={32} />
+                </label>
+              )}
               <button
                 type="button"
                 className="plain"

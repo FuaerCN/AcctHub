@@ -114,7 +114,7 @@ export function Code({ lang }: { lang: string }) {
     </label>
   );
 }
-export function Security({ session, t, lang }: Props & { lang: string }) {
+export function Security({ session, t, lang, guest }: Props & { lang: string; guest?: boolean }) {
   const w = words[lang] ?? words.en;
   const status = useSecurity(session);
   const client = useQueryClient();
@@ -174,85 +174,87 @@ export function Security({ session, t, lang }: Props & { lang: string }) {
   const setup = enabled ? off : start;
   return (
     <>
-      <article className="narrow">
-        <h2>{w.title}</h2>
-        {enabled && (
-          <b>
-            {w.remaining} · {data.remaining}
-          </b>
-        )}
-        {confirm.data && (
-          <div>
-            <p>{w.save}</p>
-            <pre style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', userSelect: 'all' }}>
-              {confirm.data.codes.join('\n')}
-            </pre>
-            <button type="button" onClick={() => confirm.reset()}>
-              {t.hide}
-            </button>
-          </div>
-        )}
-        {!enabled && !data.available ? (
-          <p>{w.disabled}</p>
-        ) : !enabled && start.data ? (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              confirm.mutate(new FormData(e.currentTarget));
-            }}
-          >
-            <img alt={w.setup} src={start.data} width={220} height={220} />
-            <label>
-              {w.scan}
-              <input
-                name="code"
-                required
-                pattern="[0-9]{6}"
-                inputMode="numeric"
-                maxLength={6}
-                autoComplete="one-time-code"
-              />
-            </label>
-            <Notice t={t} result={confirm} />
-            <button disabled={confirm.isPending} type="submit">
-              {w.setup}
-            </button>
-            <button
-              type="button"
-              className="plain"
-              onClick={() => {
-                start.reset();
-                confirm.reset();
-              }}
-              disabled={confirm.isPending}
-            >
-              {t.cancel}
-            </button>
-          </form>
-        ) : (
-          <details>
-            <summary>{enabled ? w.off : w.setup}</summary>
+      {!guest && (
+        <article className="narrow">
+          <h2>{w.title}</h2>
+          {enabled && (
+            <b>
+              {w.remaining} · {data.remaining}
+            </b>
+          )}
+          {confirm.data && (
+            <div>
+              <p>{w.save}</p>
+              <pre style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', userSelect: 'all' }}>
+                {confirm.data.codes.join('\n')}
+              </pre>
+              <button type="button" onClick={() => confirm.reset()}>
+                {t.hide}
+              </button>
+            </div>
+          )}
+          {!enabled && !data.available ? (
+            <p>{w.disabled}</p>
+          ) : !enabled && start.data ? (
             <form
-              key={String(enabled)}
               onSubmit={(e) => {
                 e.preventDefault();
-                setup.mutate(new FormData(e.currentTarget));
-                e.currentTarget.reset();
+                confirm.mutate(new FormData(e.currentTarget));
               }}
             >
+              <img alt={w.setup} src={start.data} width={220} height={220} />
               <label>
-                {t.currentPassword}
-                <input name="password" type="password" autoComplete="current-password" required />
+                {w.scan}
+                <input
+                  name="code"
+                  required
+                  pattern="[0-9]{6}"
+                  inputMode="numeric"
+                  maxLength={6}
+                  autoComplete="one-time-code"
+                />
               </label>
-              {enabled && <Code lang={lang} />}
-              <Notice t={t} result={setup} />
-              <button disabled={setup.isPending} type="submit">
-                {enabled ? w.off : w.setup}
+              <Notice t={t} result={confirm} />
+              <button disabled={confirm.isPending} type="submit">
+                {w.setup}
+              </button>
+              <button
+                type="button"
+                className="plain"
+                onClick={() => {
+                  start.reset();
+                  confirm.reset();
+                }}
+                disabled={confirm.isPending}
+              >
+                {t.cancel}
               </button>
             </form>
-          </details>
-        )}
-      </article>
+          ) : (
+            <details>
+              <summary>{enabled ? w.off : w.setup}</summary>
+              <form
+                key={String(enabled)}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setup.mutate(new FormData(e.currentTarget));
+                  e.currentTarget.reset();
+                }}
+              >
+                <label>
+                  {t.currentPassword}
+                  <input name="password" type="password" autoComplete="current-password" required />
+                </label>
+                {enabled && <Code lang={lang} />}
+                <Notice t={t} result={setup} />
+                <button disabled={setup.isPending} type="submit">
+                  {enabled ? w.off : w.setup}
+                </button>
+              </form>
+            </details>
+          )}
+        </article>
+      )}
       <article className="narrow">
         <h2>{w.sessions}</h2>
         {data.sessions.map((s) => (

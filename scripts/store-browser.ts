@@ -1,12 +1,15 @@
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { chromium, expect } from '@playwright/test';
+import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { createApp } from '../apps/api/app.ts';
 import { processNext } from '../packages/jobs/timeline.ts';
 import { balance, reconcile } from '../packages/ledger/index.ts';
+import { drainMail } from '../packages/mail/index.ts';
 import { fixture } from './store-fixture.ts';
 
 if (!process.env.ACCT_TEST_URL) throw new Error('仅支持独立测试库');
@@ -20,6 +23,9 @@ try {
   const addr = server.address();
   if (!addr || typeof addr === 'string') throw new Error('未获取测试端口');
   const { tenant, slug, email, password } = await fixture(db);
+  await db.execute(
+    sql`update offers set translations='{"en":{"title":"Personal license","category":"Keys","description":"English edition"}}'::jsonb where tenant=${tenant}`
+  );
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -32,6 +38,10 @@ try {
       await expect(page.locator('html')).toHaveAttribute('lang', lang);
     }
     await page.fill('[name=slug]', slug);
+    await expect(page.getByText('单人数字授权')).toBeVisible();
+    await page.locator('header select').selectOption('en');
+    await expect(page.getByText('Personal license')).toBeVisible();
+    await page.locator('header select').selectOption('zh-CN');
     await expect(page.getByText('单人数字授权')).toBeVisible();
     await page.fill('[name=email]', email);
     await page.fill('[name=password]', password);
@@ -105,6 +115,36 @@ try {
     await expect(page.locator('#redeem-form [role=status]')).toContainText('6.50');
     await expect(page.locator('#nav-manage')).toHaveCount(0);
     expect(new URL(page.url()).searchParams.has('invite')).toBe(false);
+    await page.click('#logout');
+    await expect(page.locator('#register-mode')).toBeVisible();
+    // 此处只允许进程内模拟投递，禁止发送外部邮件。
+    process.env.RESEND_API_KEY = 'mock';
+    process.env.MAIL_FROM = 'store@example.org';
+    process.env.STORE_MAIL_KEY = randomBytes(32).toString('hex');
+    const messages: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = async (url, request) => {
+      if (String(url) !== 'https://api.resend.com/emails') throw new Error('禁止测试外呼');
+      messages.push(JSON.parse(String(request?.body)).text);
+      return Response.json({ id: 'test' });
+    };
+    try {
+      await page.goto(`http://127.0.0.1:${addr.port}/?shop=${slug}`);
+      await page.getByText('游客购买', { exact: true }).click();
+      await page.locator('details:has(input[name=email]) [name=email]').fill('visitor@example.com');
+      await page.getByRole('button', { name: '发送登录码' }).click();
+      await expect(page.locator('[name=code][autocomplete=one-time-code]')).toBeVisible();
+      await drainMail(db);
+      const code = messages.map((v) => v.split('\n')[1]).find((v) => v?.length === 24);
+      if (!code) throw new Error('未生成游客登录码');
+      await page.locator('[name=code][autocomplete=one-time-code]').fill(code);
+      await page.locator('details:has(input[name=code]) button[type=submit]').click();
+      await page.click('#nav-account');
+      await expect(page.getByText('visitor@example.com', { exact: true })).toBeVisible();
+      await expect(page.locator('#password-form')).toHaveCount(0);
+    } finally {
+      globalThis.fetch = original;
+    }
     expect(errors).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     for (let i = 0; i < 4; i++) expect(await processNext(db, tenant)).toBe('done');

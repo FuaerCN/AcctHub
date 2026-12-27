@@ -87,3 +87,35 @@ it('找回码加密排队、匿名响应一致、保留两步验证且只使用�
     )
   ).toHaveLength(3);
 });
+
+it('游客邮箱验证后创建交易主体，同一码并发消费一次，已有密码的用户不能通过游客入口登录', async () => {
+  const slug = randomUUID(),
+    email = 'checkout@example.org';
+  const inbox: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init: RequestInit) => {
+      inbox.push(JSON.parse(String(init.body)).text);
+      return Response.json({ id: randomUUID() });
+    })
+  );
+  vi.stubEnv('RESEND_API_KEY', 'test');
+  vi.stubEnv('MAIL_FROM', 'mail@example.org');
+  vi.stubEnv('STORE_MAIL_KEY', randomBytes(32).toString('hex'));
+  await db.execute(sql`insert into tenants(slug) values(${slug})`);
+  expect((await call('guest', { slug, email })).status).toBe(200);
+  await drainMail(db);
+  const code = inbox.map((v) => v.split('\n')[1]).find((v) => v?.length === 24);
+  expect(code).toBeTruthy();
+  const run = () => call('guest', { slug, email, code });
+  const responses = await Promise.all([run(), run()]);
+  expect(responses.map((r) => r.status).sort()).toEqual([200, 401]);
+  const token = z.object({ token: z.string() }).parse(await responses.find((r) => r.ok)?.json()).token;
+  expect((await call('me', undefined, token)).status).toBe(200);
+  const known = 'existing@example.org';
+  await call('register', { slug, email: known, password: randomUUID() });
+  await call('guest', { slug, email: known });
+  expect(
+    await db.execute(sql`select 1 from guest_codes join tenants using(tenant) where slug=${slug}`)
+  ).toHaveLength(0);
+});

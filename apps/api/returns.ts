@@ -1,0 +1,47 @@
+import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
+import type { Hono } from 'hono';
+import { z } from 'zod';
+import { uuid } from '../../packages/contracts/store.ts';
+import { gateway } from '../../packages/payments/index.ts';
+import { check, list, ReturnConflict, start } from '../../packages/returns/index.ts';
+import type { Actor } from '../../packages/store/index.ts';
+
+export function installReturns(
+  app: Hono<{ Variables: { actor: Actor } }>,
+  db: PostgresJsDatabase,
+  g = gateway()
+) {
+  app.get('/api/returns', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const id = uuid.optional().safeParse(c.req.query('id'));
+    if (!id.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json({ enabled: !!g, items: g ? await list(db, g, actor.tenant, id.data ?? null) : [] });
+  });
+  app.post('/api/returns/:id/:action', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    if (!g) return c.notFound();
+    const id = uuid.safeParse(c.req.param('id'));
+    const action = c.req.param('action');
+    if (!id.success || !['start', 'check'].includes(action)) return c.json({ code: 'INVALID' }, 400);
+    try {
+      if (action === 'check') return c.json({ state: await check(db, g, actor.tenant, id.data) });
+      const input = z
+        .strictObject({ reason: z.string().trim().min(1).max(240) })
+        .safeParse(await c.req.json().catch(() => null));
+      if (!input.success) return c.json({ code: 'INVALID' }, 400);
+      return c.json({ state: await start(db, g, actor, id.data, input.data.reason) });
+    } catch (err) {
+      if (err instanceof ReturnConflict) return c.json({ code: 'CONFLICT' }, 409);
+      if (
+        err instanceof Error &&
+        err.cause instanceof Error &&
+        'constraint_name' in err.cause &&
+        err.cause.constraint_name === 'ledger_wallet_nonnegative'
+      )
+        return c.json({ code: 'INSUFFICIENT' }, 409);
+      throw err;
+    }
+  });
+}

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { Notice, type Props } from './fields';
+import { Locales } from './Locales';
 import { api, issue } from './shop';
 
 type Words = {
@@ -174,6 +175,14 @@ export function Sites({ session, t, lang }: Info) {
                   {t.save}
                 </button>
               </form>
+              <Locales
+                t={t}
+                session={session}
+                sku={o.sku}
+                lang={lang}
+                category={w.category}
+                description={w.description}
+              />
             </details>
           ))}
         </>

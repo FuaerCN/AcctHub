@@ -59,8 +59,8 @@ export function installIdentity(app: Hono<{ Variables: { actor: Actor } }>, db: 
     await next();
   });
   app.get('/api/auth/me', (c) => {
-    const { email, slug, role } = c.get('actor') as SignedIn;
-    return c.json({ email, slug, role });
+    const { email, slug, role, guest } = c.get('actor') as SignedIn;
+    return c.json({ email, slug, role, guest });
   });
   app.post('/api/auth/logout', async (c) => {
     await logout(db, c.req.header('Authorization')?.slice(7) ?? '');

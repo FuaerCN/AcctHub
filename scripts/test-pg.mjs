@@ -3,6 +3,8 @@ import { randomBytes } from 'node:crypto';
 
 import { setTimeout as wait } from 'node:timers/promises';
 
+if (process.argv.includes('--db-only') && process.argv.includes('--browser-only'))
+  throw new Error('请选择一个测试范围');
 const password = randomBytes(24).toString('hex');
 const run = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
 const id = run(
@@ -43,14 +45,15 @@ try {
       stdio: 'inherit',
       env: { ...env, DATABASE_URL: env.ACCT_TEST_URL },
     });
-  execFileSync(
-    process.execPath,
-    ['node_modules/vitest/vitest.mjs', 'run', '--config', 'vitest.pg.config.ts'],
-    {
-      stdio: 'inherit',
-      env,
-    }
-  );
+  if (!process.argv.includes('--browser-only'))
+    execFileSync(
+      process.execPath,
+      ['node_modules/vitest/vitest.mjs', 'run', '--config', 'vitest.pg.config.ts'],
+      {
+        stdio: 'inherit',
+        env,
+      }
+    );
   env.ACCT_TEST_URL = `postgres://accthub_runtime:${env.STORE_RUNTIME_PASSWORD}@127.0.0.1:${port}/postgres`;
   if (!process.argv.includes('--db-only'))
     execFileSync(process.execPath, ['scripts/store-browser.ts'], { stdio: 'inherit', env });

@@ -26,11 +26,17 @@ const rules = {
   'packages/alipay': ['packages/ledger', 'packages/money'],
   'packages/bundles': ['packages/store', 'packages/money'],
   'packages/usdt': ['packages/ledger', 'packages/money'],
+  'packages/oidc': ['packages/identity'],
+  'packages/locales': [],
+  'packages/returns': ['packages/ledger', 'packages/payments'],
   'packages/mail': [],
   'packages/referrals': ['packages/finance', 'packages/store'],
   'packages/epay': ['packages/ledger', 'packages/money'],
   'packages/pricing': ['packages/store'],
   'apps/api': [
+    'packages/oidc',
+    'packages/locales',
+    'packages/returns',
     'packages/usdt',
     'packages/mail',
     'packages/referrals',
@@ -50,7 +56,14 @@ const rules = {
     'packages/store',
     'packages/contracts',
   ],
-  'apps/jobs': ['packages/mail', 'packages/jobs', 'packages/payments', 'packages/group', 'packages/finance'],
+  'apps/jobs': [
+    'packages/returns',
+    'packages/mail',
+    'packages/jobs',
+    'packages/payments',
+    'packages/group',
+    'packages/finance',
+  ],
 };
 for (const root of ['packages', 'apps']) {
   for (const file of readdirSync(root, { recursive: true })) {

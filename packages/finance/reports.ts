@@ -20,6 +20,7 @@ export function reports(db: PostgresJsDatabase, tenant: string, { from, to }: z.
         sum(CASE WHEN debit IN ('cost_of_sales','warranty_cost','voucher_expense') THEN cents ELSE 0 END) AS cost,
         sum(CASE WHEN debit='commission' THEN cents WHEN credit='commission' THEN -cents ELSE 0 END) AS commission,
         sum(CASE WHEN debit IN ('stripe_clearance','alipay_clearance','epay_clearance','usdt_clearance') THEN cents ELSE 0 END) AS topups,
+        sum(CASE WHEN debit='stripe_refund_pending' AND credit='stripe_clearance' THEN cents ELSE 0 END) AS returned,
         sum(CASE WHEN debit='payout_pending' AND credit='cash' THEN cents ELSE 0 END) AS payouts,
         sum(CASE WHEN credit='upstream_wallet' THEN cents ELSE 0 END) AS procurement,
         sum(CASE WHEN debit IN ('unearned','sales') AND credit LIKE 'wallet:%' THEN cents ELSE 0 END) AS refunds
@@ -34,6 +35,7 @@ export function reports(db: PostgresJsDatabase, tenant: string, { from, to }: z.
       coalesce(sum(commission),0)::text AS commission,
       coalesce(sum(sales-cost-commission),0)::text AS profit,
       coalesce(sum(topups),0)::text AS topups,
+      coalesce(sum(returned),0)::text AS "returns",
       coalesce(sum(payouts),0)::text AS payouts,
       coalesce(sum(procurement),0)::text AS procurement,
       coalesce(sum(refunds),0)::text AS refunds

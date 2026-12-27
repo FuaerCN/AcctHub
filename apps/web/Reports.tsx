@@ -21,6 +21,7 @@ const text = {
     '巡检结果过期或尚未生成',
     '最近十批异常',
     '按 UTC 入账日汇总，最多 366 天。净销售额已扣除撤销，钱包退款仅供核对，勿重复扣减。',
+    '充值原路退款',
   ],
   'zh-TW': [
     '財務期間與巡檢',
@@ -38,6 +39,7 @@ const text = {
     '巡檢結果過期或尚未產生',
     '最近十批異常',
     '按 UTC 入帳日彙總，最多 366 天。淨銷售額已扣除撤銷，錢包退款僅供核對，勿重複扣減。',
+    '儲值原路退款',
   ],
   en: [
     'Financial periods and checks',
@@ -55,6 +57,7 @@ const text = {
     'Check missing or stale',
     'Last 10 exceptions',
     'Posted in UTC. Up to 366 days. Net sales already exclude reversals. Do not subtract wallet refunds again.',
+    'Top-up reversals',
   ],
   ja: [
     '会計期間と照合',
@@ -72,6 +75,7 @@ const text = {
     '未確認または期限切れ',
     '直近10件の異常',
     'UTC 記帳日で最大366日間。純売上は取消分を控除済みです。返金を重複して差し引かないでください。',
+    '入金払戻し',
   ],
   ko: [
     '회계 기간 및 점검',
@@ -89,6 +93,7 @@ const text = {
     '점검 대기 또는 만료',
     '최근 이상 내역 10건',
     'UTC 기록일 기준 최대 366일. 순매출은 취소분을 제외하므로 환불을 다시 차감하지 마세요.',
+    '충전 환불',
   ],
 };
 const fields = [
@@ -100,6 +105,7 @@ const fields = [
   'payouts',
   'procurement',
   'refunds',
+  'returns',
 ] as const;
 const money = z.string().regex(/^-?\d+$/);
 const row = z.object({
@@ -112,6 +118,7 @@ const row = z.object({
   payouts: money,
   procurement: money,
   refunds: money,
+  returns: money,
 });
 const check = z.object({ at: z.string(), issues: z.number() });
 const payload = z.object({
@@ -159,6 +166,7 @@ export function Reports({ session, lang, t }: Props & { lang: string }) {
     stale,
     alerts,
     note,
+    returns,
   ] = text[lang as keyof typeof text] ?? text.en;
   const [from, setFrom] = useState(() => date(Date.now() - 29 * 86400000));
   const [until, setUntil] = useState(() => date(Date.now()));
@@ -175,7 +183,7 @@ export function Reports({ session, lang, t }: Props & { lang: string }) {
     enabled: open && valid,
     queryFn: ({ signal }) => api(payload, session, `/finance/reports?from=${from}&to=${to}`, { signal }),
   });
-  const h = [day, sales, t.expenses, t.commission, t.profit, topups, payouts, procurement, refunds];
+  const h = [day, sales, t.expenses, t.commission, t.profit, topups, payouts, procurement, refunds, returns];
   const data = query.data;
   const rows = data
     ? [data.total, ...data.days].map((r) => [r.day ?? total, ...fields.map((k) => decimal(r[k]))])

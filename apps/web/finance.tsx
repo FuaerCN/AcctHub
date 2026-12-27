@@ -5,11 +5,13 @@ import { formatCny } from '../../packages/money';
 import { ok, type Person } from './auth';
 import { Amount, amount, Notice, type Props, post } from './fields';
 import { Reports } from './Reports';
+import { Returns } from './Returns';
 import { Reversal } from './Reversal';
 import { api, issue } from './shop';
 
 const cents = z.string().regex(/^-?\d+$/);
 const account = z.object({
+  guest: z.boolean(),
   email: z.string(),
   parent: z.string().nullable(),
   bps: z.number(),
@@ -73,7 +75,7 @@ function Relation({ session, t, user, agents }: Props & { user: User; agents: Us
       <summary>
         {user.email} · {t[user.role]} · {user.bps / 100}%
       </summary>
-      {user.role === 'member' && <Promote t={t} session={session} email={user.email} />}
+      {user.role === 'member' && !user.guest && <Promote t={t} session={session} email={user.email} />}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -269,6 +271,7 @@ export function Finance({ session, t, user, lang }: Props & { user: Person; lang
       {user.role === 'admin' && (
         <>
           <Reports t={t} session={session} lang={lang} />
+          <Returns t={t} session={session} lang={lang} />
           <Reversal t={t} session={session} lang={lang} />
         </>
       )}

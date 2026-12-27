@@ -43,7 +43,12 @@ it('同邮箱跨租户注册与登录独立，注销仅撤销当前会话，修�
   };
   expect(login.role).toBe('admin');
   const token = await issueSession(db, admin.tenant, admin.buyer);
-  expect(await (await request('me', undefined, token)).json()).toEqual({ slug, email, role: 'admin' });
+  expect(await (await request('me', undefined, token)).json()).toEqual({
+    slug,
+    email,
+    role: 'admin',
+    guest: false,
+  });
   expect((await request('logout', {}, token)).status).toBe(200);
   expect((await request('me', undefined, token)).status).toBe(401);
   const second = await issueSession(db, admin.tenant, admin.buyer);

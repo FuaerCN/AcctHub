@@ -25,7 +25,7 @@ export function useStorefront(slug: string) {
 }
 
 export function FilterOffers({
-  items,
+  items: source,
   t,
   children,
 }: {
@@ -33,6 +33,11 @@ export function FilterOffers({
   t: Text;
   children: (items: Visible[]) => ReactNode;
 }) {
+  const lang = document.documentElement.lang;
+  const items = source.map((item) => ({
+    ...item,
+    ...item.translations?.[lang as keyof NonNullable<typeof item.translations>],
+  }));
   const [find, setFind] = useState('');
   const [category, setCategory] = useState('');
   const categories = [...new Set(items.map((i) => i.category ?? '').filter(Boolean))].sort();

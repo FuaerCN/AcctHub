@@ -1,6 +1,7 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
+import { enterGuest, requestGuest } from '../../packages/identity/guest.ts';
 import {
   allowance,
   credentials,
@@ -26,6 +27,35 @@ const reset = mailbox.extend({
   code: codeSchema.optional(),
 });
 export function installMail(app: Hono<{ Variables: { actor: Actor } }>, db: PostgresJsDatabase) {
+  app.post('/api/auth/guest', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!enabled()) return c.json({ code: 'NOT_FOUND' }, 404);
+    const input = mailbox
+      .extend({
+        code: z
+          .string()
+          .trim()
+          .toLowerCase()
+          .regex(/^[a-f0-9]{24}$/)
+          .optional(),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    const { slug, email, code } = input.data;
+    const bound = mappedSlug(c.req.url);
+    if (bound && bound !== slug) return c.json({ code: 'FORBIDDEN' }, 403);
+    if (
+      !(await allowance(db, 'mail:global', 120)) ||
+      !(await allowance(db, ['guest', code ? 'verify' : 'send', slug, email].join(':'), code ? 8 : 2))
+    )
+      return c.json({ code: 'RATE_LIMITED' }, 429);
+    if (!code) {
+      await requestGuest(db, input.data);
+      return c.json({ ok: true });
+    }
+    const result = await enterGuest(db, { ...input.data, code });
+    return result ? c.json(result) : c.json({ code: 'UNAUTHORIZED' }, 401);
+  });
   app.get('/api/auth/mail', (c) => {
     c.header('Cache-Control', 'no-store');
     return c.json({ enabled: enabled() });

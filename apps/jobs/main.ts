@@ -8,6 +8,7 @@ import { dueTenants, processNext } from '../../packages/jobs/timeline.ts';
 import { drainMail } from '../../packages/mail/index.ts';
 import { gateway } from '../../packages/payments/index.ts';
 import { recoverTopups } from '../../packages/payments/recover.ts';
+import { recoverReturns } from '../../packages/returns/index.ts';
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error('缺少 DATABASE_URL');
@@ -23,6 +24,8 @@ const loops = [
     if (status.alerts) console.error(JSON.stringify({ task: 'finance', ...status }));
   }),
 ];
+if (provider)
+  loops.push(schedule('stripe-returns', 60000, controller.signal, () => recoverReturns(db, provider)));
 if (provider) loops.push(schedule('topup', 30000, controller.signal, () => recoverTopups(db, provider)));
 let stopping = false;
 function stop() {

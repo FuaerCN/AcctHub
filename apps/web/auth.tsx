@@ -3,13 +3,20 @@ import { ArrowRight, Ticket } from 'lucide-react';
 import { useState } from 'react';
 import { z } from 'zod';
 import { Notice, type Props, post, type Text } from './fields';
+import { Guest } from './Guest';
 import { Mail } from './Mail';
+import { Oidc } from './Oidc';
 import { PublicShop } from './PublicShop';
 import { referralText } from './referralText';
 import { Code, Security, useSecurity } from './Security';
 import { api } from './shop';
 
-const person = z.object({ email: z.string(), slug: z.string(), role: z.enum(['admin', 'agent', 'member']) });
+const person = z.object({
+  guest: z.boolean().optional(),
+  email: z.string(),
+  slug: z.string(),
+  role: z.enum(['admin', 'agent', 'member']),
+});
 export type Person = z.infer<typeof person>;
 export const ok = z.object({ ok: z.literal(true) });
 
@@ -143,7 +150,11 @@ export function Access({
           <ArrowRight size={17} />
         </button>
       </form>
-      {mode === 'login' && host.data && <Mail key={slug} t={t} slug={slug} lang={lang} />}
+      {mode === 'login' && host.data && <Mail key={`mail:${slug}`} t={t} slug={slug} lang={lang} />}
+      {host.data && mode === 'login' && <Guest key={slug} slug={slug} lang={lang} t={t} enter={enter} />}
+      {mode === 'login' && host.data && (
+        <Oidc key={`oidc:${slug}`} slug={slug} lang={lang} t={t} enter={enter} />
+      )}
     </main>
   );
 }
@@ -167,37 +178,42 @@ export function Account({
         <small>
           {user.slug} · {t[user.role]}
         </small>
-        <form
-          id="password-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            update.mutate(new FormData(e.currentTarget));
-          }}
-        >
-          <label>
-            {t.currentPassword}
-            <input type="password" name="currentPassword" autoComplete="current-password" required />
-          </label>
-          <label>
-            {t.newPassword}
-            <input
-              type="password"
-              name="newPassword"
-              autoComplete="new-password"
-              minLength={12}
-              maxLength={128}
-              required
-            />
-          </label>
-          <small>{t.pwdHint}</small>
-          {security.data?.enabled && <Code lang={lang} />}
-          <Notice t={t} result={update} />
-          <button disabled={update.isPending} type="submit">
-            {t.change}
-          </button>
-        </form>
+        {user.guest ? (
+          <Mail t={t} slug={user.slug} lang={lang} upgrade={{ email: user.email, changed }} />
+        ) : (
+          <form
+            id="password-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              update.mutate(new FormData(e.currentTarget));
+            }}
+          >
+            <label>
+              {t.currentPassword}
+              <input type="password" name="currentPassword" autoComplete="current-password" required />
+            </label>
+            <label>
+              {t.newPassword}
+              <input
+                type="password"
+                name="newPassword"
+                autoComplete="new-password"
+                minLength={12}
+                maxLength={128}
+                required
+              />
+            </label>
+            <small>{t.pwdHint}</small>
+            {security.data?.enabled && <Code lang={lang} />}
+            <Notice t={t} result={update} />
+            <button disabled={update.isPending} type="submit">
+              {t.change}
+            </button>
+          </form>
+        )}
       </article>
-      <Security session={session} t={t} lang={lang} />
+      <Security guest={user.guest} session={session} t={t} lang={lang} />
+      <Oidc session={session} slug={user.slug} t={t} lang={lang} />
     </main>
   );
 }

@@ -28,26 +28,31 @@ export function enabled() {
 
 const text = {
   'zh-CN': {
+    guest: '游客登录码，15 分钟内有效，请勿转发。',
     registered: '账号已注册',
     changed: '账号密码已修改，所有会话已退出。',
     reset: '请在15分钟内输入以下一次性找回码。如非本人操作，请忽略。',
   },
   'zh-TW': {
+    guest: '訪客登入碼，15 分鐘內有效，請勿轉發。',
     registered: '帳號已註冊',
     changed: '密碼已修改，所有裝置已登出。',
     reset: '請在15分鐘內輸入以下一次性重設碼。如非本人操作，請忽略。',
   },
   en: {
+    guest: 'Guest sign-in code. Expires in 15 minutes. Do not share it.',
     registered: 'Account registered',
     changed: 'Password changed. All sessions signed out.',
     reset: 'Enter this one-time reset code within 15 minutes. Ignore if not requested.',
   },
   ja: {
+    guest: 'ゲストログインコード。有効期限は15分です。共有しないでください。',
     registered: 'アカウント登録完了',
     changed: 'パスワード変更済み。全端末からログアウトしました。',
     reset: '15分以内に再設定コードを入力してください。心当たりがない場合は無視してください。',
   },
   ko: {
+    guest: '게스트 로그인 코드입니다. 15분간 유효하며 공유하지 마세요.',
     registered: '계정 등록 완료',
     changed: '비밀번호가 변경되고 모든 세션이 종료되었습니다.',
     reset: '15분 안에 일회용 재설정 코드를 입력하세요. 요청하지 않았다면 무시하세요.',
@@ -59,6 +64,29 @@ export async function notify(db: Db, { tenant, buyer }: Subject, kind: Kind, cod
   const [account] = await db.execute<{ email: string; slug: string }>(
     sql`SELECT email,slug FROM accounts JOIN tenants USING(tenant) WHERE tenant=${tenant} AND buyer=${buyer}`
   );
+  await enqueue(db, tenant, buyer, account, kind, code, lang, cfg);
+}
+export async function sendGuestCode(
+  db: Db,
+  tenant: string,
+  account: { email: string; slug: string },
+  code: string,
+  lang: string
+) {
+  const cfg = config();
+  if (!cfg) throw new Error('未配置邮件');
+  await enqueue(db, tenant, null, account, 'guest', code, lang, cfg);
+}
+async function enqueue(
+  db: Db,
+  tenant: string,
+  buyer: string | null,
+  account: { email: string; slug: string },
+  kind: Kind | 'guest',
+  code: string,
+  lang: string,
+  cfg: NonNullable<ReturnType<typeof config>>
+) {
   const message = Object.hasOwn(text, lang) ? text[lang as keyof typeof text] : text['zh-CN'];
   const id = randomUUID(),
     iv = randomBytes(12);
@@ -77,7 +105,7 @@ export async function notify(db: Db, { tenant, buyer }: Subject, kind: Kind, cod
     cipher.getAuthTag(),
   ]).toString('base64');
   await db.execute(sql`INSERT INTO mail_outbox(id,tenant,buyer,kind,sealed,expires_at)
- VALUES(${id},${tenant},${buyer},${kind},${sealed},clock_timestamp()+CASE WHEN ${kind}::text='reset' THEN interval '15 minutes' ELSE interval '12 hours' END)`);
+ VALUES(${id},${tenant},${buyer},${kind},${sealed},clock_timestamp()+CASE WHEN ${kind}::text in ('reset','guest') THEN interval '15 minutes' ELSE interval '12 hours' END)`);
 }
 export async function cancelReset(db: Db, { tenant, buyer }: Subject) {
   await db.execute(sql`DELETE FROM password_resets WHERE tenant=${tenant} AND buyer=${buyer}`);
@@ -91,7 +119,13 @@ export async function drainMail(db: Db) {
   await db.execute(
     sql`UPDATE mail_outbox SET status='dead',sealed=NULL WHERE status IN ('ready','leased') AND (expires_at<=now() OR (attempts>=6 AND due_at<=now()))`
   );
-  const rows = await db.execute<Subject & { id: string; sealed: string; attempts: number }>(sql`
+  const rows = await db.execute<{
+    tenant: string;
+    buyer: string | null;
+    id: string;
+    sealed: string;
+    attempts: number;
+  }>(sql`
  UPDATE mail_outbox SET status='leased',attempts=attempts+1,due_at=clock_timestamp()+interval '90 seconds'
  WHERE id IN (SELECT id FROM mail_outbox WHERE status IN ('ready','leased') AND due_at<=now() AND expires_at>now() AND attempts<6
  ORDER BY due_at,id LIMIT 4 FOR UPDATE SKIP LOCKED) RETURNING id,tenant,buyer,sealed,attempts`);

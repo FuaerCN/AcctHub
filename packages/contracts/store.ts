@@ -12,6 +12,12 @@ const product = z.object({
   price: cents,
 });
 const offer = product.extend({
+  translations: z
+    .partialRecord(
+      z.enum(['en', 'zh-CN', 'zh-TW', 'ko', 'ja']),
+      z.object({ title: z.string(), category: z.string(), description: z.string() })
+    )
+    .optional(),
   category: z.string().optional(),
   description: z.string().optional(),
   available: z.number().int().nonnegative(),
