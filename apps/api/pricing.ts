@@ -1,6 +1,7 @@
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
+import { formAnswers } from '../../packages/contracts/forms.ts';
 import { uuid } from '../../packages/contracts/store.ts';
 import { allowance } from '../../packages/identity/index.ts';
 import { checkout, configure, rules } from '../../packages/pricing/index.ts';
@@ -48,6 +49,7 @@ const pass = z
   .toLowerCase()
   .regex(/^[a-f0-9]{48}$/);
 const purchase = z.strictObject({
+  form: formAnswers.optional(),
   rule: uuid,
   requestId: uuid,
   quantity: z.int().min(1).max(20),

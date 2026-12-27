@@ -1,13 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { z } from 'zod';
+import { type FormAnswers, formDefinition } from '../../packages/contracts/forms.ts';
 import { catalog } from '../../packages/contracts/store.ts';
 import { formatCny } from '../../packages/money';
 import { Bundles } from './Bundles';
+import { type FormHandle, InlineForm } from './Forms';
 import { Amount, amount, Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
 const sale = z.object({
+  form: formDefinition.nullable(),
   id: z.uuid(),
   title: z.string(),
   goal: z.number(),
@@ -111,11 +114,22 @@ function Groups({ session, t, admin, lang }: Props & { admin: boolean; lang: str
     }
     previous.current = current;
   }, [client, list.data]);
+  const handles = useRef(new Map<string, FormHandle>());
+  const answers = useRef<FormAnswers | undefined>(undefined);
   const join = useMutation({
     mutationFn: (row: z.infer<typeof sale>) =>
-      api(receipt, session, `/groups/${row.id}/join`, post({ expectedCents: row.price })),
-    onSettled: () =>
-      Promise.all(['store', 'orders', 'groups'].map((key) => client.invalidateQueries({ queryKey: [key] }))),
+      api(
+        receipt,
+        session,
+        `/groups/${row.id}/join`,
+        post({ expectedCents: row.price, form: answers.current })
+      ),
+    onSettled: () => {
+      answers.current = undefined;
+      return Promise.all(
+        ['store', 'orders', 'groups'].map((key) => client.invalidateQueries({ queryKey: [key] }))
+      );
+    },
   });
   if (!admin && !list.error && !list.data?.items.length && !join.error && !join.data) return null;
   return (
@@ -138,14 +152,29 @@ function Groups({ session, t, admin, lang }: Props & { admin: boolean; lang: str
             <small>
               {row.joined}/{row.goal} · {new Date(row.deadline).toLocaleString(lang)}
             </small>
+            {!admin && !row.mine && row.available && row.form && (
+              <InlineForm
+                ref={(handle) => {
+                  if (handle) handles.current.set(row.id, handle);
+                  else handles.current.delete(row.id);
+                }}
+                config={row.form}
+                t={t}
+                lang={lang}
+              />
+            )}
           </div>
           {!admin && (
             <button
               type="button"
               disabled={row.mine || !row.available || join.isPending}
               onClick={() => {
-                if (window.confirm(`${row.title} · ¥${formatCny(BigInt(row.price))}\n${t.groupHint}`))
+                const form = handles.current.get(row.id)?.capture();
+                if (form === false || (row.form && !form)) return;
+                if (window.confirm(`${row.title} · ¥${formatCny(BigInt(row.price))}\n${t.groupHint}`)) {
+                  answers.current = form;
                   join.mutate(row);
+                }
               }}
             >
               {row.mine ? t.joinedGroup : row.available ? t.joinGroup : t.closed}

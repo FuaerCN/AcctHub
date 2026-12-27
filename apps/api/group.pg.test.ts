@@ -79,6 +79,34 @@ it('拼团锁定团价，重复参团只扣款一次，最后名额不会超卖�
   expect(await reconcile(db, tenant)).toEqual([]);
 });
 
+it('同团不同买家独立提交，重复参团不覆盖首次答案', async () => {
+  const { input, id, admin, member } = await setup(false, 2);
+  const config = {
+    revision: 0,
+    days: 5,
+    fields: [{ kind: 'text', label: '授权名', required: true, limit: 80, options: [] }],
+  };
+  expect((await admin(`manage/forms/${input.sku}`, config)).status).toBe(200);
+  const a = await member(),
+    b = await member();
+  const path = `groups/${id}/join`;
+  expect(await (await a('groups')).json()).toMatchObject({ items: [{ form: { ...config, revision: 1 } }] });
+  expect(await (await a(path, { expectedCents: '150' })).json()).toEqual({ code: 'STALE' });
+  const cmd = (name: string) => ({ expectedCents: '150', form: { revision: 1, values: [name] } });
+  const first = (await (await a(path, cmd('甲'))).json()) as { id: string };
+  expect(await (await a(path, cmd('乙'))).json()).toEqual({ code: 'REQUEST_CHANGED' });
+  const second = (await (await b(path, cmd('乙'))).json()) as { id: string };
+  expect(await (await a(path, cmd('甲'))).json()).toEqual(first);
+  for (const [order, value] of [
+    [first.id, '甲'],
+    [second.id, '乙'],
+  ]) {
+    expect(await (await admin(`manage/orders/${order}/answers`, { reveal: true })).json()).toMatchObject({
+      items: [{ value }],
+    });
+  }
+});
+
 it('未成团逾期不可补位，并发流团恢复全部余额与库存', async () => {
   const { member, tenant, join, id } = await setup(false, 3);
   const [a, b, c] = await Promise.all([member(), member(), member()]);

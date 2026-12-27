@@ -12,10 +12,11 @@ export const keys = Object.fromEntries(
 const containers = new Set();
 const networks = new Set();
 let built = false;
+let launched = false;
 export function docker(args, env = {}, input) {
   // 内存紧张时停止扩容，清理、查询及已运行服务的停机命令不受限制。
   if (process.env.ACCT_LAB_SERIAL === '1' && ['build', 'create', 'run', 'start'].includes(args[0])) {
-    const deadline = performance.now() + 15000;
+    const deadline = performance.now() + (launched ? 15000 : 90000);
     while (freemem() < 3 * 1024 ** 3) {
       if (performance.now() >= deadline) throw new Error('可用物理内存不足 3 GiB，停止新增实验负载');
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
@@ -63,6 +64,7 @@ export function start(name, net, containerImage, args = [], env = {}, flags = []
   ];
   containers.add(id);
   const result = docker(command, env);
+  launched = true;
   if (extra) {
     docker(['network', 'connect', '--alias', name, extra, id]);
     docker(['start', id]);

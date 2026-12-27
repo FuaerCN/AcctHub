@@ -200,7 +200,22 @@ export default function Supply({
   });
   const refresh = async () => {
     select([]);
-    await client.invalidateQueries();
+    await client.invalidateQueries({
+      predicate: ({ queryKey }) =>
+        [
+          'supply',
+          'supply-orders',
+          'manage',
+          'store',
+          'public',
+          'desk',
+          'notification-watches',
+          'upstream',
+          'pricing',
+          'finance',
+          'groups',
+        ].includes(String(queryKey[0])),
+    });
   };
   const save = useMutation({
     mutationFn: (body: object) =>

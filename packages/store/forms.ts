@@ -1,11 +1,16 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
-import { type FormDefinition, formDefinition, validValue } from '../contracts/forms.ts';
+import { type FormAnswers, type FormDefinition, formDefinition, validValue } from '../contracts/forms.ts';
 import type { BuyCommand } from '../contracts/store.ts';
 import { encrypt, withPlaintext } from '../keys/index.ts';
 import { Conflict } from './conflict.ts';
 import type { Actor } from './index.ts';
 import { activeKeys, cardKeys, formContext, lockCards, secret } from './keyring.ts';
+
+// 仅在已有可见性约束的商品列表中展开，隐藏活动仍须先校验访问口令。
+export const offerForm = sql`(select case when jsonb_array_length(f.fields)>0 then jsonb_build_object(
+ 'revision',f.revision,'days',f.days,'fields',f.fields) end
+ from purchase_forms f where f.tenant=o.tenant and f.sku=o.sku order by f.revision desc limit 1)`;
 
 export async function getForm(db: Db, tenant: string, sku: string, manage = false): Promise<FormDefinition> {
   const [row] =
@@ -21,10 +26,9 @@ export async function setForm(db: Db, { tenant, buyer, role }: Actor, sku: strin
   if (role !== 'admin') throw new Conflict('FORBIDDEN');
   return db.transaction(async (tx) => {
     const [item] = await tx.execute(
-      sql`select restricted from offers where tenant=${tenant} and sku=${sku} for update`
+      sql`select 1 from offers where tenant=${tenant} and sku=${sku} for update`
     );
     if (!item) throw new Conflict('NOT_FOUND');
-    if (item.restricted && input.fields.length) throw new Conflict('INVALID');
     const previous = await getForm(tx, tenant, sku, true);
     if (input.revision !== previous.revision) throw new Conflict('STALE');
     await tx.execute(sql`insert into purchase_forms(tenant,sku,actor,revision,fields,days)
@@ -47,8 +51,34 @@ function read(row: Answer) {
     bytes.toString('utf8')
   );
 }
+// 活动和套餐子单使用独立的内部请求号，按已成交订单定位，禁止重试改写答案。
+export async function replayForms(
+  tx: Db,
+  actor: Actor,
+  orders: string[],
+  input: { form: FormAnswers } | { forms: Record<string, FormAnswers> }
+) {
+  const rows = await tx.execute<{ sku: string; request_id: string }>(
+    sql`select sku,request_id from purchases where tenant=${actor.tenant} and buyer=${actor.buyer} and id in (${sql.join(
+      orders.map((id) => sql`${id}::uuid`),
+      sql`,`
+    )})`
+  );
+  if (!rows.length || rows.length !== orders.length) throw new Conflict('REQUEST_CHANGED');
+  const bySku = 'form' in input ? { [rows[0].sku]: input.form } : input.forms;
+  for (const [sku, form] of Object.entries(bySku)) {
+    const row = rows.find((order) => order.sku === sku);
+    if (!row) throw new Conflict('REQUEST_CHANGED');
+    await captureForm(tx, actor, { sku, requestId: row.request_id, form }, true);
+  }
+}
 // 首次预留和直接购买都在商品锁内捕获，只保存一次。重试可省略答案，不能改写原快照。
-export async function captureForm(tx: Db, actor: Actor, input: BuyCommand, replay: boolean) {
+export async function captureForm(
+  tx: Db,
+  actor: Actor,
+  input: Pick<BuyCommand, 'sku' | 'requestId' | 'form'>,
+  replay: boolean
+) {
   const { tenant, buyer } = actor;
   const { sku, requestId, form } = input;
   if (replay) {
@@ -94,7 +124,7 @@ export async function orderAnswers(db: Db, { tenant, buyer, role }: Actor, order
       select a.tenant,a.buyer,a.sku,a.request_id,a.revision,a.sealed,a.key_version,a.expires_at,f.fields
       from purchases p join purchase_answers a using(tenant,buyer,request_id,sku)
       join purchase_forms f on f.tenant=a.tenant and f.sku=a.sku and f.revision=a.revision
-      where p.tenant=${tenant} and p.id=${orderId} and p.channel='store' and p.state<>'refunded'
+      where p.tenant=${tenant} and p.id=${orderId} and p.state<>'refunded'
         and not exists(select 1 from order_reversals r where r.tenant=p.tenant and r.order_id=p.id)
         and a.expires_at>clock_timestamp() for share of a`);
     if (!row) return null;

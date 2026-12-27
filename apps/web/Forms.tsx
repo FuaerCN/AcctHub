@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import { z } from 'zod';
 import {
   type Field,
@@ -38,12 +38,19 @@ const translations = {
   label: ['字段名称', '欄位名稱', 'Field label', '項目名', '항목 이름'],
   kind: ['字段类型', '欄位類型', 'Field type', '種類', '항목 유형'],
   limit: ['字符上限', '字數上限', 'Character limit', '最大文字数', '최대 글자 수'],
+  shared: [
+    '本次购买的所有件使用这份信息',
+    '本次購買的所有件使用這份資訊',
+    'These details apply to every unit in this purchase',
+    '今回の全商品に同じ情報が適用されます',
+    '이번 구매의 모든 수량에 이 정보가 적용됩니다',
+  ],
   help: [
-    '仅用于普通零售。最多十项，清空并保存可关闭。请勿收集密码、验证码或密钥。',
-    '僅限一般零售。最多十項，清空並儲存可關閉。請勿收集密碼、驗證碼或金鑰。',
-    'Standard retail only. Up to ten fields. Save an empty form to disable. Never request passwords, one-time codes or keys.',
-    '通常販売のみ。最大10項目。すべて削除して保存すると無効になります。パスワードや認証コード、鍵を収集しないでください。',
-    '일반 판매 전용. 최대 10개 항목. 빈 양식을 저장하면 비활성화됩니다. 비밀번호, 인증번호, 키를 요청하지 마세요.',
+    '最多十项，清空并保存可关闭。请勿收集密码、验证码或密钥。',
+    '最多十項，清空並儲存可關閉。請勿收集密碼、驗證碼或金鑰。',
+    'Up to ten fields. Save an empty form to disable. Never request passwords, one-time codes or keys.',
+    '最大10項目。すべて削除して保存すると無効になります。パスワードや認証コード、鍵を収集しないでください。',
+    '최대 10개 항목. 빈 양식을 저장하면 비활성화됩니다. 비밀번호, 인증번호, 키를 요청하지 마세요.',
   ],
   masked: ['查询脱敏信息', '查詢遮罩資訊', 'View masked details', 'マスク表示', '가려진 정보 보기'],
   reveal: [
@@ -73,6 +80,7 @@ function labels(lang: string) {
 type Options = Props & { lang: string };
 export type FormHandle = { capture: () => FormAnswers | undefined | false };
 function Input({ field, name }: { field: Field; name: string }) {
+  const id = useId();
   const { label, required, kind, options, limit } = field;
   const title = required ? `${label} *` : label;
   if (kind === 'radio' || kind === 'multi')
@@ -93,23 +101,23 @@ function Input({ field, name }: { field: Field; name: string }) {
       </fieldset>
     );
   return (
-    <label htmlFor={name}>
+    <label htmlFor={id}>
       {title}
       {kind === 'confirm' ? (
-        <input type="checkbox" id={name} name={name} required={required} value="yes" />
+        <input type="checkbox" id={id} name={name} required={required} value="yes" />
       ) : kind === 'select' ? (
-        <select id={name} name={name} required={required}>
+        <select id={id} name={name} required={required}>
           <option value="">—</option>
           {options.map((v) => (
             <option key={v}>{v}</option>
           ))}
         </select>
       ) : kind === 'note' ? (
-        <textarea id={name} name={name} required={required} autoComplete="off" maxLength={limit} rows={3} />
+        <textarea id={id} name={name} required={required} autoComplete="off" maxLength={limit} rows={3} />
       ) : (
         <input
           type={kind}
-          id={name}
+          id={id}
           name={name}
           required={required}
           autoComplete="off"
@@ -127,9 +135,6 @@ export function PurchaseForm({
   t,
   lang,
 }: Options & { sku: string; ref: Ref<FormHandle> }) {
-  const w = labels(lang);
-  const element = useRef<HTMLFormElement>(null);
-  const [error, setError] = useState('');
   const query = useQuery({
     queryKey: ['purchase-form', sku],
     queryFn: ({ signal }) => api(formDefinition, session, `/forms/${sku}`, { signal }),
@@ -137,11 +142,49 @@ export function PurchaseForm({
     refetchOnWindowFocus: false,
   });
   const config = query.data;
+  const child = useRef<FormHandle>(null);
   useImperativeHandle(
     ref,
     () => ({
       capture() {
-        if (!config || query.isFetching || query.error) return false;
+        return child.current ? child.current.capture() : false;
+      },
+    }),
+    []
+  );
+  if (query.error)
+    return (
+      <p role="alert">
+        {t[issue(query.error)]}
+        <button type="button" onClick={() => query.refetch()}>
+          {t.retry}
+        </button>
+      </p>
+    );
+  if (query.isFetching || !config) return <p>{t.busy}</p>;
+  return <InlineForm ref={child} config={config} t={t} lang={lang} />;
+}
+
+export function InlineForm({
+  config,
+  t,
+  lang,
+  ref,
+  shared = false,
+}: {
+  config: FormDefinition;
+  t: Props['t'];
+  lang: string;
+  ref: Ref<FormHandle>;
+  shared?: boolean;
+}) {
+  const w = labels(lang);
+  const element = useRef<HTMLFormElement>(null);
+  const [error, setError] = useState('');
+  useImperativeHandle(
+    ref,
+    () => ({
+      capture() {
         if (!config.fields.length) return undefined;
         if (!element.current?.reportValidity()) return false;
         const data = new FormData(element.current);
@@ -158,22 +201,13 @@ export function PurchaseForm({
         return { revision: config.revision, values };
       },
     }),
-    [config, query.isFetching, query.error]
+    [config]
   );
-  if (query.error)
-    return (
-      <p role="alert">
-        {t[issue(query.error)]}
-        <button type="button" onClick={() => query.refetch()}>
-          {t.retry}
-        </button>
-      </p>
-    );
-  if (query.isFetching || !config) return <p>{t.busy}</p>;
   if (!config.fields.length) return null;
   return (
     <form ref={element} key={config.revision} onSubmit={(event) => event.preventDefault()} autoComplete="off">
       <strong>{w('title')}</strong>
+      {shared && <small>{w('shared')}</small>}
       <small>
         {w('policy')} {w('days')} {config.days}
       </small>

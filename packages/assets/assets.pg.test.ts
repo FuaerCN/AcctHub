@@ -100,12 +100,32 @@ it('受限角色保留预留时的订阅与设备配额，续费重放和冲正�
   );
   expect(await (await user(path, { action: 'verify', device })).json()).toEqual({ active: false });
   await sql`update offers set instant=true where tenant=${tenant}`;
-  const input = { revision: 2, expectedCents: '500', requestId: randomUUID() };
+  expect(
+    (
+      await owner(`manage/forms/${cmd.sku}`, {
+        revision: 0,
+        days: 3,
+        fields: [{ label: '接收邮箱', kind: 'email', required: true, limit: 80, options: [] }],
+      })
+    ).status
+  ).toBe(200);
+  const input = {
+    revision: 2,
+    expectedCents: '500',
+    requestId: randomUUID(),
+    form: { revision: 1, values: ['delivery@example.org'] },
+  };
+  expect((await user(`assets/${id}/renew`, { ...input, form: undefined })).status).toBe(409);
   const retry = () => user(`assets/${id}/renew`, input);
   const [first, again] = await Promise.all([retry(), retry()]);
   expect(first.status).toBe(200);
   const child = (await first.json()) as { id: string };
   expect(await again.json()).toEqual(child);
+  expect(
+    (await user(`assets/${id}/renew`, { ...input, form: { revision: 1, values: ['changed@example.org'] } }))
+      .status
+  ).toBe(409);
+  expect((await user(`assets/${id}/renew`, { ...input, form: undefined })).status).toBe(200);
   expect(await (await user('store')).json()).toMatchObject({ balance: '4000' });
   const next = await items();
   expect(next).toHaveLength(1);

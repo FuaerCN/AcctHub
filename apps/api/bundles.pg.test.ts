@@ -47,7 +47,7 @@ async function setup() {
   }
   const requestId = randomUUID();
   const buy = (expectedCents = '301') => user(`bundles/${sku}/buy`, { requestId, expectedCents });
-  return { tenant, admin, user, buy, fund, requestId, skus, code };
+  return { tenant, admin, user, buy, fund, requestId, skus, code, sku };
 }
 
 it('套购中途余额不足整笔回滚，并发重试仅扣一次，尾差归属固定且子单独立交付', async () => {
@@ -91,4 +91,44 @@ it('任一子商品下架即隐藏套餐并拒绝成交', async () => {
   expect(await (await user('bundles')).json()).toEqual({ items: [] });
   expect(await (await buy()).json()).toEqual({ code: 'SOLD_OUT' });
   expect(await (await user('store')).json()).toMatchObject({ balance: '301', orders: [] });
+});
+
+it('套餐按商品校验答案，缺少子单整笔回滚，重试按原子单校对', async () => {
+  const { admin, user, tenant, sku, skus, fund, requestId } = await setup();
+  await fund('301');
+  for (const part of skus) {
+    expect(
+      (
+        await admin(`manage/forms/${part}`, {
+          revision: 0,
+          days: 5,
+          fields: [{ label: '授权名', kind: 'text', required: true, limit: 80, options: [] }],
+        })
+      ).status
+    ).toBe(200);
+  }
+  const parts = (
+    (await (await user('bundles')).json()) as {
+      items: { parts: { sku: string; form: { revision: number } }[] }[];
+    }
+  ).items[0].parts;
+  expect(parts.map((p) => p.form.revision)).toEqual([1, 1]);
+  const send = (forms?: object) => user(`bundles/${sku}/buy`, { requestId, expectedCents: '301', forms });
+  const forms = Object.fromEntries(skus.map((key) => [key, { revision: 1, values: [key] }]));
+  expect(await (await send({ [parts[0].sku]: forms[parts[0].sku] })).json()).toEqual({ code: 'STALE' });
+  expect(await client`select sku from purchase_answers where tenant=${tenant}`).toHaveLength(0);
+  expect((await send({ ...forms, [randomUUID()]: forms[skus[0]] })).ok).toBe(false);
+  const result = (await (await send(forms)).json()) as { orders: { id: string; title: string }[] };
+  expect(result.orders).toHaveLength(2);
+  expect(await (await send()).json()).toEqual(result);
+  expect(await (await send(forms)).json()).toEqual(result);
+  expect(await (await send({ ...forms, [skus[0]]: forms[skus[1]] })).json()).toEqual({
+    code: 'REQUEST_CHANGED',
+  });
+  for (const order of result.orders) {
+    const value = order.title === '授权' ? skus[0] : skus[1];
+    expect(await (await admin(`manage/orders/${order.id}/answers`, { reveal: true })).json()).toMatchObject({
+      items: [{ value }],
+    });
+  }
 });

@@ -28,8 +28,10 @@ export function installSupport(app: Hono<{ Variables: { actor: Actor } }>, db: P
       .min(0)
       .max(100000)
       .safeParse(c.req.query('page') ?? 0);
-    if (!page.success) return c.json({ code: 'INVALID' }, 400);
-    return c.json(await threads(db, c.get('actor'), page.data));
+    const orderId = z.uuid().optional().safeParse(c.req.query('orderId'));
+    if (!page.success || !orderId.success || (orderId.data && page.data !== 0))
+      return c.json({ code: 'INVALID' }, 400);
+    return c.json(await threads(db, c.get('actor'), page.data, orderId.data));
   });
   app.post('/api/support', async (c) => {
     const data = command.safeParse(await c.req.json().catch(() => null));

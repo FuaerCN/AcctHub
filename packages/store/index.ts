@@ -43,7 +43,7 @@ export async function buy(
     const ordinary = channel === 'store' && !group && !bundle && !pricing;
     if (
       [channel === 'reseller', group, bundle, pricing].filter(Boolean).length > 1 ||
-      (!ordinary && (input.coupon || input.form)) ||
+      (!ordinary && input.coupon) ||
       (pricing && (pricing.mode === 'pick') !== Boolean(pricing.selection))
     )
       throw new Conflict('INVALID');
@@ -54,7 +54,7 @@ export async function buy(
       sql`select ${fields},instant,channel,bundle_id,coupon from purchases where tenant=${tenant} and buyer=${buyer} and request_id=${input.requestId}`
     );
     if (prior) {
-      if (ordinary && input.form) await captureForm(tx, actor, input, true);
+      if (input.form) await captureForm(tx, actor, input, true);
       if (
         prior.state === 'claimed' &&
         (await tx.execute(sql`select 1 from order_reversals where tenant=${tenant} and order_id=${prior.id}`))
@@ -135,7 +135,7 @@ export async function buy(
     if (sale.price !== input.expectedCents) throw new Conflict('PRICE_CHANGED');
     const total = BigInt(sale.price);
     if (ordinary && !input.renewal && item.instant !== (input.instant ?? false)) throw new Conflict('STALE');
-    if (ordinary) await captureForm(tx, actor, input, Boolean(hold));
+    if (!hold) await captureForm(tx, actor, input, false);
     const [order] =
       await tx.execute<Purchase>(sql`insert into purchases(instant,list_price,price_kind,premium,promo_cents,bundle_id,group_id,channel,tenant,buyer,request_id,sku,kind,title,price,cost,warranty_days,coupon,discount)
  values(${ordinary && !input.renewal && item.instant},${hold && !hold.retail ? null : sale.retail},${hold && !hold.retail ? null : sale.kind},${sale.premium},${promo.toString()},${bundle?.id ?? null},${group?.id ?? null},${channel},${tenant},${buyer},${input.requestId},${input.sku},${item.kind},${item.title},${total.toString()},${item.cost},${item.warranty_days},${input.coupon ?? null},${sale.discount}) returning ${fields}`);

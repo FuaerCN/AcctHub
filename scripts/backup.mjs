@@ -12,7 +12,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream/promises';
+import { confirmInventory, pack, unpack } from './archive-assets.mjs';
 
 const env = process.env;
 function requireValue(ok, message) {
@@ -54,10 +56,47 @@ async function pg(program, args, target) {
   });
   try {
     await Promise.all([exited, dump ? pipeline(proc.stdout, ...target) : pipeline(...target, proc.stdin)]);
-  } catch {
+  } catch (error) {
     proc.kill();
     await exited.catch(() => undefined);
-    throw new Error(`${program} 失败`);
+    throw error;
+  }
+}
+
+// 转储与引用查询共用一个只读快照。受行级策略过滤时必须报错，不能静默漏掉其他分店。
+async function withInventory(run) {
+  const [file, flags] = command('psql', ['-XqAt', '-v', 'ON_ERROR_STOP=1', '-v', 'FETCH_COUNT=256']);
+  const proc = spawn(file, flags, {
+    env: childEnv,
+    stdio: ['pipe', 'pipe', 'inherit'],
+    timeout: 3600000,
+  });
+  const exited = new Promise((resolve) => {
+    proc.once('error', () => resolve(false));
+    proc.once('close', (code) => resolve(code === 0));
+  });
+  proc.stdin.on('error', () => proc.kill());
+  const lines = createInterface({ input: proc.stdout, crlfDelay: Infinity });
+  const rows = lines[Symbol.asyncIterator]();
+  try {
+    proc.stdin.write(
+      'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL row_security=off; SELECT pg_export_snapshot();\n'
+    );
+    const { value: snapshot } = await rows.next();
+    requireValue(/^[A-Fa-f0-9]+-[A-Fa-f0-9]+-\d+$/.test(snapshot), '导出数据库快照失败');
+    async function* references() {
+      proc.stdin.end(`SELECT DISTINCT (tenant::text || digest) COLLATE "C" AS key
+        FROM public.asset_rules WHERE digest IS NOT NULL ORDER BY 1;
+        COMMIT;\n`);
+      for await (const key of rows) yield key;
+      requireValue(await exited, '读取数据库文件引用失败');
+    }
+    return await run(snapshot, references);
+  } finally {
+    lines.close();
+    if (!proc.stdin.writableEnded) proc.stdin.end();
+    if (proc.exitCode === null) proc.kill();
+    await exited;
   }
 }
 function checkFresh() {
@@ -121,7 +160,7 @@ async function run() {
     '令牌或归档密钥无效'
   );
   const uri = `${endpoint.href.replace(/\/$/, '')}/${id}.pg.enc`;
-  const aad = Buffer.from(`accthub:archive:v1:${id}`);
+  const aad = Buffer.from(`accthub:archive:v2:${id}`);
   const headers = { Authorization: `Bearer ${token}`, 'Accept-Encoding': 'identity' };
   const validDate = (value) => Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
   function confirm(headers, until) {
@@ -173,7 +212,18 @@ async function run() {
         cipher = createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv);
       cipher.setAAD(aad);
       writeFileSync(encrypted, iv, { mode: 0o600, flag: 'wx' });
-      await pg('pg_dump', ['--format=custom'], [cipher, createWriteStream(encrypted, { flags: 'a' })]);
+      const stats = { assets: 0 };
+      await withInventory((snapshot, references) =>
+        pg(
+          'pg_dump',
+          ['--format=custom', `--snapshot=${snapshot}`],
+          [
+            (stream) => pack(stream, references, env.ASSET_FILES_DIR, maxBytes - 28, stats),
+            cipher,
+            createWriteStream(encrypted, { flags: 'a' }),
+          ]
+        )
+      );
       appendFileSync(encrypted, cipher.getAuthTag());
       const blob = await openAsBlob(encrypted);
       requireValue(blob.size > 28 && blob.size <= maxBytes, '归档大小超出范围');
@@ -197,7 +247,7 @@ async function run() {
       const confirmed = confirm(upload.headers, until);
       const { body, retainUntil } = await get(confirmed);
       requireValue((await sha(body, blob.size)) === digest, '远端回读不一致');
-      console.log(JSON.stringify({ id, bytes: blob.size, sha256: digest, retainUntil }));
+      console.log(JSON.stringify({ id, bytes: blob.size, ...stats, sha256: digest, retainUntil }));
       return;
     }
     let size = 0;
@@ -233,8 +283,16 @@ async function run() {
       throw new Error('归档认证失败或临时空间不足');
     }
     checkFresh();
-    await pg('pg_restore', ['--exit-on-error', '--single-transaction'], [createReadStream(plain)]);
-    console.log(JSON.stringify({ id, restored: true }));
+    const { pgBytes, assets, inventory } = await unpack(plain, env.ASSET_FILES_DIR);
+    await pg(
+      'pg_restore',
+      ['--exit-on-error', '--single-transaction'],
+      [createReadStream(plain, { end: pgBytes - 1 })]
+    );
+    await withInventory((_snapshot, references) =>
+      confirmInventory(references, inventory, env.ASSET_FILES_DIR)
+    );
+    console.log(JSON.stringify({ id, restored: true, assets }));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

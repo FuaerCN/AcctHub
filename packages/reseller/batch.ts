@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
+import { formAnswers } from '../contracts/forms.ts';
+import { captureForm } from '../store/forms.ts';
 import { type Actor, Conflict } from '../store/index.ts';
 import { place, read } from './index.ts';
 
@@ -11,6 +13,7 @@ export const batchInput = z
     items: z
       .array(
         z.strictObject({
+          form: formAnswers.optional(),
           sku: z.uuid().toLowerCase(),
           quantity: z.int().min(1).max(20),
           expectedCents: z.string().regex(/^[1-9]\d{0,18}$/),
@@ -45,12 +48,27 @@ export async function batchRead(tx: Db, actor: Actor, requestId: string, signatu
 export async function batchPlace(tx: Db, actor: Actor, input: z.infer<typeof batchInput>) {
   const { tenant, buyer } = actor;
   const { requestId } = input;
-  const signature = createHash('sha256').update(JSON.stringify(input.items)).digest('hex');
+  const signature = createHash('sha256')
+    .update(
+      JSON.stringify(
+        input.items.map(({ sku, quantity, expectedCents }) => ({ sku, quantity, expectedCents }))
+      )
+    )
+    .digest('hex');
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify([tenant, buyer, requestId])},0))`
   );
   const prior = await batchRead(tx, actor, requestId, signature);
-  if (prior) return prior;
+  if (prior) {
+    let i = 0;
+    for (const { quantity, ...line } of input.items) {
+      for (let j = 0; j < quantity; j++) {
+        const child = prior.items[i++];
+        if (line.form) await captureForm(tx, actor, { ...line, requestId: child.requestId }, true);
+      }
+    }
+    return prior;
+  }
   if (
     (
       await tx.execute(

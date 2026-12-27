@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
+import { deliver } from '../../packages/assets/files.ts';
 import { inspect } from '../../packages/finance/reconcile.ts';
 import { balance, post } from '../../packages/ledger/index.ts';
 import { addCards, reveal } from '../../packages/store/cards.ts';
 import { buy, finish } from '../../packages/store/index.ts';
 import { rotate, verifyKeyRing } from '../../packages/store/keyring.ts';
+import { sample } from './archive-data.mjs';
 import { publisherForLab } from './publish.mjs';
 
 const sql = postgres(process.env.DATABASE_URL, { connection: { 'accthub.tenant': 'system' }, max: 3 }),
@@ -27,6 +29,11 @@ try {
       await sql`insert into tenants(tenant,slug) values(${tenant},${slug})`;
       await sql`insert into accounts(tenant,buyer,email,password_hash) values(${tenant},${buyer},'member@example.test','-')`;
       await sql`insert into offers(tenant,sku,title,price,cost,available,kind) values(${tenant},${sku},'恢复演练',900,400,2,'card')`;
+      for (const revision of [1, 2, 3]) {
+        const { digest } = sample(slug, Math.min(revision, 2));
+        await sql`insert into asset_rules(tenant,sku,revision,actor,days,devices,guide,filename,digest,downloads,download_days,updates)
+          values(${tenant},${sku},${revision},${buyer},0,0,'','演练.bin',${digest},5,0,true)`;
+      }
       await post(db, tenant, 'seed', 'cash', `wallet:${buyer}`, 2000n);
       await post(db, tenant, 'opening', 'inventory', 'equity', 800n);
       assert.ok(await addCards(db, tenant, sku, [randomUUID(), randomUUID()]));
@@ -50,9 +57,23 @@ try {
     const orders =
       await sql`select id,buyer,sku,request_id,state from purchases where tenant=${tenant} order by id`;
     assert.equal(orders.length, 2);
+    const links = await sql`SELECT r.digest FROM purchases p JOIN asset_rules r ON r.tenant=p.tenant
+      AND r.sku=p.sku AND r.revision=p.asset_revision WHERE p.tenant=${tenant} AND p.state='claimed'`;
+    assert.equal(links[0].digest, sample(slug, 2).digest);
     const paid = orders.find((r) => r.state === 'claimed');
     assert.ok(paid && orders.some((r) => r.state === 'refunded'));
     const actor = { tenant, buyer: paid.buyer };
+    if (!before) {
+      const file = sample(slug, 2),
+        requestId = randomUUID();
+      for (let i = 0; i < 2; i++) {
+        const result = await deliver(db, actor, paid.id, requestId, file.digest);
+        assert.deepEqual(Buffer.from(result.bytes), file.bytes);
+      }
+      const [count] =
+        await sql`select count(*)::int as n from asset_downloads where tenant=${tenant} and order_id=${paid.id}`;
+      assert.equal(count.n, 1);
+    }
     const replay = await buy(db, actor, { requestId: paid.request_id, sku: paid.sku, expectedCents: '900' });
     assert.equal(replay.id, paid.id);
     const content = await reveal(db, tenant, paid.buyer, paid.id);

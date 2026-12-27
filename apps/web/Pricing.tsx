@@ -1,12 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
+import { type FormAnswers, formDefinition } from '../../packages/contracts/forms.ts';
 import { formatCny, parseCny } from '../../packages/money';
+import { type FormHandle, InlineForm } from './Forms';
 import { Amount, amount, Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
 const modes = ['flash', 'bulk', 'secret', 'pick', 'ordinary'] as const;
 const sale = z.object({
+  form: formDefinition.nullable(),
   id: z.uuid(),
   sku: z.uuid(),
   title: z.string(),
@@ -186,6 +189,9 @@ type Input = {
 };
 function Offer({ session, t, lang, row, pass }: Page & { row: Sale; pass?: string }) {
   const client = useQueryClient();
+  const details = useRef<FormHandle>(null);
+  const answers = useRef<FormAnswers | undefined>(undefined);
+  const [sequence, setSequence] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [selection, setSelection] = useState('');
   const [pending, setPending] = useState<Input>();
@@ -205,10 +211,14 @@ function Offer({ session, t, lang, row, pass }: Page & { row: Sale; pass?: strin
         z.object({ orders: z.array(z.uuid()), total: z.string() }),
         session,
         '/pricing/checkout',
-        post(input)
+        post({ ...input, form: answers.current })
       ),
     onSettled: (_, error) => {
-      if (!error || issue(error) !== 'INTERNAL') setPending(undefined);
+      if (!error || issue(error) !== 'INTERNAL') {
+        setPending(undefined);
+        answers.current = undefined;
+      }
+      if (!error) setSequence((n) => n + 1);
       return Promise.all(
         ['orders', 'pricing', 'store'].map((key) => client.invalidateQueries({ queryKey: [key] }))
       );
@@ -227,6 +237,8 @@ function Offer({ session, t, lang, row, pass }: Page & { row: Sale; pass?: strin
         now >= Date.parse(row.ends))) ||
     (row.mode === 'pick' && !row.choices?.includes(selection));
   function submit() {
+    const form = details.current?.capture();
+    if (form === false || (row.form && !form)) return;
     if (!window.confirm(`${row.title} × ${quantity} · ¥${formatCny(total)}\n${t.directNote}`)) return;
     const input = {
       quantity,
@@ -236,6 +248,7 @@ function Offer({ session, t, lang, row, pass }: Page & { row: Sale; pass?: strin
       expectedCents: String(total),
       selection: selection || undefined,
     };
+    answers.current = form;
     setPending(input);
     purchase.mutate(input);
   }
@@ -287,6 +300,18 @@ function Offer({ session, t, lang, row, pass }: Page & { row: Sale; pass?: strin
             ))}
           </select>
         </label>
+      )}
+      {row.form && (
+        <fieldset disabled={locked}>
+          <InlineForm
+            key={sequence}
+            ref={details}
+            config={row.form}
+            t={t}
+            lang={lang}
+            shared={quantity > 1}
+          />
+        </fieldset>
       )}
       <div className="between">
         <b>

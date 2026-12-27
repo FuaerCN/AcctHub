@@ -1,4 +1,13 @@
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  createWriteStream,
+  existsSync,
+  linkSync,
+  openAsBlob,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { serve } from '@hono/node-server';
 
 // 模拟服务只处理本次合成对象。可推进的时钟只存在于本实验进程。
@@ -25,7 +34,7 @@ serve({
     const now = Date.now() + advance * 86400000;
     const ack = (until) => ({ 'X-Archive-Lock': 'immutable', 'X-Archive-Retain-Until': until });
     if (writer && req.method === 'PUT') {
-      const bytes = Buffer.from(await req.arrayBuffer());
+      if (!req.body) return status(400);
       if (existsSync(path) || existsSync(meta)) return status(412);
       const until = req.headers.get('X-Archive-Retain-Until');
       if (
@@ -36,13 +45,21 @@ serve({
         return status(400);
       // 保留截止时间与密文独立落盘，重启后未写完整的对象不能读取或覆盖。
       writeFileSync(meta, until, { flag: 'wx', mode: 0o600 });
-      writeFileSync(path, bytes, { flag: 'wx', mode: 0o600 });
+      const stage = `${path}.part`;
+      try {
+        await pipeline(req.body, createWriteStream(stage, { flags: 'wx', mode: 0o600 }));
+        linkSync(stage, path);
+      } catch {
+        return status(500);
+      } finally {
+        if (existsSync(stage)) unlinkSync(stage);
+      }
       return new Response(null, { status: 201, headers: ack(until) });
     }
     if (!existsSync(meta) || !existsSync(path)) return status(404);
     const until = readFileSync(meta, 'utf8');
     if ((reader || writer) && req.method === 'GET')
-      return new Response(readFileSync(path), {
+      return new Response(await openAsBlob(path), {
         headers: { ...ack(until), 'Content-Type': 'application/octet-stream' },
       });
     if (policy && req.method === 'DELETE') {

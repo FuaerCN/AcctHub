@@ -21,8 +21,8 @@ afterAll(async () => {
   await client.end();
 });
 
-function request(token: string, data?: unknown) {
-  return app.request('/api/support', {
+function request(token: string, data?: unknown, query = '') {
+  return app.request(`/api/support${query}`, {
     method: data ? 'POST' : 'GET',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: data ? JSON.stringify(data) : undefined,
@@ -55,6 +55,12 @@ async function fixture(days: number) {
 it('工单消息按租户与订单归属隔离，并发补发只扣一次，原卡永久隔离', async () => {
   const { tenant, orderId, user, admin } = await fixture(7);
   const other = await fixture(0);
+  const query = `?orderId=${orderId}`;
+  expect(await (await request(user, undefined, query)).json()).toMatchObject([{ id: orderId, own: true }]);
+  expect(await (await request(other.user, undefined, query)).json()).toEqual([]);
+  expect(await (await request(admin, undefined, query)).json()).toEqual([]);
+  expect((await request(user, undefined, `${query}&page=1`)).status).toBe(400);
+  expect((await request(user, undefined, '?orderId=bad')).status).toBe(400);
   const initial = { orderId, revision: 0, action: 'message', body: '无法使用' };
   expect((await request(user, initial)).status).toBe(200);
   expect((await request(other.admin, initial)).status).toBe(404);

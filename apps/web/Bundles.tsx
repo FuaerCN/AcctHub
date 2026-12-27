@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { z } from 'zod';
+import { type FormAnswers, formDefinition } from '../../packages/contracts/forms.ts';
 import { catalog } from '../../packages/contracts/store.ts';
 import { formatCny } from '../../packages/money';
 import type { Person } from './auth';
+import { type FormHandle, InlineForm } from './Forms';
 import { Amount, amount, Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
@@ -83,7 +85,7 @@ type Page = Props & { lang: string };
 const item = z.object({
   sku: z.uuid(),
   title: z.string(),
-  titles: z.array(z.string()),
+  parts: z.array(z.object({ sku: z.uuid(), title: z.string(), form: formDefinition.nullable() })),
   price: z.string(),
   available: z.boolean(),
 });
@@ -186,15 +188,25 @@ export function Bundles({ session, t, admin, lang }: Page & { admin: boolean }) 
     queryKey: ['bundles'],
     queryFn: ({ signal }) => api(z.object({ items: z.array(item) }), session, '/bundles', { signal }),
   });
+  const handles = useRef(new Map<string, FormHandle>());
+  const answers = useRef<Record<string, FormAnswers> | undefined>(undefined);
+  const [sequence, setSequence] = useState(0);
   const buy = useMutation({
     mutationFn: async ({ input, check }: { input: z.infer<typeof request>; check: boolean }) => {
       const { sku, requestId, expectedCents } = input;
       return check
         ? api(receipt, session, `/bundles/receipts/${requestId}`)
-        : api(receipt, session, `/bundles/${sku}/buy`, post({ requestId, expectedCents }));
+        : api(
+            receipt,
+            session,
+            `/bundles/${sku}/buy`,
+            post({ requestId, expectedCents, forms: answers.current })
+          );
     },
     onSettled: (_, error, { check }) => {
       if (!error || (!check && issue(error) !== 'INTERNAL' && issue(error) !== 'UNAUTHORIZED')) {
+        answers.current = undefined;
+        if (!error) setSequence((n) => n + 1);
         sessionStorage.removeItem(key);
         setPending(undefined);
       }
@@ -204,14 +216,22 @@ export function Bundles({ session, t, admin, lang }: Page & { admin: boolean }) 
     },
   });
   function submit(row: z.infer<typeof item>) {
+    const forms: Record<string, FormAnswers> = {};
+    for (const part of row.parts) {
+      if (!part.form) continue;
+      const form = handles.current.get(row.sku + part.sku)?.capture();
+      if (!form) return;
+      forms[part.sku] = form;
+    }
     if (
       !window.confirm(
-        `${row.title} · ¥${formatCny(BigInt(row.price))}\n${row.titles.join(' + ')}\n${w.confirm}`
+        `${row.title} · ¥${formatCny(BigInt(row.price))}\n${row.parts.map((part) => part.title).join(' + ')}\n${w.confirm}`
       )
     )
       return;
     const input = { sku: row.sku, expectedCents: row.price, requestId: crypto.randomUUID() };
     sessionStorage.setItem(key, JSON.stringify(input));
+    answers.current = Object.keys(forms).length ? forms : undefined;
     setPending(input);
     buy.mutate({ input, check: false });
   }
@@ -259,7 +279,28 @@ export function Bundles({ session, t, admin, lang }: Page & { admin: boolean }) 
             <b>
               {row.title} · ¥{formatCny(BigInt(row.price))}
             </b>
-            <small>{row.titles.join(' + ')}</small>
+            <small>{row.parts.map((part) => part.title).join(' + ')}</small>
+            {!admin &&
+              row.available &&
+              row.parts.map(
+                (part) =>
+                  part.form && (
+                    <fieldset key={part.sku} disabled={Boolean(pending) || buy.isPending}>
+                      <legend>{part.title}</legend>
+                      <InlineForm
+                        key={sequence}
+                        ref={(handle) => {
+                          const id = row.sku + part.sku;
+                          if (handle) handles.current.set(id, handle);
+                          else handles.current.delete(id);
+                        }}
+                        t={t}
+                        lang={lang}
+                        config={part.form}
+                      />
+                    </fieldset>
+                  )
+              )}
           </div>
           {!admin && (
             <button

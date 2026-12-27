@@ -1,8 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
+import type { FormAnswers } from '../contracts/forms.ts';
 import { bindAgentTenant } from '../database/scope.ts';
 import { reveal } from '../store/cards.ts';
+import { offerForm } from '../store/forms.ts';
 import { type Actor, buy, Conflict, finish, type Purchase } from '../store/index.ts';
 
 type Db = PostgresJsDatabase;
@@ -42,8 +44,8 @@ export async function withAgent<T>(db: Db, key: string, run: (tx: Db, actor: Act
   });
 }
 export async function products(db: Db, actor: Actor) {
-  return db.execute(sql`SELECT sku,title,kind,resale_price(tenant,${actor.buyer},price,cost)::text as price,available,warranty_days AS "warrantyDays"
- FROM offers WHERE cost<=price and published AND NOT restricted AND tenant=${actor.tenant} ORDER BY title,sku`);
+  return db.execute(sql`SELECT sku,title,kind,resale_price(tenant,${actor.buyer},price,cost)::text as price,available,warranty_days AS "warrantyDays",
+ ${offerForm} as form FROM offers o WHERE cost<=price and published AND NOT restricted AND tenant=${actor.tenant} ORDER BY title,sku`);
 }
 
 async function delivery(tx: Db, actor: Actor, purchase: Purchase, requestId: string) {
@@ -62,7 +64,7 @@ async function delivery(tx: Db, actor: Actor, purchase: Purchase, requestId: str
 export async function place(
   tx: Db,
   actor: Actor,
-  input: { sku: string; expectedCents: string; requestId: string }
+  input: { form?: FormAnswers; sku: string; expectedCents: string; requestId: string }
 ) {
   const order = await buy(tx, actor, input, 'reseller');
   if (

@@ -1,0 +1,36 @@
+#manage-menu {
+  width: min(1080px, 91%);
+  margin: 20px auto 0;
+  scroll-margin-top: 12px;
+}
+#manage-menu nav + nav {
+  margin-top: 12px;
+  padding: 8px;
+  border-radius: 12px;
+  background: white;
+}
+:where(#manage-menu) button,
+.manage-choices button {
+  min-height: 44px;
+}
+.manage-choices {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+}
+.manage-choices button {
+  justify-content: space-between;
+  align-self: stretch;
+  text-align: start;
+  padding: 20px;
+  background: white;
+  color: var(--blue);
+  border: 1px solid #e0e4ec;
+}
+.manage-choices button::after {
+  content: "›";
+  font-size: 1.25rem;
+}
+#manage-view {
+  overflow-wrap: anywhere;
+}

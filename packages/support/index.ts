@@ -17,7 +17,7 @@ export type Action = {
 export class SupportError extends Error {}
 
 // 质保按首次报障时间判定，避免管理员处理延迟损害用户权益。
-export async function threads(db: Db, { tenant, buyer, role, duty }: Principal, page = 0) {
+export async function threads(db: Db, { tenant, buyer, role, duty }: Principal, page = 0, orderId?: string) {
   return db.execute(sql`
  SELECT p.id,p.title,p.kind,(p.price-p.promo_cents)::text as paid, (select cents::text from support_credits where tenant=p.tenant and order_id=p.id) as compensation,p.buyer=${buyer} AS own,
  EXISTS(SELECT 1 FROM order_reversals r WHERE r.tenant=p.tenant AND r.order_id=p.id) AS reversed,
@@ -31,7 +31,7 @@ export async function threads(db: Db, { tenant, buyer, role, duty }: Principal, 
  FROM support_events WHERE tenant=p.tenant AND order_id=p.id
  ORDER BY revision DESC LIMIT 1
  ) e ON true
- WHERE p.tenant=${tenant} AND p.state='claimed'
+ WHERE p.tenant=${tenant} AND p.state='claimed' ${orderId ? sql`and p.id=${orderId}` : sql``}
  AND (p.buyer=${buyer} OR (${role === 'admin' || duty === 'support'} AND e.recent IS NOT NULL))
  ORDER BY e.recent DESC NULLS LAST,p.finished_at DESC,p.id LIMIT 21 OFFSET ${page * 20}`);
 }

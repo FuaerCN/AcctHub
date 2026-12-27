@@ -4,7 +4,13 @@ import ts from 'typescript';
 import { sqlGuard } from './store-guard-sql.mjs';
 
 const rules = {
-  'packages/developer': ['packages/reseller', 'packages/database', 'packages/store', 'packages/support'],
+  'packages/developer': [
+    'packages/contracts',
+    'packages/reseller',
+    'packages/database',
+    'packages/store',
+    'packages/support',
+  ],
   'packages/database': [],
   'packages/keys': [],
   'packages/money': [],
@@ -23,13 +29,13 @@ const rules = {
   ],
   'apps/web': ['packages/fx', 'packages/contracts', 'packages/money'],
   'packages/support': ['packages/ledger', 'packages/finance'],
-  'packages/reseller': ['packages/store', 'packages/database'],
+  'packages/reseller': ['packages/contracts', 'packages/store', 'packages/database'],
   'packages/payments': ['packages/store', 'packages/ledger', 'packages/money'],
-  'packages/group': ['packages/store'],
+  'packages/group': ['packages/contracts', 'packages/store'],
   'packages/upstream': ['packages/money', 'packages/store', 'packages/ledger'],
   'packages/sites': [],
   'packages/alipay': ['packages/store', 'packages/ledger', 'packages/money'],
-  'packages/bundles': ['packages/store', 'packages/money'],
+  'packages/bundles': ['packages/contracts', 'packages/store', 'packages/money'],
   'packages/usdt': ['packages/finance', 'packages/store', 'packages/ledger', 'packages/money'],
   'packages/oidc': ['packages/identity'],
   'packages/locales': [],
@@ -51,9 +57,9 @@ const rules = {
   'packages/mail': ['packages/keys'],
   'packages/referrals': ['packages/money', 'packages/finance', 'packages/store'],
   'packages/epay': ['packages/store', 'packages/ledger', 'packages/money'],
-  'packages/pricing': ['packages/store'],
+  'packages/pricing': ['packages/contracts', 'packages/store'],
   'packages/tiers': ['packages/ledger', 'packages/finance'],
-  'packages/assets': ['packages/store'],
+  'packages/assets': ['packages/contracts', 'packages/store'],
   'apps/api': [
     'packages/developer',
     'packages/assets',

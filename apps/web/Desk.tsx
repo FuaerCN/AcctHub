@@ -5,7 +5,11 @@ import { deskWords } from './DeskWords';
 import { Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
-type Common = Props & { lang: string; duty?: 'operations' | 'finance' | 'audit' };
+type Common = Props & {
+  lang: string;
+  duty?: 'operations' | 'finance' | 'audit';
+  openPage?: (page: 'sites' | 'catalog' | 'operations' | 'trading') => void;
+};
 function manages({ duty }: Common) {
   return !duty || duty === 'operations';
 }
@@ -153,12 +157,13 @@ function Pager({
     </div>
   );
 }
-function Overview({ session, t, lang }: Common) {
+function Overview({ session, t, lang, openPage }: Common) {
   const w = deskWords(lang);
   const { data, error } = useDesk(summary, session, 'summary');
   if (error) return <p role="alert">{t[issue(error)]}</p>;
   if (!data) return <p>{t.busy}</p>;
   const { store, days, week } = data;
+  const destinations = ['sites', 'catalog', 'catalog', null, 'operations', null, 'trading'] as const;
   const ready = [
     store.branded,
     store.catalog,
@@ -189,11 +194,26 @@ function Overview({ session, t, lang }: Common) {
           {w.setup} · {ready.filter(Boolean).length}/{ready.length}
         </summary>
         <ol>
-          {w.steps.map((label, i) => (
-            <li key={label}>
-              {ready[i] ? '✓' : '○'} {i === 1 || i === 2 ? <a href="#offer-form">{label}</a> : label}
-            </li>
-          ))}
+          {w.steps.map((label, i) => {
+            const page = destinations[i];
+            return (
+              <li key={label}>
+                {ready[i] ? '✓' : '○'}{' '}
+                {page && openPage ? (
+                  <button
+                    type="button"
+                    className="plain"
+                    style={{ display: 'inline', marginBlock: 3, padding: '6px 10px', textAlign: 'start' }}
+                    onClick={() => openPage(page)}
+                  >
+                    {label}
+                  </button>
+                ) : (
+                  label
+                )}
+              </li>
+            );
+          })}
         </ol>
       </details>
       <details>
@@ -267,7 +287,10 @@ function Case({ item, selectOrder, ...props }: Panel & { item: z.infer<typeof in
           action: form.get('action'),
         })
       ),
-    onSettled: () => client.invalidateQueries({ queryKey: ['desk'] }),
+    onSettled: () =>
+      client.invalidateQueries({
+        predicate: (q) => q.queryKey[0] === 'desk' && /^(issues|history)\?/.test(String(q.queryKey[1])),
+      }),
   });
   const finance = ['funding', 'finance', 'statement', 'refund', 'payment', 'chain'].includes(item.kind);
   return (
@@ -301,7 +324,7 @@ function Case({ item, selectOrder, ...props }: Panel & { item: z.infer<typeof in
             {w.lookup}
           </button>
         )}
-        {finance && (
+        {finance && !props.duty && (
           <button
             type="button"
             className="plain"
@@ -310,7 +333,7 @@ function Case({ item, selectOrder, ...props }: Panel & { item: z.infer<typeof in
             {w.financeLink}
           </button>
         )}
-        {item.kind === 'support' && (
+        {item.kind === 'support' && !props.duty && (
           <button
             type="button"
             className="plain"
@@ -410,7 +433,10 @@ function Profile({ buyer, session, t, lang, selectOrder }: Panel & { buyer: stri
         `/manage/desk/${path}`,
         post({ tag: form.get('tag'), note: form.get('note'), revision: Number(form.get('revision')) })
       ),
-    onSettled: () => client.invalidateQueries({ queryKey: ['desk'] }),
+    onSettled: () =>
+      client.invalidateQueries({
+        predicate: (q) => q.queryKey[0] === 'desk' && String(q.queryKey[1]).startsWith('customers'),
+      }),
   });
   if (error) return <p role="alert">{t[issue(error)]}</p>;
   if (!data) return <p>{t.busy}</p>;

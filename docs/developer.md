@@ -2,6 +2,8 @@
 
 [文档目录](README.md) · [代理分销](../packages/reseller/README.md) · [商店回调](../packages/hooks/README.md)
 
+正式应用在商品目录读取 `form`，下单按需传 `form` 对象，包含 `revision` 和 `values`，详见[购买表单](forms.md)。沙箱商品不接受购买信息。
+
 代理登录后打开开发者中心，默认创建仅能读取商品目录的沙箱应用。每个代理最多保留 12 个未撤销应用。应用名称用来区分运行环境和用途，请勿填入密钥。
 
 ## 首次联调

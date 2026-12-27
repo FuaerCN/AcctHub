@@ -157,18 +157,26 @@ const schema = z.array(
 type Thread = z.infer<typeof schema>[number];
 type Info = Props & { lang: string; user: Person };
 
-export function Support(props: Info) {
+export function Support(props: Info & { orderId?: string; clear: () => void }) {
+  const { orderId, clear } = props;
   const { session, lang, t } = props;
   const w = labels[lang] ?? labels.en;
   const [page, setPage] = useState(0);
   const list = useQuery({
-    queryKey: ['support', page],
-    queryFn: ({ signal }) => api(schema, session, `/support?page=${page}`, { signal }),
+    queryKey: ['support', page, orderId],
+    queryFn: ({ signal }) =>
+      api(schema, session, orderId ? `/support?orderId=${orderId}` : `/support?page=${page}`, { signal }),
   });
   return (
     <main>
       <h2>{w.title}</h2>
-      <RefundQueue {...props} />
+      {orderId ? (
+        <button type="button" onClick={clear}>
+          {t.clearSearch}
+        </button>
+      ) : (
+        <RefundQueue {...props} />
+      )}
       {list.error ? (
         <p role="alert">{t[issue(list.error)]}</p>
       ) : !list.data ? (
@@ -176,7 +184,9 @@ export function Support(props: Info) {
       ) : list.data.length === 0 ? (
         <p>{w.empty}</p>
       ) : (
-        list.data.slice(0, 20).map((order) => <Conversation {...props} order={order} key={order.id} />)
+        list.data
+          .slice(0, 20)
+          .map((order) => <Conversation {...props} focused={!!orderId} order={order} key={order.id} />)
       )}
       <button type="button" onClick={() => list.refetch()} disabled={list.isFetching}>
         {list.error ? t.retry : t.refresh}
@@ -194,7 +204,14 @@ export function Support(props: Info) {
     </main>
   );
 }
-function Conversation({ session, t, lang, user, order }: Info & { order: Thread }) {
+function Conversation({
+  session,
+  t,
+  lang,
+  user,
+  order,
+  focused,
+}: Info & { order: Thread; focused: boolean }) {
   const w = labels[lang] ?? labels.en;
   const words = service(lang);
   const [category, setCategory] = useState<z.infer<typeof categories>>('other');
@@ -225,6 +242,8 @@ function Conversation({ session, t, lang, user, order }: Info & { order: Thread 
         client.invalidateQueries({ queryKey: ['support'] }),
         client.invalidateQueries({ queryKey: ['refunds'] }),
         client.invalidateQueries({ queryKey: ['store'] }),
+        client.invalidateQueries({ queryKey: ['assets'] }),
+        client.invalidateQueries({ queryKey: ['orders'] }),
       ]);
     },
   });
@@ -241,8 +260,12 @@ function Conversation({ session, t, lang, user, order }: Info & { order: Thread 
           : w.closed;
   return (
     <article>
-      <details>
-        <summary>
+      <details open={focused}>
+        <summary
+          ref={(el) => {
+            if (el && focused && document.activeElement === document.body) el.focus();
+          }}
+        >
           {order.title} · {status} · {order.id.slice(-8)}
         </summary>
         <small>

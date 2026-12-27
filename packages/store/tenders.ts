@@ -3,7 +3,7 @@ import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
 import { holdRefund } from '../finance/refund-routing.ts';
 import { balance, post } from '../ledger/index.ts';
-import { lockRequest } from './checkout.ts';
+import { cancelCheckout, lockRequest } from './checkout.ts';
 import { type Actor, buy, Conflict } from './index.ts';
 
 export const tender = z
@@ -34,11 +34,12 @@ export function preparePayment(db: Db, { tenant, buyer }: Actor, id: string, inp
       cents: string;
     }>(sql`select request_id as "requestId",cents::text from checkout_payments
       where tenant=${tenant} and buyer=${buyer} and checkout_id=${id} and provider=${provider} and method=${method} and cents=${cents}`);
-    if (prior) return prior;
+
     if (provider === 'stripe' && BigInt(cents) < 500n) throw new Conflict('INVALID');
     const due = BigInt(checkout.due);
     if (BigInt(cents) !== due && BigInt(cents) !== due - (await balance(tx, tenant, `wallet:${buyer}`)))
       throw new Conflict('PRICE_CHANGED');
+    if (prior) return prior;
     const [payment] = await tx.execute<{
       requestId: string;
       cents: string;
@@ -112,5 +113,8 @@ export async function receive(
   }
   await tx.execute(sql`update checkout_payments set state=${applied ? 'applied' : 'unallocated'},receipt_id=${id},received_at=clock_timestamp()
     where request_id=${row.request_id} and tenant=${tenant} and buyer=${buyer}`);
-  if (!applied) await holdRefund(tx, tenant, { payment: row.request_id });
+  if (!applied) {
+    if (held) await cancelCheckout(tx, { tenant, buyer }, link.checkout_id);
+    await holdRefund(tx, tenant, { payment: row.request_id });
+  }
 }

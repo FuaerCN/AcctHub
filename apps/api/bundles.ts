@@ -2,6 +2,7 @@ import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { buyBundle, createBundle, listBundles, receipt } from '../../packages/bundles/index.ts';
+import { formAnswers } from '../../packages/contracts/forms.ts';
 import { uuid } from '../../packages/contracts/store.ts';
 import type { Actor } from '../../packages/store/index.ts';
 
@@ -15,7 +16,14 @@ const create = z.strictObject({
     .max(8)
     .refine((items) => new Set(items).size === items.length),
 });
-const checkout = z.strictObject({ requestId: uuid, expectedCents: price });
+const checkout = z.strictObject({
+  forms: z
+    .record(z.uuid(), formAnswers)
+    .refine((rows) => Object.keys(rows).length <= 8)
+    .optional(),
+  requestId: uuid,
+  expectedCents: price,
+});
 
 export function installBundles(app: Hono<{ Variables: { actor: Actor } }>, db: Db) {
   app.get('/api/bundles', async (c) => c.json({ items: await listBundles(db, c.get('actor').tenant) }));
@@ -32,7 +40,9 @@ export function installBundles(app: Hono<{ Variables: { actor: Actor } }>, db: D
     const sku = uuid.safeParse(c.req.param('sku'));
     const input = checkout.safeParse(await c.req.json().catch(() => null));
     if (!sku.success || !input.success) return c.json({ code: 'INVALID' }, 400);
-    return c.json(await buyBundle(db, actor, sku.data, input.data.requestId, input.data.expectedCents));
+    return c.json(
+      await buyBundle(db, actor, sku.data, input.data.requestId, input.data.expectedCents, input.data.forms)
+    );
   });
   app.get('/api/bundles/receipts/:request', async (c) => {
     const request = uuid.safeParse(c.req.param('request'));

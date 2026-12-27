@@ -1,6 +1,7 @@
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
+import { formAnswers } from '../../packages/contracts/forms.ts';
 import { uuid } from '../../packages/contracts/store.ts';
 import { createGroup, joinGroup, listGroups } from '../../packages/group/index.ts';
 import type { Actor } from '../../packages/store/index.ts';
@@ -12,7 +13,7 @@ const create = z.strictObject({
   goal: z.int().min(2).max(50),
   deadline: z.iso.datetime({ offset: true }),
 });
-const join = z.strictObject({ expectedCents: cents });
+const join = z.strictObject({ expectedCents: cents, form: formAnswers.optional() });
 export function installGroup(app: Hono<{ Variables: { actor: Actor } }>, db: Db) {
   app.get('/api/groups', async (c) => c.json({ items: await listGroups(db, c.get('actor')) }));
   app.post('/api/groups', async (c) => {
@@ -28,6 +29,6 @@ export function installGroup(app: Hono<{ Variables: { actor: Actor } }>, db: Db)
     const id = uuid.safeParse(c.req.param('id'));
     const input = join.safeParse(await c.req.json().catch(() => null));
     if (!id.success || !input.success) return c.json({ code: 'INVALID' }, 400);
-    return c.json(await joinGroup(db, actor, id.data, input.data.expectedCents));
+    return c.json(await joinGroup(db, actor, id.data, input.data.expectedCents, input.data.form));
   });
 }

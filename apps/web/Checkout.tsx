@@ -10,6 +10,7 @@ import { type FormHandle, PurchaseForm } from './Forms';
 import { FxPrice } from './Fx';
 import { post, type Text } from './fields';
 import { Group } from './Group';
+import { HoldClock } from './HoldClock';
 import { Card, Redeem } from './manage';
 import { type Action, pendingOrder, snapshot } from './order-intent';
 import { History } from './orders';
@@ -100,6 +101,7 @@ export default function Shop({
   t,
   lang,
   active,
+  onSupport,
 }: {
   email: string;
   slug: string;
@@ -108,9 +110,10 @@ export default function Shop({
   t: Text;
   lang: string;
   active: boolean;
+  onSupport: (id: string) => void;
 }) {
   const pendingKey = JSON.stringify(['accthub.purchase', slug, email]);
-  const { store, action, refresh } = useShop(session, pendingKey);
+  const { store, action, refresh, answers } = useShop(session, pendingKey);
   const site = useStorefront(slug);
   const [cmd, setCmd] = useState<Action | undefined>(() => pendingOrder(pendingKey));
   const held = store.data?.checkout;
@@ -135,7 +138,11 @@ export default function Shop({
     : undefined;
   const resuming = cmd?.kind === 'buy' && cmd.requestId === held?.requestId;
   const reserve = useMutation({
-    mutationFn: (request: Action) => api(checkout, session, '/checkout', post(snapshot(request).body)),
+    mutationFn: (request: Extract<Action, { kind: 'buy' }>) =>
+      api(checkout, session, '/checkout', post(snapshot({ ...request, form: answers.current }).body)),
+    onSettled: () => {
+      answers.current = undefined;
+    },
     onSuccess: async () => {
       await refresh();
       dialog.current?.close();
@@ -150,15 +157,6 @@ export default function Shop({
       api(z.object({ ok: z.literal(true) }), session, `/checkout/${id}/cancel`, post({})),
     onSettled: () => refresh(),
   });
-  const refetch = store.refetch;
-  useEffect(() => {
-    if (!held) return;
-    const timer = setTimeout(
-      () => void refetch(),
-      Math.max(1000, held.expiresAt.getTime() - Date.now() + 500)
-    );
-    return () => clearTimeout(timer);
-  }, [held, refetch]);
   const [latest, setLatest] = useState('');
   const [feedback, setFeedback] = useState('');
   useEffect(() => {
@@ -248,23 +246,25 @@ export default function Shop({
   const target = held
     ? { id: held.requestId, cents: String(full || remainder <= 0n ? heldDue : remainder) }
     : undefined;
+  const otherHold = Boolean(held && !resuming && shortfall > 0n);
   function submit(external = false) {
     if (!cmd || action.isPending || reserve.isPending || needsQuote) return;
-    const answers =
-      cmd.kind === 'buy' && cmd.item.hasForm && !resuming && !unknown ? form.current?.capture() : undefined;
-    if (answers === false) return;
+    const filling = cmd.kind === 'buy' && cmd.item.hasForm && !resuming && !unknown;
+    if (filling && !form.current) return;
+    const values = filling ? form.current?.capture() : undefined;
+    if (values === false) return;
+    answers.current = values;
     const submitted =
       pending ||
       (cmd.kind === 'buy'
         ? {
             ...cmd,
-            form: answers,
             promoCents,
             coupon: coupon.trim().toUpperCase() || undefined,
             expectedCents: due,
           }
         : cmd);
-    if (cmd.kind === 'buy' && (shortfall > 0n || external)) {
+    if (submitted.kind === 'buy' && (shortfall > 0n || external)) {
       setFull(external);
       reserve.mutate(submitted);
       return;
@@ -348,7 +348,7 @@ export default function Shop({
                 </h2>
                 <p>
                   {t.fundNote}{' '}
-                  <time dateTime={held?.expiresAt.toISOString()}>{held?.expiresAt.toLocaleString(lang)}</time>
+                  {held && <HoldClock key={held.requestId} held={held} session={session} lang={lang} t={t} />}
                 </p>
                 {remainder > 0n ? (
                   <strong>
@@ -382,6 +382,14 @@ export default function Shop({
               {t.wallet} · {price(data.balance)}
             </label>
           )}
+          {target && (
+            <p id="payment-split">
+              {t.wallet} · {price(String(heldDue - BigInt(target.cents)))} + {t.onlinePay} ·{' '}
+              {price(target.cents)}
+              <br />
+              {t.routeNote}
+            </p>
+          )}
           <Topup
             key={target ? `${target.id}-${target.cents}` : 'wallet'}
             t={t}
@@ -407,6 +415,7 @@ export default function Shop({
             {t.offers}
           </h2>
           <Assets
+            onSupport={onSupport}
             admin={admin}
             t={t}
             session={session}
@@ -539,8 +548,11 @@ export default function Shop({
       <dialog
         ref={dialog}
         aria-labelledby="confirm"
+        onClose={() => {
+          if (!dialog.current?.open && !pending) setCmd(undefined);
+        }}
         onCancel={(e) => {
-          if (action.isPending) e.preventDefault();
+          if (action.isPending || reserve.isPending) e.preventDefault();
         }}
       >
         {cmd && (
@@ -640,11 +652,32 @@ export default function Shop({
                 )}
                 <b>
                   {t.totalDue} {price(cash)}
-                  {cmd.item.instant && <p>{supplyLabels(lang)('instant')}</p>}
+                  <p>
+                    {supplyLabels(lang)(cmd.item.instant ? 'instant' : 'manual')}
+                    {!!cmd.item.warrantyDays && (
+                      <>
+                        {' '}
+                        · {supplyLabels(lang)('warranty')} {cmd.item.warrantyDays}
+                      </>
+                    )}
+                  </p>
                 </b>
               </>
             ) : (
               <b>
+                {cmd.kind === 'refund' && cmd.item.external && (
+                  <p>
+                    {cmd.item.external.provider.toUpperCase()} · {price(cmd.item.external.cents)} · {t.wallet}{' '}
+                    ·{' '}
+                    {price(
+                      String(
+                        BigInt(cmd.item.price) -
+                          BigInt(cmd.item.promoCents ?? 0) -
+                          BigInt(cmd.item.external.cents)
+                      )
+                    )}
+                  </p>
+                )}
                 {cmd.kind === 'refund' && t.refundWallet}{' '}
                 {price((BigInt(cmd.item.price) - BigInt(cmd.item.promoCents ?? '0')).toString())}{' '}
                 {cmd.item.promoCents && cmd.item.promoCents !== '0' && (
@@ -678,6 +711,17 @@ export default function Shop({
                 {t.fundNote}
               </p>
             )}
+            {otherHold && (
+              <button
+                type="button"
+                onClick={() => {
+                  dialog.current?.close();
+                  document.getElementById('funding')?.scrollIntoView({ block: 'center' });
+                }}
+              >
+                {t.finishHold}
+              </button>
+            )}
             {unknown && <p role="alert">{t.unknown}</p>}
             <div className="buttons">
               <button
@@ -703,6 +747,7 @@ export default function Shop({
                 disabled={
                   action.isPending ||
                   reserve.isPending ||
+                  otherHold ||
                   needsQuote ||
                   (!unknown && cmd.kind === 'buy' && site.data?.paused)
                 }

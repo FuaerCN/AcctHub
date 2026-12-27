@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-
+import { useRef } from 'react';
 import { z } from 'zod';
+import type { FormAnswers } from '../../packages/contracts/forms';
 import { catalog, order } from '../../packages/contracts/store.ts';
 import { type Action, snapshot } from './order-intent';
 
@@ -60,10 +61,11 @@ export async function api<T>(
 export const issue = (error: Error): Issue => errors.find((code) => code === error.message) ?? 'INTERNAL';
 
 export function useShop(session: string, key: string) {
+  // 答案只随当前请求发送，不进入 React Query 的操作记录。
+  const answers = useRef<FormAnswers | undefined>(undefined);
   const client = useQueryClient();
   const store = useQuery<z.infer<typeof catalog>>({
     queryKey: ['store'],
-    refetchInterval: (q) => (q.state.data?.checkout ? 10000 : false),
     queryFn: ({ signal }) => api(catalog, session, '/store', { signal }),
     networkMode: 'always',
     retry: false,
@@ -75,7 +77,7 @@ export function useShop(session: string, key: string) {
       const buy = cmd.kind === 'buy';
       let intent: ReturnType<typeof snapshot>;
       try {
-        intent = snapshot(cmd);
+        intent = snapshot(cmd.kind === 'buy' ? { ...cmd, form: answers.current } : cmd);
       } catch {
         throw new Error('INVALID');
       }
@@ -100,14 +102,17 @@ export function useShop(session: string, key: string) {
         throw error;
       }
     },
-    onSettled: () =>
-      Promise.all([
+    onSettled: () => {
+      answers.current = undefined;
+      return Promise.all([
         client.invalidateQueries({ queryKey: ['store'] }),
         client.invalidateQueries({ queryKey: ['orders'] }),
-      ]),
+      ]);
+    },
   });
   return {
     store,
+    answers,
     action,
     refresh: () =>
       Promise.all([

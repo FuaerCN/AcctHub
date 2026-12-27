@@ -1,10 +1,12 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
+import type { FormAnswers } from '../contracts/forms.ts';
+import { captureForm, offerForm } from '../store/forms.ts';
 import { type Actor, buy, Conflict, finish } from '../store/index.ts';
 
 export function listGroups(db: Db, { tenant, buyer }: Actor) {
   return db.execute(sql`
- select g.id,g.sku,o.title,o.kind,g.goal,g.deadline,g.price::text,g.state,
+ select ${offerForm} as form,g.id,g.sku,o.title,o.kind,g.goal,g.deadline,g.price::text,g.state,
    (select count(*)::int from purchases where tenant=g.tenant and group_id=g.id) as joined,
    exists(select 1 from purchases where tenant=g.tenant and group_id=g.id and buyer=${buyer}) as mine,
    (g.state='open' and g.deadline>statement_timestamp() and g.price<o.price and g.price>=o.cost and o.available>0) as available
@@ -32,7 +34,7 @@ export async function createGroup(
   return row;
 }
 
-export async function joinGroup(db: Db, actor: Actor, id: string, expectedCents: string) {
+export async function joinGroup(db: Db, actor: Actor, id: string, expectedCents: string, form?: FormAnswers) {
   const { tenant, buyer } = actor;
   if (actor.role !== 'agent' && actor.role !== 'member') throw new Conflict('FORBIDDEN');
   return db.transaction(async (tx) => {
@@ -44,12 +46,21 @@ export async function joinGroup(db: Db, actor: Actor, id: string, expectedCents:
     const [prior] = await tx.execute<{ id: string }>(
       sql`select id from purchases where tenant=${tenant} and group_id=${id} and buyer=${buyer}`
     );
-    if (prior) return prior;
+    if (prior) {
+      if (form) await captureForm(tx, actor, { sku: group.sku, requestId: id, form }, true);
+      return prior;
+    }
     if (group.state !== 'open') throw new Conflict('ORDER_FINAL');
-    const { id: order } = await buy(tx, actor, { sku: group.sku, requestId: id, expectedCents }, 'store', {
-      id,
-      price: group.price,
-    });
+    const { id: order } = await buy(
+      tx,
+      actor,
+      { sku: group.sku, requestId: id, form, expectedCents },
+      'store',
+      {
+        id,
+        price: group.price,
+      }
+    );
     // 等待库存或余额锁期间可能跨过截止点，超时回滚整个预占事务。
     const changed = await tx.execute(sql`update group_sales set state=case when
     (select count(*) from purchases where tenant=${tenant} and group_id=${id})=goal then 'formed' else 'open' end

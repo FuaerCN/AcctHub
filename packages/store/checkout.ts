@@ -51,7 +51,8 @@ export async function lockedCheckout(tx: Db, { tenant, buyer }: Actor, input: Bu
 export async function currentCheckout(tx: Db, { tenant, buyer }: Actor) {
   const [row] =
     await tx.execute(sql`select request_id as "requestId",sku,title,kind,list_price::text as retail,discount::text,price::text as "expectedCents",
-    instant,coupon,nullif(promo_cents,0)::text as "promoCents",warranty_days as "warrantyDays",expires_at as "expiresAt"
+    instant,coupon,nullif(promo_cents,0)::text as "promoCents",warranty_days as "warrantyDays",expires_at as "expiresAt",
+    greatest(0,ceil(extract(epoch from expires_at-clock_timestamp())))::int as "secondsLeft"
     from checkouts where tenant=${tenant} and buyer=${buyer} and state='pending' and expires_at>clock_timestamp()`);
   return row ?? null;
 }
@@ -115,6 +116,14 @@ export async function openCheckout(db: Db, actor: Actor, input: BuyCommand) {
     );
     if (open) {
       if (!open.elapsed) throw new Conflict('CONFLICT');
+      // 两位买家在超时后互换商品或优惠券时，统一先锁商品，再按券码排序。
+      if (open.sku !== input.sku || (open.coupon && input.coupon && open.coupon !== input.coupon)) {
+        await tx.execute(sql`select sku from offers where tenant=${tenant}
+          and sku in (${open.sku},${input.sku}) order by sku for update`);
+        if (open.coupon && input.coupon && open.coupon !== input.coupon)
+          await tx.execute(sql`select code from coupons where tenant=${tenant}
+            and code in (${open.coupon},${input.coupon}) order by code for update`);
+      }
       await release(tx, open, 'expired');
     }
     await checkLimit(tx, tenant, 'reserve');

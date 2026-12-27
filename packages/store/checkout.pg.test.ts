@@ -84,6 +84,35 @@ it('超时释放与重复取消均只归还一次，旧请求不能复活', asyn
     await client.end();
   }
 });
+it('两位买家超时后同时交换商品与券，库存及券各占一份', async () => {
+  const { client, db, actor, tenant, input, buyer } = await fixture();
+  try {
+    const other = { tenant, buyer: randomUUID() };
+    const second = { sku: randomUUID(), requestId: randomUUID(), coupon: 'NEXT', expectedCents: '400' };
+    await client`insert into accounts(tenant,buyer,email,password_hash) values(${tenant},${other.buyer},'swap@example.org','-')`;
+    await client`insert into offers(tenant,sku,title,price,cost,available) values(${tenant},${second.sku},'另一商品',500,200,1)`;
+    await client`update offers set available=2 where tenant=${tenant}`;
+    await client`insert into coupons(tenant,code,cents,issued_by,expires_at,quota,remaining) values(${tenant},'NEXT',100,${buyer},now()+interval '1 hour',2,2)`;
+    await client`update coupons set quota=2,remaining=2 where tenant=${tenant}`;
+    await openCheckout(db, actor, input);
+    await openCheckout(db, other, second);
+    await client`update checkouts set expires_at=now()-interval '1 second' where tenant=${tenant}`;
+    await Promise.all([
+      openCheckout(db, actor, { ...second, requestId: randomUUID() }),
+      openCheckout(db, other, { ...input, requestId: randomUUID() }),
+    ]);
+    expect(await client`select available from offers where tenant=${tenant}`).toEqual([
+      { available: 1 },
+      { available: 1 },
+    ]);
+    expect(await client`select remaining from coupons where tenant=${tenant}`).toEqual([
+      { remaining: 1 },
+      { remaining: 1 },
+    ]);
+  } finally {
+    await client.end();
+  }
+});
 it('末件争抢只预留给一位买家，付款与取消互斥', async () => {
   const { client, db, actor, tenant, input, stock } = await fixture();
   try {
@@ -258,6 +287,29 @@ it('余额补差只按原单金额授权，已取消订单的晚到款保留独�
   }
 });
 
+it('补差后余额已花掉，停止收款，归还券和库存，到账只退一次', async () => {
+  const { client, db, actor, tenant, buyer, input, stock } = await fixture();
+  try {
+    await post(db, tenant, 'fund', 'cash', `wallet:${buyer}`, 100n);
+    await openCheckout(db, actor, input);
+    const tender = { provider: 'epay' as const, method: 'wxpay' as const, cents: '300' };
+    const attempt = await preparePayment(db, actor, input.requestId, tender);
+    await post(db, tenant, 'spend', `wallet:${buyer}`, 'cash', 100n);
+    await expect(preparePayment(db, actor, input.requestId, tender)).rejects.toThrow('PRICE_CHANGED');
+    await db.transaction((tx) =>
+      receive(tx, 'epay', { tenant, buyer, id: randomUUID(), request_id: attempt.requestId, cents: '300' })
+    );
+    expect(await currentCheckout(db, actor)).toBeNull();
+    expect(await stock()).toEqual({ available: 1, remaining: 1 });
+    await expect(preparePayment(db, actor, input.requestId, tender)).rejects.toThrow('ORDER_FINAL');
+    expect(await client`select id from purchases where tenant=${tenant}`).toHaveLength(0);
+    expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(0n);
+    for (let i = 0; i < 2; i++) expect(await acceptWalletRefund(db, actor, attempt.requestId)).toBe(true);
+    expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(300n);
+  } finally {
+    await client.end();
+  }
+});
 it('即时交付要求买家确认，预留后商家变更不影响已确认策略', async () => {
   const { client, db, actor, tenant, buyer, input } = await fixture();
   try {

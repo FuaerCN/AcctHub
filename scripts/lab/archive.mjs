@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
+import { sample } from './archive-data.mjs';
 import { createVault } from './custody.mjs';
 import { build, cleanup, docker, image, label, network, ready, secret, start } from './docker.mjs';
 
@@ -33,14 +42,23 @@ async function cluster(name, provider) {
       [],
       false
     );
-  const check = (mode) =>
+  const check = (mode, files) =>
     start(
       `check-${name}`,
       net,
       image,
       ['node', 'scripts/lab/archive-fixture.mjs', mode],
-      { DATABASE_URL: `postgres://accthub_runtime:${runtime}@${name}/postgres`, ...provider.env },
-      provider.flags,
+      {
+        DATABASE_URL: `postgres://accthub_runtime:${runtime}@${name}/postgres`,
+        ...provider.env,
+        ...(files ? { ASSET_FILES_DIR: '/restored' } : {}),
+      },
+      [
+        ...provider.flags,
+        // Linux 挂载保留宿主机的 0700 和 0600 权限，按实际恢复用户回读。
+        ...(files && process.platform === 'linux' ? ['--user', String(process.getuid())] : []),
+        ...(files ? ['-v', `${files}:/restored:ro`] : []),
+      ],
       false
     );
   return { id, migrate, check };
@@ -72,6 +90,26 @@ try {
   const source = await cluster('source', provider);
   source.migrate();
   const before = source.check('seed');
+  const assets = join(dir, 'source-files');
+  const restored = join(dir, 'target-files');
+  const tenants = docker([
+    'exec',
+    source.id,
+    'psql',
+    '-U',
+    'postgres',
+    '-XAtc',
+    "select tenant,slug from tenants where slug like 'archive-%' order by slug",
+  ])
+    .split(/\r?\n/)
+    .map((line) => line.split('|'));
+  assert.equal(tenants.length, 2);
+  const objects = tenants.flatMap(([tenant, slug]) => {
+    assert.match(tenant, /^[a-f0-9-]{36}$/);
+    mkdirSync(join(assets, tenant), { recursive: true });
+    writeFileSync(join(assets, tenant, '0'.repeat(64)), '未发布内容');
+    return [1, 2].map((version) => ({ tenant, ...sample(slug, version) }));
+  });
   const ca = join(dir, 'root.crt');
   for (let i = 0; ; i++) {
     try {
@@ -102,6 +140,7 @@ try {
       PGDATABASE: 'postgres',
       PGUSER: 'postgres',
       BACKUP_PG_CONTAINER: container,
+      ...(args[0] === 'verify' ? {} : { ASSET_FILES_DIR: args[0] === 'push' ? assets : restored }),
     });
     const run = spawnSync(process.execPath, ['--max-old-space-size=128', 'scripts/backup.mjs', ...args], {
       env,
@@ -116,8 +155,16 @@ try {
     return JSON.parse(run.stdout);
   }
   const started = Date.now();
+  cli(source.id, ['push'], /私有文件缺失/);
+  for (const { tenant, digest, bytes } of objects) writeFileSync(join(assets, tenant, digest), bytes);
+  const old = objects[0];
+  const path = join(assets, old.tenant, old.digest);
+  writeFileSync(path, '损坏');
+  cli(source.id, ['push'], /私有文件摘要不一致/);
+  writeFileSync(path, old.bytes);
   const short = cli(source.id, ['push'], undefined, 30);
   const backup = cli(source.id, ['push']);
+  assert.equal(backup.assets, objects.length);
   assert.ok(Date.parse(backup.retainUntil) >= started + 3650 * 86400000);
   const verify = ['verify', backup.id, backup.sha256, backup.retainUntil];
   assert.ok(cli(source.id, verify).verified);
@@ -126,6 +173,7 @@ try {
   console.log('异地归档写入并回读校验通过，字节数', backup.bytes);
   docker(['stop', '-t', '5', source.id]);
   assert.equal(docker(['inspect', '--format', '{{.State.Running}}', source.id]), 'false');
+  rmSync(assets, { recursive: true });
   docker(['restart', '-t', '2', vault]);
   const policyCheck = spawnSync(
     process.execPath,
@@ -169,11 +217,12 @@ try {
       'node',
       '--input-type=module',
       '-e',
-      `import {readFileSync,writeFileSync} from 'node:fs';const path='/tmp/${backup.id}.pg.enc';const data=readFileSync(path);data[13]^=1;writeFileSync(path,data)`,
+      `import {openSync,closeSync,readSync,writeSync} from 'node:fs';const fd=openSync('/tmp/${backup.id}.pg.enc','r+');const b=Buffer.alloc(1);readSync(fd,b,0,1,13);b[0]^=1;writeSync(fd,b,0,1,13);closeSync(fd)`,
     ]);
   flip();
   cli(target.id, verify, /归档摘要不一致/);
   cli(target.id, restore, /归档认证失败/);
+  assert.equal(existsSync(restored), false);
   assert.equal(
     docker([
       'exec',
@@ -188,11 +237,25 @@ try {
   );
   flip();
   assert.ok(cli(target.id, verify).verified);
-  assert.equal(cli(target.id, restore).restored, true);
+  mkdirSync(restored);
+  writeFileSync(join(restored, 'sentinel'), '原始内容');
+  cli(target.id, restore, /文件恢复目标已存在/);
+  assert.equal(readFileSync(join(restored, 'sentinel'), 'utf8'), '原始内容');
+  rmSync(restored, { recursive: true });
+  const result = cli(target.id, restore);
+  assert.equal(result.restored, true);
+  assert.equal(result.assets, objects.length);
+  for (const [tenant] of tenants) assert.equal(readdirSync(join(restored, tenant)).length, 2);
+  for (const { tenant, digest, bytes } of objects)
+    assert.deepEqual(readFileSync(join(restored, tenant, digest)), bytes);
+  console.log('两店私有文件、历史版本、引用去重、缺失损坏拒绝与目录防覆盖通过');
   assert.match(target.migrate(), /新增 0 项/);
-  assert.equal(target.check('verify'), before);
+  assert.equal(target.check('verify', restored), before);
   cli(target.id, restore, /目标库非空/);
-  console.log('损坏拒绝、空库恢复、两店业务对账、解密、原单重放与防覆盖通过，耗时毫秒', Date.now() - started);
+  console.log(
+    '损坏拒绝、空库恢复、两店业务对账、解密、历史订单下载、原单重放与防覆盖通过，耗时毫秒',
+    Date.now() - started
+  );
 } finally {
   try {
     cleanup();

@@ -4,7 +4,7 @@
 
 ## GET /api/reseller/v1/products
 
-返回 `products` 数组。每项包含 `sku`、`title`、`kind`、`price`、`available` 和 `warrantyDays`。价格是人民币整数分字符串。库存为查询时快照，下单事务会再次核对。
+返回 `products` 数组。每项包含 `sku`、`title`、`kind`、`price`、`available`、`warrantyDays` 和 `form`。价格是人民币整数分字符串。库存为查询时快照，下单事务会再次核对。
 
 ## POST /api/reseller/v1/orders
 
@@ -38,5 +38,7 @@
   "items": [{ "sku": "76ab96b2-61ac-445c-a3ae-39d4fa7f524b", "quantity": 2, "expectedCents": "1299" }]
 }
 ```
+
+如果商品 `form` 非空，单笔请求或对应批量明细须附 `form`，含 `revision` 和按定义排列的 `values`，详见[购买表单](../../docs/forms.md)。同一行购买多件共用一份答案，不同收件信息请分别下单。答案不写入重试日志。
 
 批次号须提前保存并独立生成。响应丢失时先查原批次，或使用同一请求号和完全相同的明细重试。变更明细顺序、数量或价格均视为不同请求，不得复用已成功的批次号。

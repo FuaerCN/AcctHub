@@ -64,6 +64,7 @@ export const checkout = product.omit({ price: true }).extend({
   discount: cents,
   coupon: z.string().nullable(),
   expiresAt: z.coerce.date(),
+  secondsLeft: z.number().int().nonnegative(),
   instant: z.boolean(),
   warrantyDays: z.number().int(),
 });

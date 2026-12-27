@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { Notice, type Props, post } from './fields';
@@ -68,9 +68,12 @@ function KeyPanel({ session, t, lang, scope }: Options & { scope: 'card' | 'mfa'
   const [mfa, mail, disabled] = names[lang] ?? names.en;
   const [title, current, left, start, more, help] = labels[lang] ?? labels.en;
   const path = `/manage/${scope}-keys`;
+  const client = useQueryClient();
+  const [opened, setOpened] = useState(false);
   const q = useQuery({
     queryKey: ['rotation', path],
-    queryFn: () => api(state.extend({ available: z.array(z.number()) }), session, path),
+    enabled: opened,
+    queryFn: ({ signal }) => api(state.extend({ available: z.array(z.number()) }), session, path, { signal }),
     retry: false,
   });
   const stop = useRef(false);
@@ -95,15 +98,21 @@ function KeyPanel({ session, t, lang, scope }: Options & { scope: 'card' | 'mfa'
         previous = result.remaining;
       }
     },
-    onSettled: () => q.refetch(),
+    onSettled: () => client.invalidateQueries({ queryKey: ['rotation', path] }),
   });
   const d = q.data;
   return (
-    <details>
+    <details onToggle={(event) => setOpened(event.currentTarget.open)}>
       <summary>{{ card: title, mfa, mail }[scope]}</summary>
+      {q.isPending && <p role="status">{t.busy}</p>}
       <p>{q.data?.version === 0 ? disabled : help}</p>
       {q.error ? (
-        <p role="alert">{t[issue(q.error)]}</p>
+        <p role="alert">
+          {t[issue(q.error)]}
+          <button type="button" disabled={q.isFetching} onClick={() => void q.refetch()}>
+            {t.retry}
+          </button>
+        </p>
       ) : (
         d &&
         d.version > 0 && (

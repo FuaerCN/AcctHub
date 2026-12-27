@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
+import { formAnswers } from '../contracts/forms.ts';
 import { lockRequest } from '../store/checkout.ts';
+import { captureForm } from '../store/forms.ts';
 import { type Actor, buy, Conflict, finish } from '../store/index.ts';
 import { readObject } from './files.ts';
 
@@ -34,6 +36,7 @@ export const rule = z
   );
 export const favorite = z.strictObject({ sku: uuid, enabled: z.boolean() });
 export const renewal = z.strictObject({
+  form: formAnswers.optional(),
   requestId: uuid,
   expectedCents: z.string().regex(/^[1-9]\d{0,18}$/),
   revision: z.int().positive(),
@@ -154,11 +157,12 @@ export async function renew(db: Db, a: Actor, id: string, input: z.infer<typeof 
     const [prior] = await tx.execute<{
       id: string;
       source: string;
+      sku: string;
       price: string;
       revision: number;
       state: string;
     }>(sql`
-      SELECT p.id,n.source,p.price::text,p.asset_revision AS revision,
+      SELECT p.id,p.sku,n.source,p.price::text,p.asset_revision AS revision,
       CASE WHEN x.order_id IS NULL THEN p.state ELSE 'revoked' END AS state FROM purchases p
       LEFT JOIN asset_renewals n ON n.tenant=p.tenant AND n.order_id=p.id
       LEFT JOIN order_reversals x ON x.tenant=p.tenant AND x.order_id=p.id
@@ -166,6 +170,7 @@ export async function renew(db: Db, a: Actor, id: string, input: z.infer<typeof 
     if (prior) {
       if (prior.source !== id || prior.price !== input.expectedCents || prior.revision !== input.revision)
         throw new Conflict('REQUEST_CHANGED');
+      if (input.form) await captureForm(tx, a, { ...input, sku: prior.sku }, true);
       return { id: prior.id, state: prior.state };
     }
     if (
@@ -192,6 +197,7 @@ export async function renew(db: Db, a: Actor, id: string, input: z.infer<typeof 
     // 续费需先绑定原订单，再在同一事务内领取并延长原期限。
     const order = await buy(tx, a, {
       renewal: true,
+      form: input.form,
       sku: source.sku,
       requestId: input.requestId,
       expectedCents: input.expectedCents,

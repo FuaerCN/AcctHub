@@ -1,6 +1,8 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
+import type { FormAnswers } from '../contracts/forms.ts';
+import { offerForm, replayForms } from '../store/forms.ts';
 import { type Actor, buy, Conflict, finish } from '../store/index.ts';
 
 type Premiums = Record<string, { label: string; extra: string }>;
@@ -92,7 +94,7 @@ export async function rules(db: Db, { tenant, buyer, role }: Actor, pass?: strin
       ? sql`true`
       : sql`o.published and r.mode<>'secret'`;
   const rows = await db.execute(sql`
- select r.id,r.sku,r.mode,r.premiums,r.starts,r.ends,r.flash_price::text as "flashPrice",r.tiers,o.title,o.price::text,o.available,
+ select ${offerForm} as form,r.id,r.sku,r.mode,r.premiums,r.starts,r.ends,r.flash_price::text as "flashPrice",r.tiers,o.title,o.price::text,o.available,
  case when r.mode='flash' then r.quota-(select count(*)::int from pricing_sales s where s.tenant=r.tenant and s.rule_id=r.id) end as remaining,
  exists(select 1 from pricing_sales s where s.tenant=r.tenant and s.rule_id=r.id and s.buyer=${buyer}) as bought,
  case when r.mode='pick' then array(select c.id::text from sellable_cards c where c.tenant=o.tenant and c.sku=o.sku
@@ -105,6 +107,7 @@ export async function rules(db: Db, { tenant, buyer, role }: Actor, pass?: strin
 }
 
 type Checkout = {
+  form?: FormAnswers;
   rule: string;
   requestId: string;
   quantity: number;
@@ -135,6 +138,7 @@ export function checkout(db: Db, actor: Actor, input: Checkout) {
         prior.selection !== (input.selection ?? null)
       )
         throw new Conflict('REQUEST_CHANGED');
+      if (input.form) await replayForms(tx, actor, prior.orders.slice(0, 1), { form: input.form });
       return { orders: prior.orders, total: prior.total };
     }
     // 与后台调整一致，先锁商品再复核规则版本。领取结果与限额记录同事务提交。
@@ -188,7 +192,7 @@ export function checkout(db: Db, actor: Actor, input: Checkout) {
       const order = await buy(
         tx,
         actor,
-        { sku: current.sku, requestId: randomUUID(), expectedCents: unit },
+        { sku: current.sku, form: input.form, requestId: randomUUID(), expectedCents: unit },
         'store',
         undefined,
         undefined,

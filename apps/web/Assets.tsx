@@ -1,15 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { z } from 'zod';
+import type { FormAnswers } from '../../packages/contracts/forms';
 import { catalog, type Offer } from '../../packages/contracts/store';
 import { formatCny } from '../../packages/money';
 import { words } from './AssetsText';
+import { type FormHandle, PurchaseForm } from './Forms';
 import { Notice, type Props, post } from './fields';
 import { Card } from './manage';
 import { api, download, issue } from './shop';
 
 type Local = Props & { lang: string };
-type View = Local & { admin: boolean; onBuy: (item: Offer) => void };
+type View = Local & { onSupport: (id: string) => void; admin: boolean; onBuy: (item: Offer) => void };
 const ok = z.object({ ok: z.literal(true) });
 const kind = z.enum(['license', 'card']);
 const states = z.enum(['claimed', 'reserved', 'refunded', 'revoked']);
@@ -343,6 +345,8 @@ const intent = z.object({ requestId: z.uuid(), expectedCents: z.string(), revisi
 function Renewal({ session, t, lang, item, offer }: Local & { item: Asset; offer?: Offer }) {
   const w = words(lang);
   const client = useQueryClient();
+  const [expanded, setExpanded] = useState(false);
+  const form = useRef<FormHandle>(null);
   const storageKey = `accthub.renew.${item.id}`;
   const [pending, setPending] = useState(() => {
     try {
@@ -351,6 +355,7 @@ function Renewal({ session, t, lang, item, offer }: Local & { item: Asset; offer
       return undefined;
     }
   });
+  const answers = useRef<FormAnswers | undefined>(undefined);
   const pay = useMutation({
     mutationFn: async () => {
       const cmd =
@@ -366,9 +371,15 @@ function Renewal({ session, t, lang, item, offer }: Local & { item: Asset; offer
         throw new Error('STORAGE');
       }
       setPending(cmd);
-      return api(z.object({ id: z.uuid(), state: states }), session, `/assets/${item.id}/renew`, post(cmd));
+      return api(
+        z.object({ id: z.uuid(), state: states }),
+        session,
+        `/assets/${item.id}/renew`,
+        post({ ...cmd, form: answers.current })
+      );
     },
     onSettled: async (_, error) => {
+      answers.current = undefined;
       if (!error || !['INTERNAL', 'UNAUTHORIZED', 'RATE_LIMITED', 'STORAGE'].includes(issue(error))) {
         setPending(undefined);
         try {
@@ -386,13 +397,26 @@ function Renewal({ session, t, lang, item, offer }: Local & { item: Asset; offer
   return (
     <>
       {(enabled || pending) && (
-        <details open={pending ? true : undefined}>
+        <details open={!!pending || expanded} onToggle={(e) => setExpanded(e.currentTarget.open)}>
           <summary>
             {w.renew} · {money(pending?.expectedCents ?? offer?.price ?? '0')} · {item.renewDays} {w.days}
           </summary>
           <p>{w.caution}</p>
+          {expanded && !pending && offer?.hasForm && (
+            <PurchaseForm key={offer.sku} ref={form} sku={offer.sku} session={session} t={t} lang={lang} />
+          )}
           {pending && !pay.isPending && <p role="alert">{w.pending}</p>}
-          <button type="button" disabled={pay.isPending} onClick={() => pay.mutate()}>
+          <button
+            type="button"
+            disabled={pay.isPending}
+            onClick={() => {
+              if (!pending && offer?.hasForm && !form.current) return;
+              const answer = !pending && offer?.hasForm ? form.current?.capture() : undefined;
+              if (answer === false) return;
+              answers.current = answer;
+              pay.mutate();
+            }}
+          >
             {pay.isPending ? t.busy : pending ? t.retry : w.confirm}
           </button>
         </details>
@@ -418,7 +442,7 @@ function Renewal({ session, t, lang, item, offer }: Local & { item: Asset; offer
   );
 }
 
-function Library({ session, t, lang, admin, onBuy }: View) {
+function Library({ session, t, lang, admin, onBuy, onSupport }: View) {
   const w = words(lang);
   const [page, setPage] = useState(0);
   const [q, search] = useState('');
@@ -526,6 +550,11 @@ function Library({ session, t, lang, admin, onBuy }: View) {
             <p>
               {w.acquired} {item.acquired.toLocaleString(lang)}
             </p>
+            {item.state !== 'revoked' && (
+              <button type="button" className="plain" onClick={() => onSupport(item.id)}>
+                {t.support}
+              </button>
+            )}
             {item.expiresAt && (
               <p>
                 {t.expires} {item.expiresAt.toLocaleString(lang)}

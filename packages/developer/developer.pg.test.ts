@@ -96,12 +96,33 @@ it('正式应用复用分销交易，限制交付权限，撤销上级密钥立�
   const master = (await (await agent('agent/key', {})).json()) as { id: string };
   const current = await create(false),
     api = client(current.key);
+  expect(
+    (
+      await owner(`manage/forms/${sku}`, {
+        revision: 0,
+        days: 3,
+        fields: [{ label: '接收邮箱', kind: 'email', required: true, limit: 80, options: [] }],
+      })
+    ).status
+  ).toBe(200);
   const item = (await (await api(`products/${sku}`)).json()) as { price: string };
-  const request = { sku, expectedCents: item.price, requestId: randomUUID() };
+  expect(item).toMatchObject({ form: { revision: 1, days: 3 } });
+
+  const request = {
+    sku,
+    expectedCents: item.price,
+    requestId: randomUUID(),
+    form: { revision: 1, values: ['delivery@example.org'] },
+  };
+  expect((await api('orders', { ...request, form: undefined })).status).toBe(409);
   const [one, two] = await Promise.all([api('orders', request), api('orders', request)]);
   expect(one.status).toBe(200);
   const receipt = await one.json();
   expect(receipt).not.toHaveProperty('id');
+  expect(JSON.stringify(receipt)).not.toContain('delivery@example.org');
+  expect(
+    (await api('orders', { ...request, form: { revision: 1, values: ['changed@example.org'] } })).status
+  ).toBe(409);
   expect(await two.json()).toEqual(receipt);
   const path = `orders/${request.requestId}`;
   expect(await (await api(path)).json()).toMatchObject({

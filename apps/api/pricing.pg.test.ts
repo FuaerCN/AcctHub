@@ -135,3 +135,60 @@ it('选号标签和加价绑定可售库存，服务端核价，旧规则无法�
   expect(await (await user('store')).json()).toMatchObject({ balance: '770' });
   expect(await balance(db, tenant, 'sales')).toBe(230n);
 });
+
+it.each(['bulk', 'flash', 'pick', 'secret'] as const)(
+  '活动 %s 绑定表单版本，缺信息回滚，子单可独立核对，重试不能改答案',
+  async (mode) => {
+    const { tenant, sku, user, admin, set, buy } = await setup(
+      mode === 'pick' ? { codes: [randomUUID()] } : { published: mode !== 'secret' }
+    );
+    const rule =
+      mode === 'bulk'
+        ? { mode, tiers: [{ quantity: 2, price: '180' }] }
+        : mode === 'flash'
+          ? {
+              mode,
+              starts: new Date(Date.now() - 60000).toISOString(),
+              ends: new Date(Date.now() + 60000).toISOString(),
+              quota: 1,
+              price: '160',
+            }
+          : { mode };
+    const { id, pass } = (await (await set(rule)).json()) as { id: string; pass?: string };
+    const config = {
+      revision: 0,
+      days: 5,
+      fields: [{ kind: 'text', label: '授权名', required: true, limit: 80, options: [] }],
+    };
+    expect((await admin(`manage/forms/${sku}`, config)).status).toBe(200);
+    if (mode === 'secret') {
+      await db.execute(sql`update offers set published=true where tenant=${tenant} and sku=${sku}`);
+      expect(await (await user('pricing')).json()).toEqual({ items: [] });
+      expect((await user(`forms/${sku}`)).ok).toBe(false);
+    }
+    const listing = (await (await (pass ? user('pricing/unlock', { pass }) : user('pricing'))).json()) as {
+      items: { choices?: string[] }[];
+    };
+    expect(listing).toMatchObject({ items: [{ id, form: { ...config, revision: 1 } }] });
+    const input = {
+      requestId: randomUUID(),
+      pass,
+      quantity: mode === 'bulk' ? 2 : 1,
+      selection: listing.items[0].choices?.[0],
+      expectedCents: mode === 'bulk' ? '360' : mode === 'flash' ? '160' : '200',
+    };
+    expect(await (await buy(id, input)).json()).toEqual({ code: 'STALE' });
+    const form = { revision: 1, values: ['示例甲'] };
+    const result = (await (await buy(id, { ...input, form })).json()) as { orders: string[] };
+    expect(result.orders).toHaveLength(input.quantity);
+    for (const order of result.orders) {
+      expect(await (await admin(`manage/orders/${order}/answers`, { reveal: true })).json()).toMatchObject({
+        items: [{ value: '示例甲' }],
+      });
+    }
+    expect(await (await buy(id, { ...input, form })).json()).toEqual(result);
+    expect(await (await buy(id, { ...input, form: { ...form, values: ['示例乙'] } })).json()).toEqual({
+      code: 'REQUEST_CHANGED',
+    });
+  }
+);

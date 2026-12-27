@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { bindAgentTenant } from '../database/scope.ts';
 import { wallet } from '../reseller/batch.ts';
 import { place, products, read } from '../reseller/index.ts';
+import { captureForm } from '../store/forms.ts';
 import { type Actor, Conflict } from '../store/index.ts';
 import { SupportError, submit } from '../support/index.ts';
 import {
@@ -95,6 +96,7 @@ async function sandbox(tx: Db, a: Application, op: Operation, ref: string | unde
   if (op === 'wallet') return { currency: 'CNY', cents: String(product.available * 100) };
   if (op === 'place') {
     const order = orderInput.parse(body);
+    if (order.form) throw new Conflict('INVALID');
     if (order.sku.toLowerCase() !== sample.sku) throw new Conflict('NOT_FOUND');
     if (order.expectedCents !== sample.price) throw new Conflict('PRICE_CHANGED');
     if (product.available > 0)
@@ -148,6 +150,7 @@ async function live(tx: Db, a: Application, op: Operation, ref: string | undefin
     const result = await place(tx, a, {
       sku: input.sku.toLowerCase(),
       requestId: internal,
+      form: input.form,
       expectedCents: input.expectedCents,
     });
     await tx.execute(sql`INSERT INTO developer_orders(tenant,app_id,request_id,internal_id,order_id)
@@ -187,6 +190,13 @@ async function live(tx: Db, a: Application, op: Operation, ref: string | undefin
   if (!order) return null;
   if (op === 'place') {
     const input = orderInput.parse(body);
+    if (prior && input.form)
+      await captureForm(
+        tx,
+        a,
+        { ...input, sku: input.sku.toLowerCase(), requestId: prior.internal_id },
+        true
+      );
     if (order.sku !== input.sku.toLowerCase() || order.price !== input.expectedCents)
       throw new Conflict('REQUEST_CHANGED');
   }

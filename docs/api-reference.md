@@ -27,7 +27,7 @@
 
 ## 收银台与售后
 
-- `POST /api/checkout` 使用下面的购买命令预留商品，`GET /api/checkout` 恢复，`POST /api/checkout/:id/cancel` 取消。此处 id 为购买请求号。
+- `POST /api/checkout` 使用下面的购买命令预留商品，`GET /api/checkout` 恢复并返回剩余秒数 `secondsLeft`，无有效预留时返回 `null`，`POST /api/checkout/:id/cancel` 取消。此处 id 为购买请求号。
 - `POST /api/checkout/:id/payments` 提交 `provider,cents` 取得渠道请求号，金额为现金应付全额或钱包缺口。易支付还需 `method` 指定 alipay 或 wxpay，USDT 指定 TRC20、ERC20 或 BEP20。继续用返回的请求号与金额调用对应渠道接口，保留原支付方式。
 - `GET /api/refunds` 读取退款队列。买家明确同意改退钱包时调用 `POST /api/refunds/:id/wallet`，id 为队列中的 payment。管理员按 receipt 发起渠道原退。
 - `POST /api/support` 新会话可选 `category`，支持 missing、invalid、description、exchange、refund、other。管理员关闭时可传 `decision` 为 refund 或 credit，后者同时传入分字符串 `creditCents`。两种资金操作都需要 1 至 500 字理由。
@@ -54,10 +54,10 @@
 | GET、POST `/api/topups`、`/api/alipay`、`/api/epay`                                          | GET 读取 `enabled,items`。POST 提交 `requestId,cents`，Stripe 至少 500 分。易支付另传 `channel`，取 `alipay` 或 `wxpay`                                                                                  |
 | POST `/api/topups/:id/check`、`/api/alipay/:id/check`、`/api/epay/:id/check`                 | 使用充值 ID 主动复核。浏览器回跳不代表入账                                                                                                                                                               |
 | GET `/api/usdt`，POST `/api/usdt/{quote,proof,review,recheck,refund}`                        | 非管理员报价传 `requestId,network,whole`，关联收银台时用 `cents` 替代 `whole`。提交凭证传 `id,hash`。管理员复核传 `id,action`，`confirm` 另带 `amount,confirmations,eventIndex,at`，`reject` 带 `reason` |
-| GET、POST `/api/groups`，POST `/api/groups/:id/join`                                         | 管理员以 `sku,price,goal,deadline` 设团。非管理员以 `expectedCents` 参团，按团和买家识别重复加入                                                                                                         |
-| GET、POST `/api/bundles`，POST `/api/bundles/:sku/buy`，GET `/api/bundles/receipts/:request` | 管理员以 `title,price,skus` 建套餐。购买传 `requestId,expectedCents`，回执按请求号查询                                                                                                                   |
-| GET、POST `/api/pricing`，POST `/api/pricing/{unlock,checkout}`                              | 管理员配置 `ordinary,secret,pick,flash,bulk` 规则。解锁传 `pass`。结账传 `rule,requestId,quantity,expectedCents`，按规则带 `pass` 或 `selection`                                                         |
-| GET、POST `/api/support`                                                                     | 查询从 `page=0` 开始。写入 `orderId,revision,action,body`，动作 `message,close,replace`，换卡仅工作人员可操作                                                                                            |
+| GET、POST `/api/groups`，POST `/api/groups/:id/join`                                         | 管理员以 `sku,price,goal,deadline` 设团。非管理员以 `expectedCents` 和按需填写的 `form` 参团，按团和买家识别重复加入                                                                                     |
+| GET、POST `/api/bundles`，POST `/api/bundles/:sku/buy`，GET `/api/bundles/receipts/:request` | 管理员以 `title,price,skus` 建套餐。列表返回 `parts`，含 `sku,title,form`。购买传 `requestId,expectedCents`，按子商品 SKU 提交 `forms`，回执按请求号查询                                                 |
+| GET、POST `/api/pricing`，POST `/api/pricing/{unlock,checkout}`                              | 管理员配置 `ordinary,secret,pick,flash,bulk` 规则。解锁传 `pass`。结账传 `rule,requestId,quantity,expectedCents`，按规则带 `pass` 或 `selection`，表单答案传 `form`                                      |
+| GET、POST `/api/support`                                                                     | 查询从 `page=0` 开始。传 `orderId` 时限第一页，返回对应的可见会话。写入 `orderId,revision,action,body`，动作 `message,close,replace`，换卡仅工作人员可操作                                               |
 | GET、POST `/api/restock-alerts`，GET `/api/seats`，POST `/api/seats/language`                | 到货订阅、席位期限与提醒语言                                                                                                                                                                             |
 
 支付平台通知入口为 `POST /api/webhooks/stripe/:merchant`、`POST /api/webhooks/alipay/:merchant`、`GET /api/webhooks/epay/:merchant`。易支付浏览器回跳为 `GET /api/webhooks/epay/:merchant/return`。这些路径不使用买家令牌。
@@ -66,7 +66,7 @@
 
 - GET `/api/referrals` 查邀请信息，管理员 POST 同路径设置 `bps`。管理员 `POST /api/agents` 以 `email` 授予代理。代理或管理员 `GET /api/branches`，代理 POST 同路径传 `slug,password,confirmed:true` 开店。
 - 代理 `GET /api/agent/key` 读当前密钥状态，POST 同路径签发新密钥，`DELETE /api/agent/key/:id` 撤销。只在签发响应中获取明文。
-- 分销调用使用 `Authorization: Bearer ah_<64位小写十六进制>`。`GET /api/reseller/v1/products` 返回 `products` 数组，包含 `sku,title,kind,price,available,warrantyDays`。按该价格向 `POST /api/reseller/v1/orders` 提交 `sku,requestId,expectedCents`。成功返回 `requestId,order,delivery`，卡密商品的交付字段为敏感内容。`GET /api/reseller/v1/orders/:requestId` 查询原单，已撤销订单交付字段为空。
+- 分销调用使用 `Authorization: Bearer ah_<64位小写十六进制>`。`GET /api/reseller/v1/products` 返回 `products` 数组，包含 `sku,title,kind,price,available,warrantyDays,form`。按该价格向 `POST /api/reseller/v1/orders` 提交 `sku,requestId,expectedCents`，按需附[表单](forms.md) `form`。成功返回 `requestId,order,delivery`，卡密商品的交付字段为敏感内容。`GET /api/reseller/v1/orders/:requestId` 查询原单，已撤销订单交付字段为空。
 - 管理员 `POST /api/upstream/budget` 写入 `cents,version` 设置日额度，`GET /api/upstream`、`GET /api/upstream/products/:source` 查看采购与源目录，`POST /api/upstream` 指定货源，`POST /api/upstream/route` 按规则择源，`POST /api/upstream/:requestId/recover` 只核对原单。参数见[采购接口](../packages/upstream/README.md)。
 
 ## 店铺管理

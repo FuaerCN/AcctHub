@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
+import type { FormAnswers } from '../contracts/forms.ts';
 import { allocate } from '../money/index.ts';
+import { offerForm, replayForms } from '../store/forms.ts';
 import { type Actor, buy, Conflict, finish } from '../store/index.ts';
 
 type Line = { sku: string; cost: string; price: string; available: number };
@@ -51,7 +53,7 @@ export function createBundle(db: Db, actor: Actor, input: { title: string; price
 
 export function listBundles(db: Db, tenant: string) {
   return db.execute(sql`
-  select b.sku,b.title,b.price::text,json_agg(o.title order by o.sku) as titles,
+  select b.sku,b.title,b.price::text,json_agg(json_build_object('sku',o.sku,'title',o.title,'form',${offerForm}) order by o.sku) as parts,
     bool_and(o.available>0) as available
   from bundles b join bundle_items i on i.tenant=b.tenant and i.bundle_sku=b.sku
   join offers o on o.tenant=i.tenant and o.sku=i.sku
@@ -75,7 +77,14 @@ export async function receipt(db: Db, { tenant, buyer }: Actor, request: string)
   return sale ?? null;
 }
 
-export function buyBundle(db: Db, actor: Actor, sku: string, requestId: string, expectedCents: string) {
+export function buyBundle(
+  db: Db,
+  actor: Actor,
+  sku: string,
+  requestId: string,
+  expectedCents: string,
+  forms?: Record<string, FormAnswers>
+) {
   if (actor.role !== 'member' && actor.role !== 'agent') throw new Conflict('FORBIDDEN');
   const { tenant, buyer } = actor;
   return db.transaction(async (tx) => {
@@ -84,6 +93,13 @@ export function buyBundle(db: Db, actor: Actor, sku: string, requestId: string, 
     const prior = await receipt(tx, actor, requestId);
     if (prior) {
       if (prior.sku !== sku || prior.price !== expectedCents) throw new Conflict('REQUEST_CHANGED');
+      if (forms)
+        await replayForms(
+          tx,
+          actor,
+          prior.orders.map((o) => o.id),
+          { forms }
+        );
       return prior;
     }
     const [bundle] = await tx.execute<{ price: string }>(
@@ -99,6 +115,8 @@ export function buyBundle(db: Db, actor: Actor, sku: string, requestId: string, 
       tenant,
       parts.map((item) => item.sku)
     );
+    if (forms && Object.keys(forms).some((key) => !rows.some((row) => row.sku === key)))
+      throw new Conflict('INVALID');
     const prices = split(rows, BigInt(bundle.price));
     const [sale] = await tx.execute<{
       id: string;
@@ -109,7 +127,7 @@ export function buyBundle(db: Db, actor: Actor, sku: string, requestId: string, 
       const order = await buy(
         tx,
         actor,
-        { sku: part.sku, requestId: randomUUID(), expectedCents: part.price },
+        { sku: part.sku, form: forms?.[part.sku], requestId: randomUUID(), expectedCents: part.price },
         'store',
         undefined,
         { id: sale.id, price: part.price }

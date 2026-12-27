@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { formAnswers, formDefinition } from '../contracts/forms.ts';
 
 export const base = '/api/open/v1';
 export const scope = z.enum(['catalog', 'balance', 'purchase', 'order', 'delivery', 'support']);
@@ -15,6 +16,7 @@ export const createInput = z.strictObject({
 const cents = z.string().regex(/^[0-9]{1,19}$/);
 const id = z.uuid();
 export const orderInput = z.strictObject({
+  form: formAnswers.optional(),
   sku: id,
   requestId: id,
   expectedCents: z.string().regex(/^[1-9]\d{0,18}$/),
@@ -24,6 +26,7 @@ export const supportInput = z.strictObject({
   body: z.string().trim().min(1).max(1500),
 });
 const product = z.object({
+  form: formDefinition.nullish(),
   sku: id,
   title: z.string(),
   kind: z.enum(['license', 'card']),

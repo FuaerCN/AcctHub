@@ -12,6 +12,7 @@ import { inspect } from '../packages/finance/reconcile.ts';
 import { processNext } from '../packages/jobs/timeline.ts';
 import { balance } from '../packages/ledger/index.ts';
 import { drainMail } from '../packages/mail/index.ts';
+import { orderAnswers, setForm } from '../packages/store/forms.ts';
 import { configureLimit } from '../packages/store/fulfillment.ts';
 import { fixture } from './store-fixture.ts';
 import { waitForMemory } from './temporary-postgres.ts';
@@ -252,8 +253,8 @@ try {
       await again.click();
       await expect(page.getByRole('dialog')).toContainText('12.90');
       await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
-      await page.click('#nav-support');
-      await page.getByText('发起售后', { exact: false }).first().click();
+      await page.locator('#assets').getByRole('button', { name: '售后', exact: true }).click();
+      await expect(page.locator('article details[open] summary')).toContainText(claimed.slice(-8));
       await page.getByLabel('问题类型').selectOption('description');
       await page.getByLabel('描述问题，请勿发送密码或卡密').fill('说明与版本不符');
       await page.getByRole('button', { name: '发送', exact: true }).click();
@@ -334,13 +335,19 @@ try {
       }
       await page.click('#nav-manage');
       const desk = page.locator('#merchant-desk');
-      await expect(page.locator('#supply')).toContainText('近 30 天上游采购质量');
+
       await desk.locator('#desk-panel').getByRole('button', { name: '订单资金明细', exact: true }).click();
       await desk.locator('[name=order]').fill(claimed);
       await desk.locator('button[type=submit]').click();
       await expect(desk).toContainText('最近 100 条凭证');
       await expect(desk).toContainText('12.90');
       await checkLayout(page, '移动经营工作台');
+      await page.click('#manage-group-products');
+      await page.click('#manage-supply');
+      await expect(page.locator('#supply')).toContainText('近 30 天上游采购质量');
+      await checkLayout(page, '移动供应');
+      await page.click('#manage-group-system');
+      await page.click('#manage-rotation');
       for (const scope of ['卡密', '验证器', '邮件']) {
         const title = page.getByText(`${scope}密钥轮换`, { exact: true });
         const panel = title.locator('..');
@@ -354,6 +361,7 @@ try {
         await panel.getByRole('button', { name: '启用版本 2', exact: true }).click();
         await expect(panel.getByText(/当前版本 · 2/)).toBeVisible();
       }
+      await page.click('#manage-trading');
       await page.getByText('暂停交易', { exact: true }).first().click();
       await page.fill('input[name=reason]', '维护');
       await page.getByRole('button', { name: '暂停交易', exact: true }).click();
@@ -361,9 +369,13 @@ try {
       await page.click('#nav-store');
       await expect(page.getByRole('button', { name: '购买', exact: true })).toBeDisabled();
       await page.click('#nav-manage');
+      await page.click('#manage-group-system');
+      await page.click('#manage-trading');
       await page.fill('input[name=reason]', '维护结束');
       await page.getByRole('button', { name: '恢复交易', exact: true }).click();
       await expect(page.getByText('暂停交易', { exact: true }).first()).toBeVisible();
+      await page.click('#manage-group-products');
+      await page.click('#manage-catalog');
       await page.fill('#voucher-form [name=cents]', '12.90');
       await page.click('#voucher-form button');
       const code = await page.locator('#voucher-code').textContent();
@@ -376,6 +388,15 @@ try {
       ]);
       expect(saved.status()).toBe(200);
       const invitation = await page.locator('input[aria-label="邀请注册"]').inputValue();
+      const [admin] = await db.execute<{ buyer: string; sku: string }>(
+        sql`select buyer,sku from accounts join offers using(tenant) where tenant=${tenant} and role='admin' and title='单人数字授权'`
+      );
+      const owner = { tenant, buyer: admin.buyer, role: 'admin' as const };
+      await setForm(db, owner, admin.sku, {
+        revision: 0,
+        days: 3,
+        fields: [{ label: '接收邮箱', kind: 'email', required: true, limit: 80, options: [] }],
+      });
       await logout();
       await page.goto(invitation);
       await expect(page.locator('#register-mode')).toHaveAttribute('aria-pressed', 'true');
@@ -394,8 +415,15 @@ try {
       expect(registered.status()).toBe(200);
       await expect(page.locator('#nav-store')).toBeVisible({ timeout: 15000 });
       await page.getByRole('button', { name: '购买', exact: true }).click();
+      const contact = page.getByRole('dialog').getByLabel('接收邮箱');
+      await contact.fill('receipt@example.org');
       await page.getByRole('dialog').getByRole('button', { name: '锁定库存并补款' }).click();
       await expect(page.locator('#funding time')).toBeVisible();
+      await expect(page.getByRole('timer')).toHaveText(/^1[45]:[0-5]\d$/);
+      await expect(page.locator('#payment-split')).toContainText('12.90');
+      expect(await page.evaluate(() => JSON.stringify(sessionStorage).includes('receipt@example.org'))).toBe(
+        false
+      );
       await expect.poll(() => pending.size).toBe(0);
       await page.reload();
       await expect(page.locator('#funding')).toContainText('12.90');
@@ -403,9 +431,6 @@ try {
       await page.click('#redeem-form button');
       await expect(page.locator('#redeem-form [role=status]')).toContainText('12.90');
       await expect(page.getByRole('button', { name: '申请退款', exact: true })).toHaveCount(0);
-      const [admin] = await db.execute<{ buyer: string }>(
-        sql`select buyer from accounts where tenant=${tenant} and role='admin'`
-      );
       const policy = { minutes: 60, capacity: 1, version: 0, reviewCents: '1000' };
       expect(await configureLimit(db, { tenant, buyer: admin.buyer }, policy)).toBe(true);
       await page.click('#resume-buy');
@@ -418,6 +443,10 @@ try {
       await page.click('#resume-buy');
       await page.getByRole('dialog').getByRole('button', { name: '购买', exact: true }).click();
       await expect(page.locator('.order').filter({ hasText: '待审核' })).toHaveCount(1);
+      const [placed] = await db.execute<{ id: string }>(
+        sql`select id from purchases where tenant=${tenant} and sku=${admin.sku} and state='reserved'`
+      );
+      expect((await orderAnswers(db, owner, placed.id, true))?.items[0].value).toBe('receipt@example.org');
       await expect(page.getByRole('button', { name: '领取授权', exact: true })).toHaveCount(0);
       await page.getByRole('button', { name: '申请退款', exact: true }).click();
       await page.getByRole('dialog').getByRole('button', { name: '申请退款', exact: true }).click();

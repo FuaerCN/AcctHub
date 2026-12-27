@@ -152,6 +152,9 @@ export default {
   fund: 'Reserve and add funds',
   continueBuy: 'Continue purchase',
   onlinePay: 'Pay online',
+  finishHold: 'Review your existing reservation first',
+  routeNote:
+    'Refunds return wallet funds to your balance. External payments require review. For late blockchain confirmations, check Support.',
   fundNote:
     'Price and stock are reserved for 15 minutes. Payment here completes the purchase. After redeeming a voucher, continue manually. See support for late or extra payments. Do not pay twice.',
   PAUSED:

@@ -1,6 +1,7 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
+import { formAnswers } from '../../packages/contracts/forms.ts';
 import { batchInput, batchPlace, batchRead, wallet } from '../../packages/reseller/batch.ts';
 import {
   currentKey,
@@ -15,6 +16,7 @@ import type { Actor } from '../../packages/store/index.ts';
 
 type App = Hono<{ Variables: { actor: Actor } }>;
 const body = z.strictObject({
+  form: formAnswers.optional(),
   sku: z.uuid().toLowerCase(),
   requestId: z.uuid().toLowerCase(),
   expectedCents: z.string().regex(/^[1-9]\d{0,18}$/),
