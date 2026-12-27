@@ -56,6 +56,12 @@ it('渠道核对去重、日界线、金额与双向缺失，外部不完整日�
     expect(results).toHaveLength(10);
     expect(results[0].issues).toBe(1);
     expect(JSON.stringify(results)).not.toContain(receipt);
+    const rows = Array.from({ length: 10000 }, (_, i) => ({ ...input.rows[0], receipt: `external_${i}` }));
+    expect(await compare(db, { ...input, rows }, buyer)).toBe(10002);
+    const [report] = await recentChecks(db, tenant);
+    expect(report.issues).toBe(10002);
+    expect(report.samples).toHaveLength(20);
+    expect(JSON.stringify(report.samples)).not.toContain('external_');
   } finally {
     vi.unstubAllEnvs();
     await client.end();

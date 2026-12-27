@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
@@ -51,4 +52,32 @@ it('独立巡检记录异常并在恢复后保留历史，不改动资金事实'
   const fixed = await reports(db, tenant, dates);
   expect(fixed.status).toMatchObject({ issues: 0 });
   expect(fixed.alerts).toHaveLength(1);
+});
+
+it('巡检水位并发更新导致快照冲突时，以新事务核对且只记录一次异常', async () => {
+  const tenant = randomUUID();
+  await client`insert into tenants(tenant,slug) values(${tenant},${tenant})`;
+  await client`insert into ledger_balances values (${tenant},'conflict',1)`;
+  let pending: ReturnType<typeof runSentinel> | undefined;
+  try {
+    await client.begin(async (tx) => {
+      const [{ pid }] = await tx`select pg_backend_pid() as pid`;
+      await tx`insert into finance_status values (${tenant},now(),0)`;
+      pending = runSentinel(db);
+      const deadline = Date.now() + 10000;
+      while (Date.now() < deadline) {
+        const [row] =
+          await client`select exists(select from pg_stat_activity where ${pid}::int=any(pg_blocking_pids(pid))) as blocked`;
+        if (row.blocked) return;
+        await delay(20);
+      }
+      throw new Error('未观察到巡检等待水位更新');
+    });
+  } finally {
+    await pending;
+  }
+  const [status] = await client`select issues from finance_status where tenant=${tenant}`;
+  expect(status.issues).toBe(1);
+  const alerts = await client`select issues from finance_alerts where tenant=${tenant}`;
+  expect(alerts).toHaveLength(1);
 });

@@ -45,8 +45,21 @@ export async function localRows(tx: Db, tenant: string, day: string, channel: ke
 export function statementDigest(local: Line[], rows: Line[]) {
   const canonical = (items: Line[]) =>
     items.map((r) => JSON.stringify([r.merchant, r.kind, r.receipt, r.cents])).sort();
-  const hash = digest(JSON.stringify([canonical(local), canonical(rows)]));
-  return hash;
+  // 分侧排序、逐行写入，保留既有摘要的 JSON 字节序。
+  const hash = createHash('sha256');
+  function append(items: Line[]) {
+    hash.update('[');
+    for (const [index, value] of canonical(items).entries()) {
+      if (index) hash.update(',');
+      hash.update(JSON.stringify(value));
+    }
+    hash.update(']');
+  }
+  hash.update('[');
+  append(local);
+  hash.update(',');
+  append(rows);
+  return hash.update(']').digest('hex');
 }
 export async function compare(db: Db, input: z.infer<typeof statement>, actor: string | null) {
   const { day, tenant, channel, rows } = input;
@@ -65,20 +78,25 @@ export async function compare(db: Db, input: z.infer<typeof statement>, actor: s
       );
       if (prior?.actor === null && prior.digest === hash) return;
     }
-    const external = new Map(rows.map((r) => [ref(r), r.cents]));
+    const external = new Map<string, string>();
+    for (const row of rows) external.set(ref(row), row.cents);
+    let count = 0;
     const issues: { code: string; key: string }[] = [];
+    function issue(code: string, key: string) {
+      count++;
+      if (issues.length < 20) issues.push({ code, key: digest(key).slice(0, 16) });
+    }
     for (const row of local) {
       const key = ref(row),
         v = external.get(key);
-      if (v !== row.cents)
-        issues.push({ code: v === undefined ? 'local' : 'amount', key: digest(key).slice(0, 16) });
+      if (v !== row.cents) issue(v === undefined ? 'local' : 'amount', key);
       external.delete(key);
     }
-    for (const key of external.keys()) issues.push({ code: 'external', key: digest(key).slice(0, 16) });
+    for (const key of external.keys()) issue('external', key);
     await tx.execute(
-      sql`insert into statement_checks(tenant,actor,day,channel,digest,local_count,remote_count,issues,samples) values(${tenant},${actor},${day},${channel},${hash},${local.length},${rows.length},${issues.length},${JSON.stringify(issues.slice(0, 20))}::jsonb)`
+      sql`insert into statement_checks(tenant,actor,day,channel,digest,local_count,remote_count,issues,samples) values(${tenant},${actor},${day},${channel},${hash},${local.length},${rows.length},${count},${JSON.stringify(issues)}::jsonb)`
     );
-    return issues.length;
+    return count;
   });
 }
 export function recentChecks(db: Db, tenant: string) {
@@ -88,20 +106,31 @@ export function recentChecks(db: Db, tenant: string) {
 }
 export async function readStatement(body: ReadableStream<Uint8Array> | null) {
   if (!body) throw new Error();
-  const reader = body.getReader(),
-    parts: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    size += chunk.value.length;
-    if (size > 4000000) {
-      await reader.cancel();
-      throw new Error();
+  const reader = body.getReader();
+  const limit = 4_000_000;
+  let bytes = Buffer.alloc(0),
+    size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const end = size + value.length;
+      if (end > limit) {
+        await reader.cancel();
+        throw new RangeError('对账单超过字节上限');
+      }
+      if (end > bytes.length) {
+        const next = Buffer.alloc(Math.min(limit, Math.max(end, 8192, bytes.length * 2)));
+        bytes.copy(next, 0, 0, size);
+        bytes = next;
+      }
+      bytes.set(value, size);
+      size = end;
     }
-    parts.push(chunk.value);
+  } finally {
+    reader.releaseLock();
   }
-  return statement.parse(JSON.parse(Buffer.concat(parts).toString('utf8')));
+  return statement.parse(JSON.parse(bytes.toString('utf8', 0, size)));
 }
 export async function pullStatements(db: Db, request: typeof fetch = fetch) {
   const feeds = z
