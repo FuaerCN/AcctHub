@@ -123,15 +123,29 @@ async function exercise(root: string, url: string) {
     const ids = new Set<string>();
     let claimed = 0;
     const times: number[] = [];
+    const interrupted = new Set<ChildProcess>();
+    let retries = 0;
     async function send(i: number, path: string, body: object, measure = false) {
       const t = performance.now();
-      const r = await fetch(`${nodes[i].origin}/api/${path}`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(20000),
+      const instance = nodes[i];
+      const deliver = (origin: string) =>
+        fetch(`${origin}/api/${path}`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(20000),
+        });
+      // 只重放本次主动中断的实例上的在途操作，其他故障必须显式失败。
+      const read = async (origin: string) => {
+        const response = await deliver(origin);
+        return { response, bodyText: await response.text() };
+      };
+      const { response: r, bodyText } = await read(instance.origin).catch((error) => {
+        if (!measure || !interrupted.has(instance.child) || !(error instanceof TypeError)) throw error;
+        retries++;
+        return read(nodes[1 - i].origin);
       });
-      const data = (await r.json()) as {
+      const data = JSON.parse(bodyText) as {
         id: string;
         state: string;
         code: string;
@@ -190,8 +204,40 @@ async function exercise(root: string, url: string) {
     let running = true;
     const started = performance.now();
     const deadline = started + seconds * 1000;
-    async function hot(i: number) {
+    let sample = 0;
+    const interval = setInterval(() => {
+      const slice = times.slice(sample).sort((a, b) => a - b);
+      sample = times.length;
+      console.log(
+        '压测采样',
+        Math.round((performance.now() - started) / 1000),
+        '秒，累计',
+        sample,
+        '请求，最近一分钟 P95 毫秒',
+        Math.round(slice[Math.floor(slice.length * 0.95)] ?? 0)
+      );
+    }, 60000);
+    let rotations = 0;
+    async function hot(lane: number) {
+      const i = lane % 2;
       while (running && performance.now() < deadline) {
+        if (
+          lane === 0 &&
+          seconds >= 60 &&
+          rotations < 2 &&
+          performance.now() - started >= ((rotations + 1) * seconds * 1000) / 3
+        ) {
+          const n = rotations++;
+          const victim = nodes[n];
+          interrupted.add(victim.child);
+          // 先把后续请求引到存活节点，再同时中断一个接口和一个任务进程。
+          nodes[n] = nodes[1 - n];
+          await Promise.all([kill(victim.child), kill(workers[n])]);
+          workers[n] = start('jobs', url);
+          nodes[n] = await launch(url);
+          assert(await nodes[1 - n].ready());
+          console.log('负载中已替换接口和任务进程', n + 1);
+        }
         const input = cmd();
         const [a, b] = await Promise.all([
           send(i, 'orders', input, true),
@@ -212,16 +258,20 @@ async function exercise(root: string, url: string) {
       }
     }
     try {
-      await Promise.all(Array.from({ length: 6 }, (_, i) => hot(i % 2)));
+      await Promise.all(Array.from({ length: 6 }, (_, i) => hot(i)));
     } finally {
+      clearInterval(interval);
       running = false;
     }
+    assert.equal(rotations, seconds >= 60 ? 2 : 0);
     const elapsed = performance.now() - started;
     times.sort((a, b) => a - b);
     const p = (fraction: number) => Math.round(times[Math.floor((times.length - 1) * fraction)]);
     console.log({
       seconds: Math.round(elapsed / 1000),
       requests: times.length,
+      rotations,
+      retries,
       rps: Math.round((times.length * 1000) / elapsed),
       p50: p(0.5),
       p95: p(0.95),
@@ -237,8 +287,12 @@ async function exercise(root: string, url: string) {
     for (const worker of workers) assert(children.has(worker));
     const [{ n }] = await sql`select count(*)::int n from jobs where generation>1`;
     assert(n >= 1);
+    assert.equal((await sql`select 1 from finance_alerts where tenant=${tenant} limit 1`).length, 0);
     const verify = async (conn: ReturnType<typeof postgres>) => {
       const check = drizzle(conn);
+      const [broken] =
+        await conn`select 1 from purchases p where not exists(select 1 from purchase_timeline t where t.tenant=p.tenant and t.order_id=p.id and t.state=p.state) or not exists(select 1 from purchase_timeline t where t.tenant=p.tenant and t.order_id=p.id and t.state='reserved') limit 1`;
+      assert(!broken, '订单时间线不完整');
       const [s] =
         await conn`select (select count(*)::int from purchases) total,(select count(*)::int from purchases where state='claimed') claimed,(select count(*)::int from purchases where state='refunded') refunded,(select count(*)::int from purchase_timeline) events,(select available from offers) stock`;
       assert.deepEqual(

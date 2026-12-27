@@ -26,7 +26,7 @@ pnpm run check
 
 全量检查含 Biome、TypeScript、模块依赖、五语主词典、单测、站点入口、生产构建、临时库迁移重放、集成测试和[多浏览器回归](docs/browser.md)。只跑浏览器可用 `pnpm run test:e2e`。外部服务使用模拟响应。
 
-独立执行 `pnpm run test:stack` 验证双实例、内网 HTTPS 和密钥热更新。执行 `pnpm run test:resilience 300` 进行五分钟并发交易、中断和冷恢复验证。两项均使用独立临时容器与合成数据，详见[演练说明](docs/review.md)。
+执行 `pnpm run test:stack` 验证双实例、内网 HTTPS 和密钥热更新，`pnpm run test:channels` 验证独立模拟服务，`pnpm run test:failover` 验证网络分区与数据库切换，`pnpm run test:resilience 1200` 进行二十分钟并发交易和冷恢复。各项均使用临时容器与合成数据，详见[隔离实验](scripts/lab/README.md)与[验收报告](docs/review.md)。
 
 - [密钥轮换](docs/keys.md) · [关账](docs/closing.md) · [提现网关](docs/payout.md)
 - [架构与工程边界](docs/architecture.md) · [接口参考](docs/api-reference.md) · [运维与巡检](docs/operations.md)

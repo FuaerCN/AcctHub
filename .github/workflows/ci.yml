@@ -37,3 +37,7 @@ jobs:
         run: pnpm run test:stack
       - name: 中断恢复和并发交易
         run: pnpm run test:resilience 60
+      - name: 独立渠道与跨期结算
+        run: pnpm run test:channels
+      - name: 主备复制、网络分区与切换恢复
+        run: pnpm run test:failover

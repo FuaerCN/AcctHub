@@ -16,6 +16,8 @@
     "start": "node apps/api/main.ts",
     "keys": "node scripts/keys.ts",
     "test:stack": "node scripts/test-stack.mjs",
+    "test:channels": "node scripts/lab/run.mjs",
+    "test:failover": "node scripts/lab/failover.mjs",
     "test:resilience": "node scripts/resilience.ts",
     "jobs": "node apps/jobs/main.ts",
     "db:migrate": "node scripts/pg-migrate.mjs",

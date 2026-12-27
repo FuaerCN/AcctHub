@@ -244,6 +244,15 @@ export async function transfer(source: Provider, intent: Intent, first: boolean)
       })
     : await yun(source, 'orderStatus', { request_no: id });
   if (get(result, 'status') !== 1) return null;
+  // 结果可能只回显交易号。若包含请求号、商品或币种，则不允许覆盖彼此冲突的值。
+  for (const [field, expected] of Object.entries({
+    request_no: id,
+    shared_code: sku,
+    currency_code: 'CNY',
+  })) {
+    const actual = get(result, field);
+    if (actual !== undefined && actual !== expected) return { status: 200, data: null };
+  }
   return {
     status: 200,
     data: {

@@ -14,5 +14,5 @@ export async function fixture(db: PostgresJsDatabase) {
     await post(tx, tenant, 'opening', 'inventory', 'equity', 1500n);
     await post(tx, tenant, 'receipt', 'cash', `wallet:${buyer}`, 5000n);
   });
-  return { tenant, slug, email, password };
+  return { tenant, buyer, slug, email, password };
 }

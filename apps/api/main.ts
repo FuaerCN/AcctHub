@@ -28,7 +28,7 @@ app.get('/readyz', async (c) => {
   c.header('Cache-Control', 'no-store');
   try {
     const [result] = await db.execute(
-      sql`select current_user='accthub_runtime' and has_table_privilege('purchases','SELECT') and not exists(select from unnest(array['tenant','event','debit','credit','cents']) as fields(col)
+      sql`select current_user='accthub_runtime' and not pg_is_in_recovery() and current_setting('transaction_read_only')='off' and has_table_privilege('purchases','SELECT') and not exists(select from unnest(array['tenant','event','debit','credit','cents']) as fields(col)
  where not has_column_privilege('ledger_entries',col,'INSERT')) and not has_column_privilege('ledger_entries','posted_at','INSERT') and not has_table_privilege('ledger_balances','UPDATE') as ready`
     );
     if (result?.ready) return c.json({ ready: true });

@@ -145,13 +145,17 @@ it('多协议合并去重后限制余额和额度，模板按原号恢复，云�
   expect(await estimate()).toMatchObject({ rows: [{ sku, purchasable: 0 }] });
   expect(await (await request(token, '', cmd)).json()).toMatchObject({ state: 'imported' });
   expect(ordered).toBe(1);
-  const buy = () =>
-    request(token, '', { ...cmd, sku: other, requestId: randomUUID(), source: 'yun', remoteSku: 'card-A' });
+  const buy = (product = other) =>
+    request(token, '', { ...cmd, sku: product, requestId: randomUUID(), source: 'yun', remoteSku: 'card-A' });
   expect(await (await buy()).json()).toMatchObject({ state: 'rejected' });
   expect(ordered).toBe(1);
   price = '1.50';
-  expect(await (await buy()).json()).toMatchObject({ state: 'imported' });
-  expect(ordered).toBe(2);
+  // 两笔并发采购收到同一流水，即便交付内容不同，也只能有一笔入库。
+  const responses = await Promise.all([buy(), buy(sku)]);
+  const results = await Promise.all(responses.map((response) => response.json()));
+  expect(results.map((row) => row.state).sort()).toEqual(['imported', 'review']);
+  expect(ordered).toBe(3);
+  expect(await (await request(token, '')).json()).toMatchObject({ budget: { spent: '300', held: '150' } });
   expect(await balance(db, tenant, 'upstream_wallet')).toBe(300n);
   const snapshot = await (await request(token, '')).text();
   for (const value of [deliver, json.key, yun.key]) expect(snapshot).not.toContain(value);

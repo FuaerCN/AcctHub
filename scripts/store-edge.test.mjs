@@ -76,3 +76,23 @@ test('域名或映射不合法时拒绝生成整份配置', () => {
   for (const mapping of ['null', '[]', '{', '{"store.invalid":null}', '{"store.invalid":"BAD"}'])
     assert.throws(() => caddyfile({ ...main, SITE_HOSTS: mapping }));
 });
+
+test('多节点按显式次序选择就绪实例，不为交易请求设置重试', () => {
+  const config = caddyfile({
+    ...main,
+    STORE_API_NODES: '["api-a:3100","10.0.0.2:3100","api-b.internal:8080"]',
+  });
+  assert.match(config, /reverse_proxy api-a:3100 10\.0\.0\.2:3100 api-b\.internal:8080/);
+  assert.match(config, /lb_policy first\s+health_uri \/readyz/);
+  assert.doesNotMatch(config, /lb_retries|lb_try_duration/);
+  for (const nodes of [
+    [],
+    ['api:1', 'api:1'],
+    ['api:65536'],
+    ['https://site:3100'],
+    ['api:0'],
+    [false],
+    ['a..b:99'],
+  ])
+    assert.throws(() => caddyfile({ ...main, STORE_API_NODES: JSON.stringify(nodes) }));
+});

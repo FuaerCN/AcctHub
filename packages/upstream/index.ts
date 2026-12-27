@@ -193,7 +193,11 @@ const receipt = z.object({
     price: z.string(),
     state: z.literal('claimed'),
   }),
-  delivery: z.string().min(1).max(2048),
+  delivery: z
+    .string()
+    .min(1)
+    .max(2048)
+    .refine((s) => s.trim().length > 0 && !s.includes('\0')),
 });
 async function sync(db: Db, tenant: string, intent: Intent, first: boolean) {
   const { requestId, remoteRequest, remoteSku, sku, cents } = intent;
@@ -234,6 +238,14 @@ async function sync(db: Db, tenant: string, intent: Intent, first: boolean) {
       (row.remote_id !== null && row.remote_id !== parsed.data.order.id)
     )
       return update('review');
+    // 两个并发采购可能收到同一个供应商流水。先串行核实归属，避免重复入库或触发唯一键异常。
+    const receiptId = parsed.data.order.id;
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`receipt:${tenant}:${source.id}:${receiptId}`},0))`
+    );
+    const [used] = await tx.execute(sql`select 1 from upstream_orders where tenant=${tenant}
+      and source=${source.id} and remote_id=${receiptId} and request_id<>${requestId}`);
+    if (used) return update('review');
     const item = await tx.execute(
       sql`SELECT 1 FROM offers WHERE tenant=${tenant} AND sku=${sku} AND kind='card' AND cost=${cents} FOR UPDATE`
     );
