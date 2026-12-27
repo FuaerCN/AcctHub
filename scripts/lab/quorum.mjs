@@ -105,6 +105,7 @@ function deploy(storage, first) {
 }
 function connect(node, admin = false, database = 'postgres') {
   const sql = postgres({
+    connection: { 'accthub.tenant': 'system' },
     host: '127.0.0.1',
     port: port(node),
     database,

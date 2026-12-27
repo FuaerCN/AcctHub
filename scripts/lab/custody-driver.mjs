@@ -6,15 +6,15 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { createTenant, issueSession } from '../../packages/identity/index.ts';
-import { decrypt, keyStatus, keysFor, material } from '../../packages/keys/index.ts';
+import { decryptVersion, keyStatus, keyVersions } from '../../packages/keys/index.ts';
 import { notify } from '../../packages/mail/index.ts';
-import { open, status } from '../../packages/store/keyring.ts';
+import { status } from '../../packages/store/keyring.ts';
 import { publisherForLab } from './publish.mjs';
 
 const { LAB_TOKEN, DATABASE_URL } = process.env;
 const { sync, files, token, scopes } = publisherForLab();
 Object.assign(process.env, files, { MAIL_FROM: 'test@example.org', RESEND_API_KEY: 'offline' });
-const sql = postgres(DATABASE_URL),
+const sql = postgres(DATABASE_URL, { connection: { 'accthub.tenant': 'system' } }),
   db = drizzle(sql);
 let app;
 try {
@@ -53,13 +53,15 @@ try {
     const cards =
       await sql`SELECT sku,sealed,key_version FROM stock_cards WHERE tenant=${actor.tenant} ORDER BY id`;
     assert([factor, mail, ...cards].every((r) => r.key_version === version));
-    const key = (k) => material(keysFor(k), version);
-    const card = key('card');
-    assert(cards.every((r, i) => open(card, actor.tenant, r.sku, r.sealed) === codes[i]));
+    assert(
+      cards.every(
+        (r, i) => decryptVersion('card', version, `${actor.tenant}:${r.sku}`, r.sealed) === codes[i]
+      )
+    );
     assert.equal(cards.length, codes.length);
     return [
-      decrypt(key('mfa'), `totp:${actor.tenant}:${actor.buyer}`, factor.sealed),
-      decrypt(key('mail'), `${mail.id}:${actor.tenant}:${actor.buyer}`, mail.sealed),
+      decryptVersion('mfa', version, `totp:${actor.tenant}:${actor.buyer}`, factor.sealed),
+      decryptVersion('mail', version, `${mail.id}:${actor.tenant}:${actor.buyer}`, mail.sealed),
     ];
   }
   const before = await unpack(1);
@@ -96,7 +98,7 @@ try {
   await sync('stage', false);
   await sync('offline', false);
   for (const scope of scopes) {
-    assert.deepEqual([...keysFor(scope).keys()], [2]);
+    assert.deepEqual([...keyVersions(scope)], [2]);
     assert.equal((await call(`manage/${scope}-keys`)).version, 2);
   }
   const after = await unpack(2);

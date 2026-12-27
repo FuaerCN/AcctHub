@@ -1,26 +1,29 @@
 import { createHmac } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
-import { decrypt, encrypt, keysFor } from '../keys/index.ts';
+import { decrypt, encrypt, keysFor, keyVersions, withPlaintext } from '../keys/index.ts';
 import { Conflict } from './conflict.ts';
-export function ring() {
+
+function required<T extends { size: number }>(load: () => T) {
   try {
-    const keys = keysFor('card');
+    const keys = load();
     if (!keys.size) throw new Error();
     return keys;
   } catch {
     throw new Conflict('UNAVAILABLE');
   }
 }
-type Keys = ReturnType<typeof ring>;
+export const ring = () => required(() => keyVersions('card'));
+export const cardKeys = (version?: number) => required(() => keysFor('card', version));
+type Keys = ReturnType<typeof cardKeys>;
 export function secret(keys: Keys, version: number) {
   const key = keys.get(version);
   if (!key) throw new Conflict('UNAVAILABLE');
   return key;
 }
-export const fingerprint = (key: Buffer, tenant: string, code: string) =>
-  createHmac('sha256', key).update(`stock:${tenant}:${code}`).digest('hex');
-export function seal(key: Buffer, tenant: string, sku: string, code: string) {
+export const fingerprint = (key: Buffer, tenant: string, code: string | Buffer) =>
+  createHmac('sha256', key).update(`stock:${tenant}:`).update(code).digest('hex');
+export function seal(key: Buffer, tenant: string, sku: string, code: string | Buffer) {
   return encrypt(key, `${tenant}:${sku}`, code);
 }
 export function open(key: Buffer, tenant: string, sku: string, sealed: string) {
@@ -30,7 +33,7 @@ function keyTag(keys: Keys, v: number) {
   return createHmac('sha256', secret(keys, v)).update('accthub:card-key').digest('hex');
 }
 export async function verifyKeyRing(db: Db) {
-  const keys = ring();
+  using keys = cardKeys();
   const rows = await db.execute<{ v: number; tag: string | null }>(sql`
  with required(v) as (select distinct key_version from stock_cards union select max(version) from card_rotations group by tenant)
  select v,tag from required left join card_key_tags on version=v`);
@@ -40,7 +43,11 @@ export async function verifyKeyRing(db: Db) {
       const [r] = await db.execute<{ tenant: string; sku: string; sealed: string; fingerprint: string }>(
         sql`select tenant,sku,sealed,fingerprint from stock_cards where key_version=${v} limit 1`
       );
-      if (!r || fingerprint(key, r.tenant, open(key, r.tenant, r.sku, r.sealed)) !== r.fingerprint)
+      if (
+        !r ||
+        withPlaintext(key, `${r.tenant}:${r.sku}`, r.sealed, (code) => fingerprint(key, r.tenant, code)) !==
+          r.fingerprint
+      )
         throw new Conflict('UNAVAILABLE');
       await pin(db, keys, v);
     } else if (keyTag(keys, v) !== tag) throw new Conflict('UNAVAILABLE');
@@ -55,7 +62,7 @@ async function pin(db: Db, keys: Keys, v: number) {
 export async function lockCards(db: Db, tenant: string) {
   await db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`cards:${tenant}`},0))`);
 }
-export async function status(db: Db, tenant: string, keys = ring()) {
+export async function status(db: Db, tenant: string, keys: Pick<Keys, 'keys'> = ring()) {
   const [s] = await db.execute<{
     version: number;
     remaining: string;
@@ -63,20 +70,19 @@ export async function status(db: Db, tenant: string, keys = ring()) {
  select version,(select count(*)::text from stock_cards where tenant=${tenant} and key_version<>version) as remaining from current_key`);
   return s;
 }
-export async function activeKeys(db: Db, tenant: string) {
-  const keys = ring();
+export async function activeKeys(db: Db, tenant: string, keys: Keys) {
   const { version } = await status(db, tenant, keys);
   const versions = await db.execute<{ v: number }>(
     sql`select distinct key_version as v from stock_cards where tenant=${tenant} and key_version<>${version} order by v`
   );
   const live = [...versions.map((row) => row.v), version];
   for (const v of live) await pin(db, keys, v);
-  return { keys, live, version };
+  return { live, version };
 }
 export async function rotate(db: Db, tenant: string, buyer: string, expected: number, next: number) {
   return db.transaction(async (tx) => {
     await lockCards(tx, tenant);
-    const keys = ring();
+    using keys = cardKeys();
     const { version, remaining } = await status(tx, tenant, keys);
     if (version !== expected || next < version) throw new Conflict('STALE');
     if (next > version) {
@@ -104,14 +110,15 @@ export async function rotate(db: Db, tenant: string, buyer: string, expected: nu
     if (rows.length) {
       const values = rows.map((row) => {
         const old = secret(keys, row.key_version);
-        const code = open(old, tenant, row.sku, row.sealed);
-        if (fingerprint(old, tenant, code) !== row.fingerprint) throw new Conflict('CONFLICT');
-        return sql`(${row.id}::bigint,${seal(target, tenant, row.sku, code)},${fingerprint(target, tenant, code)})`;
+        return withPlaintext(old, `${tenant}:${row.sku}`, row.sealed, (code) => {
+          if (fingerprint(old, tenant, code) !== row.fingerprint) throw new Conflict('CONFLICT');
+          return sql`(${row.id}::bigint,${seal(target, tenant, row.sku, code)},${fingerprint(target, tenant, code)})`;
+        });
       });
       await tx.execute(
         sql`update stock_cards c set sealed=v.sealed,fingerprint=v.fingerprint,key_version=${next} from (values ${sql.join(values, sql`,`)}) v(id,sealed,fingerprint) where c.tenant=${tenant} and c.id=v.id`
       );
     }
-    return status(tx, tenant, keys);
+    return await status(tx, tenant, keys);
   });
 }

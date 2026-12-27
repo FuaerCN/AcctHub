@@ -311,7 +311,7 @@ try {
     client = postgres(env.DATABASE_URL, {
       max: 1,
       connect_timeout: 5,
-      connection: { statement_timeout: 30000, lock_timeout: 5000 },
+      connection: { 'accthub.tenant': 'system', statement_timeout: 30000, lock_timeout: 5000 },
     });
     await publish(client, candidate, action === 'retire');
     console.log(`Vault 密钥环校验完成，快照版本 ${candidate.manifest.version}`);

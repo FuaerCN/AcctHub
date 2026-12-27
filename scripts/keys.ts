@@ -27,7 +27,7 @@ if (!command.success || !process.env.DATABASE_URL) {
 const client = postgres(process.env.DATABASE_URL, {
   max: 1,
   connect_timeout: 5,
-  connection: { statement_timeout: 30000 },
+  connection: { 'accthub.tenant': 'system', statement_timeout: 30000 },
 });
 const db = drizzle(client);
 try {

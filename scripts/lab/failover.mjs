@@ -21,7 +21,12 @@ const endpoint = (host) => `postgres://accthub_runtime:${runtime}@${host}/postgr
 const clients = [];
 const nodes = new Set();
 const connect = (url) => {
-  const sql = postgres(url, { connect_timeout: 4, max: 3, onnotice: () => undefined });
+  const sql = postgres(url, {
+    connection: { 'accthub.tenant': 'system' },
+    connect_timeout: 4,
+    max: 3,
+    onnotice: () => undefined,
+  });
   clients.push(sql);
   return sql;
 };

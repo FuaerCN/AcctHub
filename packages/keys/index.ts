@@ -5,12 +5,26 @@ import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
 
 export type Scope = 'mfa' | 'mail';
-type Keys = Map<number, Buffer>;
+type Domain = Scope | 'card';
+type Versions = Pick<Set<number>, 'keys' | 'has' | 'size'>;
+class Keys extends Map<number, Buffer> {
+  [Symbol.dispose]() {
+    for (const bytes of this.values()) bytes.fill(0);
+    this.clear();
+  }
+}
+function readSourceFile(path: string) {
+  const bytes = readFileSync(path);
+  try {
+    return bytes.toString('utf8');
+  } finally {
+    bytes.fill(0);
+  }
+}
 export class KeyFailure extends Error {}
-export function keysFor(scope: Scope | 'card') {
+function scan(scope: Domain, visit: (v: number, hex: string) => void) {
   try {
     const seen = new Set<string>();
-    const keys: Keys = new Map();
     for (const name of ['card', 'mfa', 'mail'] as const) {
       const prefix = `STORE_${name.toUpperCase()}_KEYS`;
       const path = process.env[`${prefix}_FILE`],
@@ -19,17 +33,37 @@ export function keysFor(scope: Scope | 'card') {
       if (path && value) throw new Error();
       const entries = z
         .record(z.string().regex(/^[1-9]\d{0,8}$/), z.string().regex(/^[0-9a-f]{64}$/i))
-        .parse(JSON.parse(path ? readFileSync(path, 'utf8') : (value ?? '')));
+        .parse(JSON.parse(path ? readSourceFile(path) : (value ?? '')));
       if (!Object.keys(entries).length) throw new Error();
       for (const [v, hex] of Object.entries(entries)) {
         if (seen.has(hex.toLowerCase())) throw new Error();
         seen.add(hex.toLowerCase());
-        if (scope === name) keys.set(Number(v), Buffer.from(hex, 'hex'));
+        if (scope === name) visit(Number(v), hex);
       }
     }
-    return keys;
   } catch {
     throw new KeyFailure('UNAVAILABLE');
+  }
+}
+export function keyVersions(scope: Domain) {
+  const versions = new Set<number>();
+  scan(scope, (v) => versions.add(v));
+  return versions;
+}
+// 返回值必须由调用方以 using 持有。配置后半段失败时尚未交付所有权，在这里清理。
+export function keysFor(scope: Domain, only?: number) {
+  const keys = new Keys();
+  try {
+    scan(scope, (v, hex) => {
+      if (only !== undefined && only !== v) return;
+      const bytes = Buffer.alloc(32);
+      keys.set(v, bytes);
+      bytes.write(hex, 'hex');
+    });
+    return keys;
+  } catch (error) {
+    keys[Symbol.dispose]();
+    throw error;
   }
 }
 export function material(keys: Keys, version: number) {
@@ -37,23 +71,42 @@ export function material(keys: Keys, version: number) {
   if (!value) throw new KeyFailure('UNAVAILABLE');
   return value;
 }
-export function encrypt(key: Buffer, aad: string, plaintext: string) {
+export function encrypt(key: Buffer, aad: string, plaintext: string | Buffer) {
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
   cipher.setAAD(Buffer.from(aad));
-  return Buffer.concat([iv, cipher.update(plaintext, 'utf8'), cipher.final(), cipher.getAuthTag()]).toString(
+  return Buffer.concat([iv, cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]).toString(
     'base64'
   );
 }
+export function decryptVersion(scope: Domain, version: number, aad: string, sealed: string) {
+  using keys = keysFor(scope, version);
+  return decrypt(material(keys, version), aad, sealed);
+}
 export function decrypt(key: Buffer, aad: string, sealed: string) {
+  return withPlaintext(key, aad, sealed, (plain) => plain.toString('utf8'));
+}
+// GCM 在 final 验证成功前不交付明文。同步回调仅借用明文，禁止异步持有。
+export function withPlaintext<T>(key: Buffer, aad: string, sealed: string, use: (bytes: Buffer) => T): T {
+  let bytes: Buffer | undefined;
   try {
-    const raw = Buffer.from(sealed, 'base64');
-    const cipher = createDecipheriv('aes-256-gcm', key, raw.subarray(0, 12));
-    cipher.setAAD(Buffer.from(aad));
-    cipher.setAuthTag(raw.subarray(-16));
-    return Buffer.concat([cipher.update(raw.subarray(12, -16)), cipher.final()]).toString('utf8');
-  } catch {
-    throw new KeyFailure('UNAVAILABLE');
+    try {
+      const raw = Buffer.from(sealed, 'base64');
+      const cipher = createDecipheriv('aes-256-gcm', key, raw.subarray(0, 12));
+      cipher.setAAD(Buffer.from(aad));
+      cipher.setAuthTag(raw.subarray(-16));
+      bytes = cipher.update(raw.subarray(12, -16));
+      const tail = cipher.final();
+      if (tail.length) {
+        tail.fill(0);
+        throw new KeyFailure('UNAVAILABLE');
+      }
+    } catch {
+      throw new KeyFailure('UNAVAILABLE');
+    }
+    return use(bytes);
+  } finally {
+    bytes?.fill(0);
   }
 }
 type Entry = { tenant: string; buyer: string | null; id: string; key_version: number; sealed: string };
@@ -77,7 +130,7 @@ async function pin(db: Db, scope: Scope, v: number, keys: Keys) {
     const [sample] = await db.execute<Entry>(
       sql`SELECT tenant,buyer,${column(scope)} AS id,sealed,key_version ${readSource(scope)} WHERE key_version=${v} AND sealed IS NOT NULL LIMIT 1`
     );
-    if (sample) decrypt(key, aad(scope, sample), sample.sealed);
+    if (sample) withPlaintext(key, aad(scope, sample), sample.sealed, () => undefined);
     await db.execute(
       sql`INSERT INTO data_key_tags(scope,version,tag) VALUES(${scope},${v},${tag}) ON CONFLICT DO NOTHING`
     );
@@ -87,13 +140,13 @@ async function pin(db: Db, scope: Scope, v: number, keys: Keys) {
   return key;
 }
 export async function verifyDataKeys(db: Db, scope: Scope) {
-  const keys = keysFor(scope);
+  using keys = keysFor(scope);
   const required = await db.execute<{ v: number }>(sql`
  SELECT DISTINCT key_version AS v ${readSource(scope)} WHERE sealed IS NOT NULL
  UNION SELECT max(version) FROM data_rotations WHERE scope=${scope} GROUP BY tenant`);
   for (const { v } of required) await pin(db, scope, v, keys);
 }
-async function current(db: Db, scope: Scope, tenant: string, keys: Keys) {
+async function current(db: Db, scope: Scope, tenant: string, keys: Versions) {
   if (!keys.size) throw new KeyFailure('UNAVAILABLE');
   const [row] = await db.execute<{ v: number }>(sql`SELECT coalesce(
  (SELECT max(version) FROM data_rotations WHERE tenant=${tenant} AND scope=${scope}),
@@ -102,17 +155,17 @@ async function current(db: Db, scope: Scope, tenant: string, keys: Keys) {
  ${Math.min(...keys.keys())}::integer) AS v`);
   return row.v;
 }
-export async function writeKey(tx: Db, scope: Scope, tenant: string, keys = keysFor(scope)) {
+export async function writeKey(tx: Db, scope: Scope, tenant: string, keys: Keys) {
   await tx.execute(
     sql`SELECT pg_advisory_xact_lock_shared(hashtextextended(${`keys:${scope}:${tenant}`},0))`
   );
   const version = await current(tx, scope, tenant, keys);
   return { version, key: await pin(tx, scope, version, keys) };
 }
-export async function keyStatus(db: Db, scope: Scope, tenant: string, keys = keysFor(scope)) {
+export async function keyStatus(db: Db, scope: Scope, tenant: string, keys: Versions = keyVersions(scope)) {
   if (!keys.size) return { version: 0, remaining: '0', available: [] };
   const version = await current(db, scope, tenant, keys);
-  material(keys, version);
+  if (!keys.has(version)) throw new KeyFailure('UNAVAILABLE');
   const [row] = await db.execute<{
     remaining: string;
   }>(sql`SELECT count(*)::text AS remaining ${readSource(scope)}
@@ -133,7 +186,7 @@ export async function rotateData(
 ) {
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`keys:${scope}:${tenant}`},0))`);
-    const keys = keysFor(scope);
+    using keys = keysFor(scope);
     const state = await keyStatus(tx, scope, tenant, keys);
     if (!state.version || expected !== state.version || next < expected) throw new KeyFailure('STALE');
     if (next > expected && state.remaining !== '0') throw new KeyFailure('CONFLICT');
@@ -151,13 +204,17 @@ export async function rotateData(
     if (rows.length) {
       const values = rows.map((row) => {
         const binding = aad(scope, row);
-        const plain = decrypt(material(keys, row.key_version), binding, row.sealed);
-        return sql`(${row.id}::uuid,${encrypt(target, binding, plain)})`;
+        return withPlaintext(
+          material(keys, row.key_version),
+          binding,
+          row.sealed,
+          (plain) => sql`(${row.id}::uuid,${encrypt(target, binding, plain)})`
+        );
       });
       await tx.execute(sql`${scope === 'mfa' ? sql`UPDATE account_factors` : sql`UPDATE mail_outbox`} r SET sealed=v.body,key_version=${next}
  FROM (VALUES ${sql.join(values, sql`,`)}) v(pk,body)
  WHERE r.tenant=${tenant} AND r.${column(scope)}=v.pk`);
     }
-    return keyStatus(tx, scope, tenant, keys);
+    return await keyStatus(tx, scope, tenant, keys);
   });
 }

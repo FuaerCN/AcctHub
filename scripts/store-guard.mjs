@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import ts from 'typescript';
+import { sqlGuard } from './store-guard-sql.mjs';
 
 const rules = {
   'packages/database': [],
@@ -21,7 +22,7 @@ const rules = {
   ],
   'apps/web': ['packages/fx', 'packages/contracts', 'packages/money'],
   'packages/support': ['packages/ledger'],
-  'packages/reseller': ['packages/store'],
+  'packages/reseller': ['packages/store', 'packages/database'],
   'packages/payments': ['packages/ledger', 'packages/money'],
   'packages/group': ['packages/store'],
   'packages/upstream': ['packages/money', 'packages/store', 'packages/ledger'],
@@ -203,11 +204,19 @@ for (const root of ['packages', 'apps']) {
     const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest);
     function check(ref) {
       if (ref.startsWith('.')) {
-        const target = relative('.', resolve(dirname(path), ref))
-          .replaceAll('\\', '/')
-          .split('/')
-          .slice(0, 2)
-          .join('/');
+        const modulePath = relative('.', resolve(dirname(path), ref)).replaceAll('\\', '/');
+        if (
+          modulePath === 'packages/database/scope.ts' &&
+          ![
+            'apps/api/app.ts',
+            'apps/api/identity.ts',
+            'apps/api/main.ts',
+            'apps/jobs/main.ts',
+            'packages/reseller/index.ts',
+          ].includes(relative('.', path).replaceAll('\\', '/'))
+        )
+          throw new Error(`业务模块不能自行切换租户范围 ${path}`);
+        const target = modulePath.split('/').slice(0, 2).join('/');
         if (target !== owner && !rules[owner].includes(target))
           throw new Error(`跨域引用违规 ${path} → ${ref}`);
       } else if (
@@ -218,37 +227,9 @@ for (const root of ['packages', 'apps']) {
         throw new Error(`禁止外部依赖 ${path} → ${ref}`);
       }
     }
+    const checkSql = sqlGuard(source, owner, writers, extraReaders);
     function visit(node) {
-      if (ts.isImportSpecifier(node) && node.propertyName?.text === 'sql' && node.name.text !== 'sql')
-        throw new Error(`业务 SQL 标签需统一命名为 sql ${path}`);
-      if (ts.isPropertyAccessExpression(node) && ['sql.raw', 'sql.identifier'].includes(node.getText(source)))
-        throw new Error(`业务 SQL 需要静态表名与参数绑定 ${path}`);
-      if (ts.isTaggedTemplateExpression(node) && node.tag.getText(source) === 'sql') {
-        const query = node.template.getText(source).replaceAll('"', '').toLowerCase();
-        // 表名和操作关键字留在同一模板内，便于逐分支核对归属。允许 IS DISTINCT FROM 绑定值。
-        if (
-          /\b(?:from|join|into|update|truncate(?:\s+table)?)\s+(?:only\s+)?\$\{/.test(
-            query.replace(/\bis\s+(?:not\s+)?distinct\s+from\b/g, '')
-          )
-        )
-          throw new Error(`业务 SQL 表名必须静态可见 ${path}`);
-        for (const [, table] of query.matchAll(
-          /\b(?:from|join)\s+(?:only\s+)?(?:public\.)?([a-z_][a-z0-9_]*)/g
-        )) {
-          if (
-            Object.hasOwn(writers, table) &&
-            !writers[table].includes(owner) &&
-            !extraReaders[table]?.includes(owner)
-          )
-            throw new Error(`跨域读取违规 ${path} → ${table}`);
-        }
-        for (const [, table] of query.matchAll(
-          /\b(?:insert\s+into|update|delete\s+from|merge\s+into|truncate(?:\s+table)?)\s+(?:only\s+)?(?:public\.)?([a-z_][a-z0-9_]*)/g
-        )) {
-          if (Object.hasOwn(writers, table) && !writers[table].includes(owner))
-            throw new Error(`跨域写入违规 ${path} → ${table}`);
-        }
-      }
+      checkSql(node);
       if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier)
         check(node.moduleSpecifier.text);
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {

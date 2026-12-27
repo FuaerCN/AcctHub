@@ -82,7 +82,7 @@ async function languagesAt(page: Page, stage: 'login' | 'buy') {
   }
 }
 if (!process.env.ACCT_TEST_URL) throw new Error('仅支持独立测试库');
-const client = postgres(process.env.ACCT_TEST_URL);
+const client = postgres(process.env.ACCT_TEST_URL, { connection: { 'accthub.tenant': 'system' } });
 const db = drizzle(client);
 const app = createApp(db);
 app.use('/*', serveStatic({ root: './apps/web/dist' }));
@@ -319,8 +319,10 @@ try {
         const title = page.getByText(`${scope}密钥轮换`, { exact: true });
         const panel = title.locator('..');
         await expect(title).toBeVisible();
-        // 管理页的并发请求会改变上方内容高度，等待初始布局完成后再点击。
+        // 请求结束时上方组件可能尚未完成渲染。先将标题移至视口中部，再由浏览器检查点击位置。
         await expect.poll(() => pending.size).toBe(0);
+        await title.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+        await expect(title).toBeInViewport({ ratio: 1 });
         await title.click();
         await expect(panel).toHaveAttribute('open', '');
         await panel.getByRole('button', { name: '启用版本 2', exact: true }).click();

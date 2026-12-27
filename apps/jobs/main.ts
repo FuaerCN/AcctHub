@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { dispatchRestock } from '../../packages/content/index.ts';
 import { verifyAtStartup } from '../../packages/database/availability.ts';
+import { platformDatabase, tenantDatabase, withTenant } from '../../packages/database/scope.ts';
 import { reconcilePayouts } from '../../packages/finance/payout.ts';
 import { runSentinel } from '../../packages/finance/sentinel.ts';
 import { pullStatements } from '../../packages/finance/statements.ts';
@@ -23,7 +24,9 @@ import { pollUsdt } from '../../packages/usdt/poll.ts';
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error('缺少 DATABASE_URL');
 const client = postgres(url, { max: 6, connect_timeout: 5, connection: { statement_timeout: 15000 } });
-const db = drizzle(client);
+const root = drizzle(client);
+const db = platformDatabase(root);
+const scoped = tenantDatabase(root);
 try {
   await verifyAtStartup(async () => {
     await verifyDataKeys(db, 'mail');
@@ -52,8 +55,16 @@ const loops = [
   }),
 ];
 for (const provider of providers) {
-  loops.push(schedule('stripe-returns', 60000, controller.signal, () => recoverReturns(db, provider)));
-  loops.push(schedule('topup', 30000, controller.signal, () => recoverTopups(db, provider)));
+  loops.push(
+    schedule('stripe-returns', 60000, controller.signal, () =>
+      withTenant(provider.tenant, () => recoverReturns(scoped, provider))
+    )
+  );
+  loops.push(
+    schedule('topup', 30000, controller.signal, () =>
+      withTenant(provider.tenant, () => recoverTopups(scoped, provider))
+    )
+  );
 }
 let stopping = false;
 function stop() {
@@ -69,7 +80,7 @@ try {
     try {
       for (const tenant of await dueTenants(db)) {
         if (stopping) break;
-        const result = await processNext(db, tenant);
+        const result = await withTenant(tenant, () => processNext(scoped, tenant));
         if (result !== 'empty') idle = false;
         if (result === 'dead' || result === 'failed')
           console.error(JSON.stringify({ task: 'timeline', result }));

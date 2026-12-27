@@ -4,7 +4,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { afterAll, expect, it, vi } from 'vitest';
 import { addCards } from './cards.ts';
-import { open, ring, rotate, secret, status } from './keyring.ts';
+import { cardKeys, open, rotate, secret, status } from './keyring.ts';
 
 if (!process.env.ACCT_TEST_URL) throw new Error('缺少测试库');
 const client = postgres(process.env.ACCT_TEST_URL);
@@ -33,14 +33,16 @@ it('跨版本去重，轮换可并发续跑且旧密钥退役后仍可解密', a
     addCards(db, tenant, sku, [next]),
   ]);
   expect((await status(db, tenant)).remaining).toBe('0');
-  const key = secret(ring(), 2);
+  using keys = cardKeys();
+  const key = secret(keys, 2);
   try {
     vi.stubEnv('STORE_CARD_KEYS', JSON.stringify({ 2: key.toString('hex') }));
     expect(await status(db, randomUUID())).toEqual({ version: 2, remaining: '0' });
     const rows = await db.execute<{ sealed: string; key_version: number }>(
       sql`select sealed,key_version from stock_cards where tenant=${tenant} order by id`
     );
-    expect(rows.map((r) => open(secret(ring(), r.key_version), tenant, sku, r.sealed))).toEqual([
+    using current = cardKeys();
+    expect(rows.map((r) => open(secret(current, r.key_version), tenant, sku, r.sealed))).toEqual([
       ...codes,
       next,
     ]);

@@ -9,7 +9,11 @@ import { issueSession } from '../../packages/identity/index.ts';
 import { balance } from '../../packages/ledger/index.ts';
 import { fixture } from '../store-fixture.ts';
 
-const sql = postgres(process.env.DATABASE_URL, { max: 4, connect_timeout: 4 });
+const sql = postgres(process.env.DATABASE_URL, {
+  connection: { 'accthub.tenant': 'system' },
+  max: 4,
+  connect_timeout: 4,
+});
 const db = drizzle(sql);
 const origin = process.env.STORE_ORIGIN;
 assert.equal(origin, 'https://regions.test');

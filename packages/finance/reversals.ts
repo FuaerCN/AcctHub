@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-import { balance, post } from '../ledger/index.ts';
+import { balance, lockExistingBalance, post, postingGate } from '../ledger/index.ts';
 
 import { creditReward, refundSplit } from './credits.ts';
 
@@ -8,7 +8,9 @@ type Db = PostgresJsDatabase;
 export class FinanceConflict extends Error {}
 
 export async function lockAgent(tx: Db, tenant: string, buyer: string) {
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`withdraw:${tenant}:${buyer}`},0))`);
+  await tx.execute(
+    sql`WITH period_gate AS MATERIALIZED (${postingGate(tenant)}) SELECT pg_advisory_xact_lock(hashtextextended(${`withdraw:${tenant}:${buyer}`},0)) FROM period_gate`
+  );
 }
 export async function outstanding(tx: Db, tenant: string, buyer: string) {
   return -(await balance(tx, tenant, `receivable:${buyer}`));
@@ -50,15 +52,17 @@ export function reverse(db: Db, actor: { tenant: string; buyer: string }, orderI
       if (prior.actor !== buyer || prior.reason !== reason) throw new FinanceConflict();
       return true;
     }
+    // 即时购买会先占预收款和买家钱包。冲退在收入、钱包和应收款之前统一锁序。
+    await lockExistingBalance(tx, tenant, 'unearned');
+    const rows = await tx.execute<{ beneficiary: string; cents: string }>(sql`
+     SELECT beneficiary,cents::text FROM commission_plan WHERE tenant=${tenant} AND purchase=${orderId}
+       AND cents>0 ORDER BY beneficiary`);
+    for (const { beneficiary } of rows) await lockAgent(tx, tenant, beneficiary);
     await refundSplit(tx, tenant, order.buyer, orderId, BigInt(order.price), BigInt(order.promo), true);
     await creditReward(tx, tenant, orderId, true);
     await tx.execute(sql`INSERT INTO order_reversals(tenant,order_id,actor,reason)
      VALUES(${tenant},${orderId},${buyer},${reason})`);
-    const rows = await tx.execute<{ beneficiary: string; cents: string }>(sql`
-     SELECT beneficiary,cents::text FROM commission_plan WHERE tenant=${tenant} AND purchase=${orderId}
-       AND cents>0 ORDER BY beneficiary`);
     for (const { beneficiary, cents } of rows) {
-      await lockAgent(tx, tenant, beneficiary);
       const event = `clawback:${orderId}:${beneficiary}`;
       await post(tx, tenant, event, `receivable:${beneficiary}`, 'commission', BigInt(cents));
       await offset(tx, tenant, beneficiary, event);

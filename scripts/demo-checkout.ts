@@ -27,6 +27,7 @@ function database() {
   )
     throw new Error('仅允许本机 accthub_demo 专用运行角色');
   return postgres({
+    connection: { 'accthub.tenant': 'system' },
     host: '127.0.0.1',
     port: Number(url.port || 5432),
     database: 'accthub_demo',

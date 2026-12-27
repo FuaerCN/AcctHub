@@ -6,7 +6,11 @@ import postgres from 'postgres';
 import { inspect } from '../../packages/finance/reconcile.ts';
 import { createTenant, issueSession } from '../../packages/identity/index.ts';
 
-const sql = postgres(process.env.DATABASE_URL, { max: 4, connect_timeout: 5 });
+const sql = postgres(process.env.DATABASE_URL, {
+  connection: { 'accthub.tenant': 'system' },
+  max: 4,
+  connect_timeout: 5,
+});
 const db = drizzle(sql);
 const origin = process.env.STORE_ORIGIN;
 const [mode, ...modules] = process.argv.slice(2);

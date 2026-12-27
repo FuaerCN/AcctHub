@@ -2,7 +2,7 @@
 
 ## 复跑
 
-使用仓库锁定的依赖和可运行 Linux 容器的 Docker。项目脚本构建前端，启动一次性 PostgreSQL 16，验证两轮迁移，再用应用运行角色连接数据库。测试服务只监听回环地址的动态端口。
+使用仓库锁定的依赖，默认通过 Docker 运行 Linux 容器。设置 `ACCT_TEST_PG_BIN` 为本机 PostgreSQL 16 的 bin 目录绝对路径时，脚本用该目录的 postgres、initdb 和 pg_ctl 创建临时集群，测试后停库并删除临时目录。两种方式都构建前端，验证两轮迁移，再用应用运行角色连接数据库。测试服务只监听回环地址的动态端口。
 
 ```powershell
 pnpm exec playwright install chromium firefox webkit

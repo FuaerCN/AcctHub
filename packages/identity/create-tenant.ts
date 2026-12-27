@@ -7,7 +7,7 @@ const password = process.env.ACCT_ADMIN_PASSWORD;
 const url = process.env.DATABASE_URL;
 if (!url || !password || !slug || !email)
   throw new Error('请设置 DATABASE_URL 和 ACCT_ADMIN_PASSWORD 并提供租户名及管理员邮箱');
-const client = postgres(url, { max: 1 });
+const client = postgres(url, { connection: { 'accthub.tenant': 'system' }, max: 1 });
 try {
   const { tenant, buyer } = await createTenant(drizzle(client), slug, email, password);
   console.log(JSON.stringify({ tenant, buyer }));

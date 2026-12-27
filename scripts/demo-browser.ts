@@ -1,39 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { setTimeout as delay } from 'node:timers/promises';
 import { startDemo } from './demo-checkout.ts';
+import { temporaryDatabase } from './temporary-postgres.ts';
 
 if (process.env.NODE_ENV === 'production') throw new Error('生产环境禁止运行本地收银台');
-const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
-const password = randomBytes(24).toString('hex'),
-  runtime = randomBytes(32).toString('hex');
-const id = docker(
-  'run',
-  '--rm',
-  '--pull=never',
-  '-d',
-  '--tmpfs',
-  '/var/lib/postgresql/data',
-  '-p',
-  '127.0.0.1::5432',
-  '-e',
-  `POSTGRES_PASSWORD=${password}`,
-  '-e',
-  'POSTGRES_DB=accthub_demo',
-  'postgres:16-alpine'
-);
+const runtime = randomBytes(32).toString('hex');
+const { password, port, close } = await temporaryDatabase(true);
 try {
-  const port = docker('port', id, '5432/tcp').split(':').at(-1);
-  for (let i = 0; i < 60; i++) {
-    await delay(500);
-    try {
-      docker('exec', id, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'accthub_demo');
-      break;
-    } catch {
-      if (i === 59) throw new Error('临时演示库启动超时');
-    }
-  }
   execFileSync(process.execPath, ['scripts/pg-migrate.mjs'], {
     stdio: 'inherit',
     env: {
@@ -101,5 +75,5 @@ try {
     await demo.close();
   }
 } finally {
-  docker('rm', '-f', id);
+  close();
 }

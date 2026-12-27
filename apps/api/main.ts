@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { verifyAtStartup } from '../../packages/database/availability.ts';
+import { platformDatabase } from '../../packages/database/scope.ts';
 import { verifyDataKeys } from '../../packages/keys/index.ts';
 import { verifyKeyRing } from '../../packages/store/keyring.ts';
 import { createApp } from './app.ts';
@@ -15,7 +16,8 @@ const client = postgres(process.env.DATABASE_URL, {
   connect_timeout: 5,
   connection: { statement_timeout: 15000, idle_in_transaction_session_timeout: 30000 },
 });
-const db = drizzle(client);
+const root = drizzle(client);
+const db = platformDatabase(root);
 try {
   await verifyAtStartup(async () => {
     await verifyKeyRing(db);
@@ -26,12 +28,12 @@ try {
   await client.end();
   throw new Error('无法确认持久数据密钥版本，请核对三个密钥环和数据库迁移');
 }
-const app = createApp(db);
+const app = createApp(root);
 app.get('/readyz', async (c) => {
   c.header('Cache-Control', 'no-store');
   try {
     const [result] = await db.execute(
-      sql`select current_user='accthub_runtime' and not pg_is_in_recovery() and current_setting('transaction_read_only')='off' and has_table_privilege('purchases','SELECT') and not exists(select from unnest(array['tenant','event','debit','credit','cents']) as fields(col)
+      sql`select current_user='accthub_runtime' and row_security_active('purchases') and row_security_active('ledger_entries') and not pg_is_in_recovery() and current_setting('transaction_read_only')='off' and has_table_privilege('purchases','SELECT') and not exists(select from unnest(array['tenant','event','debit','credit','cents']) as fields(col)
  where not has_column_privilege('ledger_entries',col,'INSERT')) and not has_column_privilege('ledger_entries','posted_at','INSERT') and not has_table_privilege('ledger_balances','UPDATE') as ready`
     );
     if (result?.ready) return c.json({ ready: true });

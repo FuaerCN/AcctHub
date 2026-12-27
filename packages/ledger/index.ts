@@ -20,6 +20,17 @@ export async function post(
   `);
 }
 
+// 多凭证交易的预锁与入账触发器保持同一顺序。关账排队期间不能持有余额行再等待期间锁。
+export function postingGate(tenant: string) {
+  return sql`SELECT pg_advisory_xact_lock_shared(hashtextextended(${`close:${tenant}`},0))`;
+}
+export async function lockExistingBalance(tx: PostgresJsDatabase, tenant: string, account: string) {
+  const [row] = await tx.execute<{ present: boolean }>(sql`
+  WITH period_gate AS MATERIALIZED (${postingGate(tenant)})
+  SELECT lock_ledger_balance(${tenant},${account}) IS NOT NULL AS present FROM period_gate`);
+  if (!row.present) throw new Error('缺少原凭证对应的余额账户');
+}
+
 /** 各科目余额统一以贷减借表示。 */
 export async function balance(db: PostgresJsDatabase, tenant: string, account: string): Promise<bigint> {
   const [row] = await db.execute<{ cents: string }>(sql`

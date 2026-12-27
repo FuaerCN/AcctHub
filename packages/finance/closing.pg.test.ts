@@ -128,6 +128,7 @@ it('跨期撤销保留原收入成本，禁止回填与篡改，运行角色可�
   await expect(client`delete from period_checks where tenant=${tenant}`).rejects.toThrow();
   await db.transaction(async (tx) => {
     await tx.execute(sql`set local role accthub_runtime`);
+    await tx.execute(sql`select set_config('accthub.tenant',${tenant},true)`);
     expect(await reverse(tx, admin, order, '跨期冲退')).toBe(true);
     await post(tx, tenant, 'current', 'cash', 'test', 1n);
   });

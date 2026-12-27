@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
+import { bindAgentTenant } from '../database/scope.ts';
 import { reveal } from '../store/cards.ts';
 import { type Actor, buy, Conflict, finish, type Purchase } from '../store/index.ts';
 
@@ -35,7 +36,9 @@ export async function withAgent<T>(db: Db, key: string, run: (tx: Db, actor: Act
     const [actor] = await tx.execute<Actor>(sql`
  SELECT tenant,buyer,role FROM reseller_keys JOIN accounts USING(tenant,buyer)
  WHERE digest=${digest(key)} AND revoked_at IS NULL AND role='agent' AND not suspended FOR SHARE`);
-    return actor ? run(tx, actor) : null;
+    if (!actor) return null;
+    await bindAgentTenant(tx, actor.tenant);
+    return run(tx, actor);
   });
 }
 export async function products(db: Db, actor: Actor) {

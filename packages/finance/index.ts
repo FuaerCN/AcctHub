@@ -46,8 +46,9 @@ export async function settle(tx: Db, tenant: string, orderId: string) {
   const rows = await tx.execute<{ beneficiary: string; cents: string }>(sql`
     SELECT beneficiary,cents::text FROM commission_plan WHERE tenant=${tenant} AND purchase=${orderId}
     AND cents>0 ORDER BY beneficiary`);
+  // 在第一笔佣金锁定公共科目前，一次按受益人顺序取得所有提现锁。
+  for (const row of rows) await lockAgent(tx, tenant, row.beneficiary);
   for (const row of rows) {
-    await lockAgent(tx, tenant, row.beneficiary);
     await post(
       tx,
       tenant,

@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
-import { decrypt, encrypt, keysFor, material, writeKey } from '../keys/index.ts';
+import { decryptVersion, encrypt, keysFor, keyVersions, writeKey } from '../keys/index.ts';
 
 type Db = PostgresJsDatabase;
 type Subject = { tenant: string; buyer: string };
 type Kind = 'registered' | 'changed' | 'reset' | 'restock' | 'expiry' | 'alert';
 function config() {
-  const keys = keysFor('mail'),
+  const versions = keyVersions('mail'),
     from = process.env.MAIL_FROM,
     gateway = process.env.MAIL_GATEWAY_URL,
     api = gateway ? process.env.MAIL_GATEWAY_TOKEN : process.env.RESEND_API_KEY;
@@ -20,8 +20,8 @@ function config() {
       new URL(gateway).password)
   )
     return null;
-  if (!keys.size || !from || !api) return null;
-  return { keys, from, api, url: gateway || 'https://api.resend.com/emails' };
+  if (!versions.size || !from || !api) return null;
+  return { versions, from, api, url: gateway || 'https://api.resend.com/emails' };
 }
 export function enabled() {
   return !!config();
@@ -137,7 +137,8 @@ async function enqueue(
     text: [message[kind], code, branding?.footer].filter((v) => v !== undefined).join('\n'),
   });
   await db.transaction(async (tx) => {
-    const { version, key } = await writeKey(tx, 'mail', tenant, cfg.keys);
+    using keys = keysFor('mail');
+    const { version, key } = await writeKey(tx, 'mail', tenant, keys);
     const sealed = encrypt(key, `${id}:${tenant}:${buyer}`, data);
     await tx.execute(sql`INSERT INTO mail_outbox(id,tenant,buyer,kind,sealed,key_version,expires_at)
  VALUES(${id},${tenant},${buyer},${kind},${sealed},${version},least(${notAfter ?? null}::timestamptz,clock_timestamp()+CASE WHEN ${kind}::text in ('reset','guest') THEN interval '15 minutes' ELSE interval '12 hours' END))`);
@@ -165,7 +166,7 @@ export async function drainMail(db: Db, tenant?: string) {
   }>(sql`
  UPDATE mail_outbox SET status='leased',attempts=attempts+1,due_at=clock_timestamp()+interval '90 seconds'
  WHERE id IN (SELECT id FROM mail_outbox WHERE (${tenant ?? null}::uuid IS NULL OR tenant=${tenant ?? null}) AND status IN ('ready','leased') AND due_at<=now() AND expires_at>now() AND attempts<6 and key_version in (${sql.join(
-   [...cfg.keys.keys()].map((v) => sql`${v}`),
+   [...cfg.versions].map((v) => sql`${v}`),
    sql`,`
  )})
  ORDER BY due_at,id LIMIT 4 FOR UPDATE SKIP LOCKED) RETURNING id,tenant,buyer,sealed,attempts,key_version`);
@@ -173,11 +174,7 @@ export async function drainMail(db: Db, tenant?: string) {
     rows.map(async (row) => {
       let body: string;
       try {
-        body = decrypt(
-          material(cfg.keys, row.key_version),
-          `${row.id}:${row.tenant}:${row.buyer}`,
-          row.sealed
-        );
+        body = decryptVersion('mail', row.key_version, `${row.id}:${row.tenant}:${row.buyer}`, row.sealed);
       } catch {
         // 临时密钥配置不一致不能消耗外部投递次数，也不能清空密文。
         await db.execute(sql`UPDATE mail_outbox SET status='ready',attempts=attempts-1,due_at=clock_timestamp()+interval '5 minutes'

@@ -7,9 +7,8 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { createApp } from '../../apps/api/app.ts';
 import { createTenant, issueSession } from '../../packages/identity/index.ts';
-import { decrypt, keysFor, material } from '../../packages/keys/index.ts';
+import { decryptVersion, keyVersions } from '../../packages/keys/index.ts';
 import { notify } from '../../packages/mail/index.ts';
-import { open } from '../../packages/store/keyring.ts';
 
 const addr = 'https://vault.lab.test';
 const { DATABASE_URL, NODE_EXTRA_CA_CERTS } = process.env;
@@ -128,7 +127,7 @@ const data = (version) =>
       version === 1 ? { 1: one[k] } : version === 2 ? { 1: one[k], 2: two[k] } : { 2: two[k] },
     ])
   );
-const sql = postgres(DATABASE_URL);
+const sql = postgres(DATABASE_URL, { connection: { 'accthub.tenant': 'system' } });
 const db = drizzle(sql);
 try {
   const first = wrap(1, data(1));
@@ -155,15 +154,14 @@ try {
   Object.assign(process.env, { MAIL_FROM: 'offline@example.org', RESEND_API_KEY: 'offline' });
   assert(await notify(db, who, 'registered'));
   async function check(version) {
-    const key = (k) => material(keysFor(k), version);
     const [card] = await sql`select sku,sealed,key_version from stock_cards`;
     const [factor] = await sql`select sealed,key_version from account_factors`;
     const [mail] = await sql`select sealed,id,key_version from mail_outbox`;
     assert([card, factor, mail].every((r) => r.key_version === version));
-    assert(open(key('card'), who.tenant, card.sku, card.sealed) === code);
+    assert(decryptVersion('card', version, `${who.tenant}:${card.sku}`, card.sealed) === code);
     return [
-      decrypt(key('mfa'), `totp:${who.tenant}:${who.buyer}`, factor.sealed),
-      decrypt(key('mail'), `${mail.id}:${who.tenant}:${who.buyer}`, mail.sealed),
+      decryptVersion('mfa', version, `totp:${who.tenant}:${who.buyer}`, factor.sealed),
+      decryptVersion('mail', version, `${mail.id}:${who.tenant}:${who.buyer}`, mail.sealed),
     ];
   }
   const before = await check(1);
@@ -178,7 +176,7 @@ try {
     assert.equal(state.remaining, '0');
   }
   sync(true, 'retire');
-  for (const k of scopes) assert.deepEqual([...keysFor(k).keys()], [2]);
+  for (const k of scopes) assert.deepEqual([...keyVersions(k)], [2]);
   const after = await check(2);
   assert(after.every((v, i) => v === before[i]));
   console.log('三环封装、发布、轮换、退役和原密文内容核验通过');

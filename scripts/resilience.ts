@@ -114,7 +114,7 @@ try {
 }
 
 async function exercise(root: string, url: string) {
-  const sql = postgres(url, { max: 3, connect_timeout: 4 });
+  const sql = postgres(url, { connection: { 'accthub.tenant': 'system' }, max: 3, connect_timeout: 4 });
   const admin = postgres(root, { max: 2, connect_timeout: 4 });
   const db = drizzle(sql);
   try {
@@ -411,7 +411,7 @@ async function exercise(root: string, url: string) {
         env: { ...env, DATABASE_URL: newRoot.href, STORE_RUNTIME_PASSWORD: fresh },
       });
       const restoredUrl = newRoot.href.replace(`postgres:${rootPassword}@`, `accthub_runtime:${fresh}@`);
-      const restored = postgres(restoredUrl);
+      const restored = postgres(restoredUrl, { connection: { 'accthub.tenant': 'system' } });
       try {
         await verify(restored);
         nodes[1] = await launch(restoredUrl);

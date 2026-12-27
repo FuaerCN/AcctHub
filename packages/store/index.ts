@@ -4,7 +4,7 @@ import type { BuyCommand, Order } from '../contracts/store.ts';
 import { creditCap, creditReward, planCredit, refundSplit, spendCredit } from '../finance/credits.ts';
 import { plan, settle } from '../finance/index.ts';
 import { enqueue } from '../jobs/index.ts';
-import { post } from '../ledger/index.ts';
+import { lockExistingBalance, post } from '../ledger/index.ts';
 import { quote } from '../money/index.ts';
 import { reserveCard } from './cards.ts';
 
@@ -188,6 +188,17 @@ export async function finish(
       const [returned] = await tx.execute<{ cost: string }>(
         sql`update offers set version=version+1,available=available+1 where tenant=${tenant} and sku=${order.sku} returning cost::text`
       );
+      await tx.execute(
+        sql`update coupons set remaining=remaining+1 where tenant=${tenant} and code=(select coupon from purchases where tenant=${tenant} and id=${id})`
+      );
+      if (order.kind === 'card') {
+        const released = await tx.execute(
+          sql`update stock_cards set order_id=null where tenant=${tenant} and order_id=${id} returning id`
+        );
+        if (released.length !== 1) throw new Error('卡密释放失败');
+      }
+      // 和领取保持先预收款、后库存。商品、优惠券等业务行都在凭证之前锁定。
+      await refundSplit(tx, tenant, buyer, id, BigInt(order.price), BigInt(order.promoCents ?? 0));
       // 未领取期间可能调过成本。回库按现价重估库存，保留原交易成本。
       const delta = BigInt(returned.cost) - BigInt(cost);
       if (delta !== 0n) {
@@ -203,21 +214,13 @@ export async function finish(
           delta > 0n ? delta : -delta
         );
       }
-      await tx.execute(
-        sql`update coupons set remaining=remaining+1 where tenant=${tenant} and code=(select coupon from purchases where tenant=${tenant} and id=${id})`
-      );
-      if (order.kind === 'card') {
-        const released = await tx.execute(
-          sql`update stock_cards set order_id=null where tenant=${tenant} and order_id=${id} returning id`
-        );
-        if (released.length !== 1) throw new Error('卡密释放失败');
-      }
-      await refundSplit(tx, tenant, buyer, id, BigInt(order.price), BigInt(order.promoCents ?? 0));
     } else {
       if (await needsReview(tx, tenant, id)) throw new Conflict('REVIEW_REQUIRED');
       // 卡密领取快照会读取商品。与下单保持先商品再账本的加锁顺序。
       if (order.kind === 'card')
         await tx.execute(sql`select 1 from offers where tenant=${tenant} and sku=${order.sku} for share`);
+      // 分销即时下单已经持有预收款。单独领取也必须先锁预收款，避免先占收入再等预收款。
+      await lockExistingBalance(tx, tenant, 'unearned');
       await post(tx, tenant, `sale:${id}`, 'unearned', 'sales', BigInt(order.price));
       if (BigInt(cost) > 0n) await post(tx, tenant, `cost:${id}`, 'cost_of_sales', 'inventory', BigInt(cost));
       // 分销与组合购买已在外层事务锁定账本。超额则连同凭证、库存和余额一起回滚。

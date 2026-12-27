@@ -1,6 +1,7 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
+import { platformDatabase, tenantDatabase, withTenant } from '../../packages/database/scope.ts';
 import {
   allowance,
   authenticate,
@@ -19,7 +20,9 @@ import type { Actor } from '../../packages/store/index.ts';
 const change = z
   .strictObject({ currentPassword: passwordSchema, newPassword: passwordSchema, code: codeSchema.optional() })
   .refine((input) => input.currentPassword !== input.newPassword);
-export function installIdentity(app: Hono<{ Variables: { actor: Actor } }>, db: PostgresJsDatabase) {
+export function installIdentity(app: Hono<{ Variables: { actor: Actor } }>, root: PostgresJsDatabase) {
+  const platform = platformDatabase(root);
+  const db = tenantDatabase(root);
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
     await next();
@@ -36,13 +39,13 @@ export function installIdentity(app: Hono<{ Variables: { actor: Actor } }>, db: 
       const bound = mappedSlug(c.req.url);
       if (bound && input.slug !== bound) return c.json({ code: 'FORBIDDEN' }, 403);
       if (
-        !(await allowance(db, 'auth:global', 240)) ||
-        !(await allowance(db, [action, input.slug, input.email].join(':')))
+        !(await allowance(platform, 'auth:global', 240)) ||
+        !(await allowance(platform, [action, input.slug, input.email].join(':')))
       ) {
         c.header('Retry-After', '60');
         return c.json({ code: 'RATE_LIMITED' }, 429);
       }
-      const result = await authenticate(db, input, action === 'register');
+      const result = await authenticate(platform, input, action === 'register');
       if (result) return c.json(result);
       return action === 'register'
         ? c.json({ code: 'CONFLICT' }, 409)
@@ -51,12 +54,12 @@ export function installIdentity(app: Hono<{ Variables: { actor: Actor } }>, db: 
   }
   app.use('/api/*', async (c, next) => {
     const token = c.req.header('Authorization')?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
-    const actor = token && (await session(db, token));
+    const actor = token && (await session(platform, token));
     if (!actor) return c.json({ code: 'UNAUTHORIZED' }, 401);
     const bound = mappedSlug(c.req.url);
     if (bound && actor.slug !== bound) return c.json({ code: 'UNAUTHORIZED' }, 401);
     c.set('actor', actor);
-    await next();
+    await withTenant(actor.tenant, next);
   });
   app.get('/api/auth/me', (c) => {
     const { email, slug, role, guest } = c.get('actor') as SignedIn;

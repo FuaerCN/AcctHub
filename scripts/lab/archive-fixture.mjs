@@ -9,7 +9,7 @@ import { buy, finish } from '../../packages/store/index.ts';
 import { rotate, verifyKeyRing } from '../../packages/store/keyring.ts';
 import { publisherForLab } from './publish.mjs';
 
-const sql = postgres(process.env.DATABASE_URL, { max: 3 }),
+const sql = postgres(process.env.DATABASE_URL, { connection: { 'accthub.tenant': 'system' }, max: 3 }),
   db = drizzle(sql);
 try {
   const before = process.argv[2] === 'seed';

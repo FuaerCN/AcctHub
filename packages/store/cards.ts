@@ -1,15 +1,17 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { Conflict } from './conflict.ts';
-import { activeKeys, fingerprint, lockCards, open, ring, seal, secret } from './keyring.ts';
+import { activeKeys, cardKeys, fingerprint, lockCards, open, seal, secret } from './keyring.ts';
 export async function assertCardKeys(db: Db, tenant: string) {
-  await activeKeys(db, tenant);
+  using keys = cardKeys();
+  await activeKeys(db, tenant, keys);
 }
 export async function addCards(db: Db, tenant: string, sku: string, codes: string[]) {
   if (!codes.length || new Set(codes).size !== codes.length) return false;
   return db.transaction(async (tx) => {
     await lockCards(tx, tenant);
-    const { keys, version, live } = await activeKeys(tx, tenant);
+    using keys = cardKeys();
+    const { version, live } = await activeKeys(tx, tenant, keys);
     const hashes = live.flatMap((v) => codes.map((code) => fingerprint(secret(keys, v), tenant, code)));
     const [exists] = await tx.execute(
       sql`select 1 from stock_cards where tenant=${tenant} and fingerprint in (${sql.join(
@@ -51,5 +53,6 @@ export async function reveal(
  on c.tenant=p.tenant and c.sku=p.sku and c.order_id=p.id
  where p.tenant=${tenant} and p.buyer=${buyer} and p.id=${id} and p.state='claimed' and not exists(select 1 from order_reversals r where r.tenant=p.tenant and r.order_id=p.id) and not exists(select 1 from seat_terms s where s.tenant=p.tenant and s.order_id=p.id and s.expires_at<=clock_timestamp()) and p.channel=${channel}`);
   if (!row) return null;
-  return open(secret(ring(), row.key_version), tenant, row.sku, row.sealed);
+  using keys = cardKeys(row.key_version);
+  return open(secret(keys, row.key_version), tenant, row.sku, row.sealed);
 }

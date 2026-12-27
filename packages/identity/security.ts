@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { generateSecret, generateURI, verify } from 'otplib';
 import { z } from 'zod';
-import { decrypt, encrypt, keysFor, material, writeKey } from '../keys/index.ts';
+import { decryptVersion, encrypt, keysFor, keyVersions, writeKey } from '../keys/index.ts';
 
 type Db = PostgresJsDatabase;
 type Subject = { tenant: string; buyer: string };
@@ -24,7 +24,7 @@ async function step(
   previous?: number
 ) {
   if (!/^\d{6}$/.test(token)) return null;
-  const secret = decrypt(material(keysFor('mfa'), row.key_version), aad(actor), row.sealed);
+  const secret = decryptVersion('mfa', row.key_version, aad(actor), row.sealed);
   const result = await verify({ strategy: 'totp', secret, token, afterTimeStep: previous });
   return result.valid && 'timeStep' in result ? result.timeStep : null;
 }
@@ -35,7 +35,7 @@ export async function security(db: Db, { tenant, buyer, session_id }: Principal)
   const sessions =
     await db.execute(sql`SELECT id,id=${session_id} AS current,created_at AS issued,expires_at AS expires
  FROM sessions WHERE tenant=${tenant} AND buyer=${buyer} AND expires_at>clock_timestamp() ORDER BY created_at DESC`);
-  return { ...status, available: keysFor('mfa').size > 0, sessions };
+  return { ...status, available: keyVersions('mfa').size > 0, sessions };
 }
 // 账号先于会话加锁。排队期间可能发生改密、停用或撤销，拿到两把锁后才检查时效。
 export async function lockSession(tx: Db, actor: Subject & { session_id: string }, expectedHash?: string) {
@@ -83,7 +83,7 @@ export async function authorize(tx: Db, actor: Subject, code?: string) {
 }
 
 export async function setup(tx: Db, actor: Principal) {
-  const keys = keysFor('mfa');
+  using keys = keysFor('mfa');
   if (!keys.size) return null;
   const { version, key } = await writeKey(tx, 'mfa', actor.tenant, keys);
   const { tenant, buyer, session_id, email, slug } = actor;

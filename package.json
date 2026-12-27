@@ -40,7 +40,7 @@
     "arch:check": "node scripts/store-guard.mjs",
     "check:commit-msg": "node scripts/check-commit-msg.mjs",
     "audit:dependencies": "node scripts/dependency-audit.mjs",
-    "test:unit": "vitest run && node --test scripts/store-edge.test.mjs",
+    "test:unit": "vitest run && node --test scripts/store-edge.test.mjs scripts/store-guard.test.mjs",
     "test:e2e": "pnpm run test:pg --browser-only",
     "test:pg": "pnpm run build && node scripts/test-pg.mjs",
     "test": "pnpm run test:unit && pnpm run test:pg && pnpm run test:demo",
