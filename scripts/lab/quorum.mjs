@@ -245,6 +245,9 @@ async function run() {
   const { tenant, buyer } = await fixture(db);
   const token = await issueSession(db, tenant, buyer);
   const [{ sku }] = await sql`select sku from offers where tenant=${tenant}`;
+  // 接入第二个外部网络可能重分配回环端口。先完成接网，再固定直连探针地址。
+  const front = freeze ? undefined : network('edge', true);
+  if (front) docker(['network', 'connect', '--alias', 'site-a', front, api]);
   const origin = `http://127.0.0.1:${port(api, 3100)}`;
   const healthy = () =>
     fetch(`${origin}/readyz`, { signal: AbortSignal.timeout(2500) })
@@ -314,9 +317,7 @@ async function run() {
     return;
   }
 
-  const front = network('edge', true);
   const site = network('site-b', true);
-  docker(['network', 'connect', '--alias', 'site-a', front, api]);
   const backup = start('writer-b', [site, storage], 'haproxy:3.2-alpine', [], {}, [
     ...publish(5432),
     '-v',
