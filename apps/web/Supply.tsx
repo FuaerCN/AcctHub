@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { z } from 'zod';
 import { formatCny, parseCny } from '../../packages/money';
+import { askDecision } from './decision';
 import { Notice, type Props, post } from './fields';
 import { supplyLabels } from './SupplyText';
 import { api, issue } from './shop';
@@ -400,9 +401,9 @@ export default function Supply({
             <>
               <p>{w('hint')}</p>
               <form
-                onSubmit={(event) => {
+                onSubmit={async (event) => {
                   event.preventDefault();
-                  if (!busy && !invalid && !over && selectedItems.length && window.confirm(w('apply')))
+                  if (!busy && !invalid && !over && selectedItems.length && (await askDecision(w('apply'))))
                     save.mutate({
                       mode: 'edit',
                       items: selectedItems.map(({ sku, version }) => ({ sku, version })),
@@ -630,9 +631,9 @@ export default function Supply({
                   <details>
                     <summary>{w('isolate')}</summary>
                     <form
-                      onSubmit={(event) => {
+                      onSubmit={async (event) => {
                         event.preventDefault();
-                        if (!busy && window.confirm(w('irreversible')))
+                        if (!busy && (await askDecision(w('irreversible'))))
                           save.mutate({
                             mode: 'isolate',
                             sku: row.sku,

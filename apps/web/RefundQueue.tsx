@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { formatCny } from '../../packages/money';
+import { askDecision } from './decision';
 import { Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
@@ -191,8 +192,8 @@ export function RefundQueue({ session, t, lang, checkout }: Props & { lang: stri
               <button
                 type="button"
                 disabled={action.isPending}
-                onClick={() => {
-                  if (window.confirm([value, label, w.confirm].join('\n'))) action.mutate(r);
+                onClick={async () => {
+                  if (await askDecision([value, label, w.confirm].join('\n'))) action.mutate(r);
                 }}
               >
                 {label}

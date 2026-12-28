@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 import type { Person } from './auth';
+import { askDecision } from './decision';
 import { Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
@@ -128,10 +129,10 @@ export function Branches({ t, session, lang, user }: Props & { lang: string; use
             ) : (
               data.origin !== null && (
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
                     const fields = new FormData(e.currentTarget);
-                    if (!window.confirm(`${confirm} · ${String(fields.get('slug'))}\n${hint}`)) return;
+                    if (!(await askDecision(`${confirm} · ${String(fields.get('slug'))}\n${hint}`))) return;
                     create.mutate(fields);
                   }}
                 >

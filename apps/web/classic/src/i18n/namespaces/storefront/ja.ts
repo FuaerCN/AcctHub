@@ -59,7 +59,7 @@ export const storefrontJa: StorefrontDict = {
   restockBtn: '入荷通知を登録',
   restockLoading: '登録中...',
   insufficientBalanceBtn: '残高不足 · チャージするか他の決済を選択してください',
-  checkoutBtnPrefix: '決済して即時発行',
+  checkoutBtnPrefix: '今すぐ支払う',
   totpTitle: '2FA 認証ツール',
   totpSubtitle: 'シークレットキーを貼り付けてワンタイムコードや QR コードを即時生成します。',
   totpCloudSync: 'ログイン中 · 暗号化クラウド同期',

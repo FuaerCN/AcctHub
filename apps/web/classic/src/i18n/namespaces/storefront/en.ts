@@ -60,7 +60,7 @@ export const storefrontEn: StorefrontDict = {
   restockBtn: 'Notify Me',
   restockLoading: 'Subscribing...',
   insufficientBalanceBtn: 'Insufficient Balance · Top up or switch payment',
-  checkoutBtnPrefix: 'Pay & Deliver Now',
+  checkoutBtnPrefix: 'Pay now',
   totpTitle: '2FA Authenticator',
   totpSubtitle: 'Paste a Base32 secret to generate live TOTP codes or export a QR code for your phone.',
   totpCloudSync: 'Signed In · Cloud Vault Sync',

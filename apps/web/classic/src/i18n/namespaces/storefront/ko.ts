@@ -59,7 +59,7 @@ export const storefrontKo: StorefrontDict = {
   restockBtn: '알림 신청',
   restockLoading: '등록 중...',
   insufficientBalanceBtn: '잔액 부족 · 충전하거나 다른 결제 수단을 선택하세요',
-  checkoutBtnPrefix: '결제 및 즉시 발급',
+  checkoutBtnPrefix: '지금 결제',
   totpTitle: '2FA 인증 도구',
   totpSubtitle: '비밀 키를 붙여넣어 실시간 인증 코드와 휴대폰용 QR 코드를 생성하세요.',
   totpCloudSync: '로그인됨 · 암호화 클라우드 동기화',

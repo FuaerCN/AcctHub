@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { z } from 'zod';
+import { askDecision, formError } from './decision';
 import { Notice, type Props, post } from './fields';
 import { Locales } from './Locales';
 import { api, issue } from './shop';
@@ -268,7 +269,7 @@ export function Sites({ session, t, lang }: Info) {
                           item.variant.toLowerCase() === variant.toLowerCase()
                       ))
                   ) {
-                    window.alert(invalid);
+                    formError(e.currentTarget, invalid);
                     return;
                   }
                   update.mutate({
@@ -595,8 +596,8 @@ function Batch({ session, t, lang, offers }: Info & { offers: z.infer<typeof sch
           <button
             type="button"
             disabled={run.isPending || stale || preview.blocked || preview.changed === 0}
-            onClick={() => {
-              if (run.variables && window.confirm(`${confirm} · ${action} × ${preview.changed}`))
+            onClick={async () => {
+              if (run.variables && (await askDecision(`${confirm} · ${action} × ${preview.changed}`)))
                 run.mutate({ ...run.variables, apply: true });
             }}
           >

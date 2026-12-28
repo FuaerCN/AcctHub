@@ -57,7 +57,7 @@ export const storefrontZhTW: StorefrontDict = {
   restockBtn: '到貨提醒我',
   restockLoading: '登記中...',
   insufficientBalanceBtn: '餘額不足 · 請前往儲值中心或改選線上付款',
-  checkoutBtnPrefix: '確認結算並簽發憑證',
+  checkoutBtnPrefix: '立即付款',
   totpTitle: '2FA 工具',
   totpSubtitle: '貼上金鑰即可取得動態驗證碼，也能產生 QR Code 供手機驗證器掃碼加入。',
   totpCloudSync: '已登入 · 加密雲端同步',

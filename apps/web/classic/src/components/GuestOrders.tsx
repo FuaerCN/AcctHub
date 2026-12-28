@@ -12,8 +12,10 @@ import { getAuthToken } from '../api/http';
 import { shop } from '../api/platform';
 import { useI18n } from '../i18n';
 import { toast } from '../lib/toast';
+import { openConfirm } from './ConfirmDialog';
 import { GuestCashier } from './GuestCashier';
 import { words } from './guest-words';
+import { orderActionLabels } from './OrderActions';
 
 const post = (body: object) => ({ method: 'POST', body: JSON.stringify(body) });
 const button = 'px-4 py-2 rounded-xl border text-sm font-medium cursor-pointer disabled:opacity-50';
@@ -225,8 +227,15 @@ export function GuestOrders({ member = false }: { member?: boolean }) {
           forget={
             member
               ? undefined
-              : () => {
-                  if (window.confirm(w.warning)) {
+              : async () => {
+                  if (
+                    await openConfirm({
+                      title: w.forget,
+                      description: w.warning,
+                      detail: current.requestId,
+                      confirmLabel: w.forget,
+                    })
+                  ) {
                     forgetGuestReceipt(current.token);
                     refresh();
                   }
@@ -241,6 +250,7 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
   const w = useWords();
   const { token } = entry;
   const [data, setData] = useState<z.infer<typeof receipt>>();
+  const { locale } = useI18n();
   const [intent, setIntent] = useState(entry.payment_intent);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState(false);
@@ -317,7 +327,14 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
         <p className="text-sm">{row ? w[row.state] : intent ? w.pending : w.unpaid}</p>
       )}
       <div className="flex flex-wrap gap-3">
-        {!row && intent && <GuestCashier token={token} initial={intent} onRefresh={refresh} />}
+        {!row && intent && (
+          <GuestCashier
+            autoOpen={intent === entry.payment_intent}
+            token={token}
+            initial={intent}
+            onRefresh={refresh}
+          />
+        )}
         {row?.state === 'reserved' &&
           (['claim', 'refund'] as const).map((action) => (
             <button
@@ -329,7 +346,16 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
               disabled={busy}
               onClick={() =>
                 void run(async () => {
-                  if (!window.confirm(`${w[action]}?`)) return;
+                  if (
+                    !(await openConfirm({
+                      title: w[action],
+                      description: orderActionLabels[locale][action === 'claim' ? 2 : 3],
+                      detail: `${row.title} · ¥${(Number(row.cents) / 100).toFixed(2)}`,
+                      confirmLabel: w[action],
+                      tone: action === 'claim' ? 'accent' : 'danger',
+                    }))
+                  )
+                    return;
                   await api(z.object({ state: z.string() }), token, `/orders/${row.id}/${action}`, post({}));
                   refresh();
                 })

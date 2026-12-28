@@ -422,3 +422,17 @@ body {
     letter-spacing: normal;
   }
 }
+
+dialog[data-decision] {
+  width: min(92vw, 27rem);
+  padding: 1.5rem;
+  border-radius: 1rem;
+}
+dialog[data-decision] p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  margin: 0 0 1.25rem;
+}
+dialog[data-decision] button + button {
+  margin-inline-start: 0.75rem;
+}

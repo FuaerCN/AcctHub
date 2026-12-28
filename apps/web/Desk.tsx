@@ -3,6 +3,7 @@ import { lazy, Suspense, useState } from 'react';
 import { z } from 'zod';
 import { advice } from './DeskAdvice';
 import { deskWords } from './DeskWords';
+import { askDecision } from './decision';
 import { Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
@@ -378,8 +379,8 @@ function Case({ item, selectOrder, ...props }: Panel & { item: z.infer<typeof in
           <button
             type="button"
             disabled={retry.isPending}
-            onClick={() => {
-              if (window.confirm(help.retry)) retry.mutate();
+            onClick={async () => {
+              if (await askDecision(help.retry)) retry.mutate();
             }}
           >
             {t.retry}

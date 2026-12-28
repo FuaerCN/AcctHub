@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { z } from 'zod';
 import { formatCny } from '../../packages/money';
+import { askDecision } from './decision';
 import { Amount, amount, Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
@@ -281,11 +282,11 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
           <form
             className="inline"
             key={data.budget.version}
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
               const form = new FormData(e.currentTarget);
               if (
-                window.confirm(
+                await askDecision(
                   `${daily} · ${money(data.budget.cents)} → ¥${String(form.get('cents'))}\n${note}`
                 )
               )
@@ -360,8 +361,8 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
                       update.isPending ||
                       BigInt(data.budget.remaining) < BigInt(item.cost)
                     }
-                    onClick={() => {
-                      if (window.confirm([w.ask, label].join('\n')))
+                    onClick={async () => {
+                      if (await askDecision([w.ask, label].join('\n')))
                         action.mutate({ sku, cents: item.cost, requestId: crypto.randomUUID() });
                     }}
                   >
@@ -394,7 +395,7 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
               return (
                 <form
                   key={p.sku}
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
                     const sku = String(new FormData(e.currentTarget).get('sku'));
                     if (
@@ -402,9 +403,9 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
                       !action.isPending &&
                       !update.isPending &&
                       BigInt(data.budget.remaining) >= BigInt(p.price) &&
-                      window.confirm(
+                      (await askDecision(
                         `${w.ask}\n${p.title} · ${money(p.price)} → ${targets.find((v) => v.sku === sku)?.title}`
-                      )
+                      ))
                     )
                       action.mutate({
                         sku,

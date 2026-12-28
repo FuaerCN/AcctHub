@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { formatCny } from '../../packages/money';
 import type { Person } from './auth';
 import { Delivery, delivery } from './Delivery';
+import { askDecision } from './decision';
 import { Notice, type Props, post } from './fields';
 import { RefundQueue, service } from './RefundQueue';
 import { api, issue } from './shop';
@@ -343,8 +344,8 @@ function Conversation({
                 <button
                   type="button"
                   disabled={action.isPending}
-                  onClick={() => {
-                    if (window.confirm(w.confirm)) action.mutate('replace');
+                  onClick={async () => {
+                    if (await askDecision(w.confirm)) action.mutate('replace');
                   }}
                 >
                   {w.replace}
@@ -354,9 +355,11 @@ function Conversation({
               <fieldset disabled={action.isPending || !body.trim() || body.trim().length > 500}>
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     if (
-                      window.confirm(`${words.full} · ¥${formatCny(BigInt(order.paid))} · ${words.confirm}`)
+                      await askDecision(
+                        `${words.full} · ¥${formatCny(BigInt(order.paid))} · ${words.confirm}`
+                      )
                     )
                       action.mutate('refund');
                   }}
@@ -376,9 +379,11 @@ function Conversation({
                     <button
                       type="button"
                       disabled={!/^[1-9]\d*$/.test(credit) || BigInt(credit) >= BigInt(order.paid)}
-                      onClick={() => {
+                      onClick={async () => {
                         if (
-                          window.confirm(`${words.grant} · ¥${formatCny(BigInt(credit))} · ${words.confirm}`)
+                          await askDecision(
+                            `${words.grant} · ¥${formatCny(BigInt(credit))} · ${words.confirm}`
+                          )
                         )
                           action.mutate('credit');
                       }}

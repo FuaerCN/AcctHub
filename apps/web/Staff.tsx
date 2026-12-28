@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { z } from 'zod';
 import { assignments, duty, type staffChange } from '../../packages/contracts/staff.ts';
 import { ok } from './auth';
+import { askDecision } from './decision';
 import { Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
@@ -144,8 +145,8 @@ export default function Staff({ session, t, lang, admin }: Props & { lang: strin
             <button
               type="button"
               disabled={apply.isPending}
-              onClick={() => {
-                if (window.confirm(`${revoke} · ${row.email}?`))
+              onClick={async () => {
+                if (await askDecision(`${revoke} · ${row.email}?`))
                   apply.mutate({ action: 'revoke', id: row.id });
               }}
             >

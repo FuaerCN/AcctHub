@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ok } from './auth';
+import { askDecision } from './decision';
 import { Notice, type Props, post } from './fields';
 import { api } from './shop';
 
@@ -26,10 +27,13 @@ export function Rate({
   return (
     <form
       key={version}
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
         const value = Number(new FormData(e.currentTarget).get('rate'));
-        if (value !== rate / 100 && window.confirm([email, label, `${rate / 100}% → ${value}%`].join('\n')))
+        if (
+          value !== rate / 100 &&
+          (await askDecision([email, label, `${rate / 100}% → ${value}%`].join('\n')))
+        )
           change.mutate(Math.round(value * 100));
       }}
     >

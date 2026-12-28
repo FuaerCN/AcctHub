@@ -146,6 +146,10 @@ try {
           errors.push(failure);
         }
       });
+      page.on('dialog', (dialog) => {
+        errors.push(dialog.type());
+        void dialog.dismiss();
+      });
       page.on('pageerror', (e) => errors.push(e.message));
       page.setDefaultTimeout(6000);
       await page.goto(`http://127.0.0.1:${addr.port}/`);
@@ -313,8 +317,8 @@ try {
       await statement.locator('input[type=date]').last().fill('2025-01-02');
       await statement.getByRole('button', { name: '期末检查', exact: true }).click();
       await expect(statement.getByText(/检查通过/)).toBeVisible();
-      page.once('dialog', (dialog) => dialog.accept());
       await statement.getByRole('button', { name: '确认关账' }).click();
+      await page.click('dialog[data-decision] [data-choice="confirm"]');
       await expect(statement.getByText(/已关账/)).toBeVisible();
       const fetchBefore = globalThis.fetch;
       let submissions = 0;
@@ -342,11 +346,11 @@ try {
       try {
         await page.getByRole('button', { name: '批准', exact: true }).click();
         const dispatch = page.getByRole('button', { name: '网关打款' });
-        page.once('dialog', (dialog) => dialog.dismiss());
         await dispatch.click();
+        await page.click('dialog[data-decision] [data-choice="cancel"]');
         expect(submissions).toBe(0);
-        page.once('dialog', (dialog) => dialog.accept());
         await dispatch.click();
+        await page.click('dialog[data-decision] [data-choice="confirm"]');
         await expect(page.getByText(/已打款/).first()).toBeVisible();
         expect(submissions).toBe(1);
         expect(payload.cents).toBe('500');

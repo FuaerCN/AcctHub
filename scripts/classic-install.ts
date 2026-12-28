@@ -43,6 +43,10 @@ try {
     const page = await browser.newPage();
     page.setDefaultTimeout(15000);
     const errors: string[] = [];
+    page.on('dialog', (dialog) => {
+      errors.push(dialog.type());
+      void dialog.dismiss();
+    });
     page.on('pageerror', (e) => errors.push(e.name));
     await page.route('**/*', (route) =>
       new URL(route.request().url()).origin === origin ? route.continue() : route.abort()

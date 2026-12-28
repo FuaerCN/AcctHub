@@ -378,6 +378,15 @@ for (const root of ['packages', 'apps']) {
     const checkSql = sqlGuard(source, owner, writers, extraReaders);
     function visit(node) {
       checkSql(node);
+      if (owner === 'apps/web' && ts.isCallExpression(node)) {
+        const callee = node.expression.getText(source).replace(/\s/g, '');
+        if (
+          /^(?:(?:window|self|globalThis)\.)?(?:alert|confirm|prompt)$|^(?:window|self|globalThis)\[['"](?:alert|confirm|prompt)['"]\]$/.test(
+            callee
+          )
+        )
+          throw new Error(`禁止浏览器原生弹窗 ${path}`);
+      }
       if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier)
         check(node.moduleSpecifier.text);
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { z } from 'zod';
 import { formatCny } from '../../packages/money';
+import { askDecision } from './decision';
 import { Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
@@ -183,14 +184,14 @@ function OrderDetail({ t, session, lang, id }: Page & { id: string }) {
       )}
       {d.refundable && (
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             const reason = String(new FormData(e.currentTarget).get('reason')).trim();
             if (
               reason &&
-              window.confirm(
+              (await askDecision(
                 `${labels[13]}\n${d.title} · ${money(d.price)} · ${d.customer}\n${id}\n${reason}`
-              )
+              ))
             )
               refund.mutate(reason);
           }}

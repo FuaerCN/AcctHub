@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { type FormAnswers, formDefinition } from '../../packages/contracts/forms.ts';
 import { formatCny, parseCny } from '../../packages/money';
+import { askDecision } from './decision';
 import { type FormHandle, InlineForm } from './Forms';
 import { Amount, amount, Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
@@ -236,10 +237,10 @@ function Offer({ session, t, lang, row, pass }: Page & { row: Sale; pass?: strin
         now < Date.parse(row.starts) ||
         now >= Date.parse(row.ends))) ||
     (row.mode === 'pick' && !row.choices?.includes(selection));
-  function submit() {
+  async function submit() {
     const form = details.current?.capture();
     if (form === false || (row.form && !form)) return;
-    if (!window.confirm(`${row.title} × ${quantity} · ¥${formatCny(total)}\n${t.directNote}`)) return;
+    if (!(await askDecision(`${row.title} × ${quantity} · ¥${formatCny(total)}\n${t.directNote}`))) return;
     const input = {
       quantity,
       rule: row.id,

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { z } from 'zod';
 import { formatCny } from '../../packages/money';
 import { ok } from './auth';
+import { askDecision, formError } from './decision';
 import { Amount, amount, Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
@@ -94,7 +95,7 @@ export function Member({
       <summary>{w[0]}</summary>
       <form
         key={version}
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
           let cents = '0';
@@ -102,13 +103,13 @@ export function Member({
             try {
               cents = amount(f);
             } catch {
-              window.alert(t.INVALID);
+              formError(e.currentTarget, t.INVALID);
               return;
             }
           }
           const reason = String(f.get('reason')).trim();
           if (
-            window.confirm(
+            await askDecision(
               [email, w[kinds.indexOf(kind) + 1], money ? `¥${formatCny(BigInt(cents))}` : '', reason].join(
                 '\n'
               )

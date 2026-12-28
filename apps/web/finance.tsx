@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { formatCny } from '../../packages/money';
 import { Audit } from './Audit';
 import { ok, type Person } from './auth';
+import { askDecision } from './decision';
 import { Amount, amount, Notice, type Props, post } from './fields';
 import { Member } from './Member';
 import { Rate } from './Rate';
@@ -64,8 +65,8 @@ function Promote({ session, t, email }: Props & { email: string }) {
         className="plain"
         type="button"
         disabled={grant.isPending}
-        onClick={() => {
-          if (window.confirm(`${t.promote} · ${email}?`)) grant.mutate();
+        onClick={async () => {
+          if (await askDecision(`${t.promote} · ${email}?`)) grant.mutate();
         }}
       >
         {t.promote}
@@ -206,8 +207,8 @@ function Review({ session, t, row, lang }: Props & { lang: string; row: z.infer<
           <button
             type="button"
             disabled={update.isPending}
-            onClick={() => {
-              if (window.confirm(`${row.email} · ${price(row.cents)}\n${warn}`))
+            onClick={async () => {
+              if (await askDecision(`${row.email} · ${price(row.cents)}\n${warn}`))
                 update.mutate({ action: 'send' });
             }}
           >
@@ -217,8 +218,8 @@ function Review({ session, t, row, lang }: Props & { lang: string; row: z.infer<
             type="button"
             className="plain"
             disabled={update.isPending}
-            onClick={() => {
-              if (window.confirm(t.rejectUnpaid)) update.mutate({ action: 'reject' });
+            onClick={async () => {
+              if (await askDecision(t.rejectUnpaid)) update.mutate({ action: 'reject' });
             }}
           >
             {t.reject}
@@ -250,8 +251,8 @@ function Review({ session, t, row, lang }: Props & { lang: string; row: z.infer<
             className="plain"
             type="button"
             disabled={update.isPending}
-            onClick={() => {
-              if (window.confirm(`${row.email} · ${price(row.cents)}\n${t.rejectUnpaid}`))
+            onClick={async () => {
+              if (await askDecision(`${row.email} · ${price(row.cents)}\n${t.rejectUnpaid}`))
                 update.mutate({ action: 'reject' });
             }}
           >

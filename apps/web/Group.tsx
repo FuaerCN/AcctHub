@@ -5,6 +5,7 @@ import { type FormAnswers, formDefinition } from '../../packages/contracts/forms
 import { catalog } from '../../packages/contracts/store.ts';
 import { formatCny } from '../../packages/money';
 import { Bundles } from './Bundles';
+import { askDecision } from './decision';
 import { type FormHandle, InlineForm } from './Forms';
 import { Amount, amount, Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
@@ -169,10 +170,10 @@ function Groups({ session, t, admin, lang }: Props & { admin: boolean; lang: str
             <button
               type="button"
               disabled={row.mine || !row.available || join.isPending}
-              onClick={() => {
+              onClick={async () => {
                 const form = handles.current.get(row.id)?.capture();
                 if (form === false || (row.form && !form)) return;
-                if (window.confirm(`${row.title} · ¥${formatCny(BigInt(row.price))}\n${t.groupHint}`)) {
+                if (await askDecision(`${row.title} · ¥${formatCny(BigInt(row.price))}\n${t.groupHint}`)) {
                   answers.current = form;
                   join.mutate(row);
                 }

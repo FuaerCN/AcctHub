@@ -3,6 +3,7 @@ import { useRef } from 'react';
 import { z } from 'zod';
 import { formatCny } from '../../packages/money';
 import { ok } from './auth';
+import { askDecision } from './decision';
 import { Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 import { type PaymentTarget, paymentRequest } from './tender';
@@ -310,8 +311,8 @@ export function Usdt({ session, t, lang, target }: Props & { lang: string; targe
             <button
               type="button"
               disabled={change.isPending}
-              onClick={() => {
-                if (window.confirm(`${confirm}\n${r.network} · ${fixed(r.units)} USDT\n${r.payer}`))
+              onClick={async () => {
+                if (await askDecision(`${confirm}\n${r.network} · ${fixed(r.units)} USDT\n${r.payer}`))
                   change.mutate({ path: 'refund', data: { id: r.id } });
               }}
             >

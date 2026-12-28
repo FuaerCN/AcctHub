@@ -6,7 +6,7 @@ import { useI18n } from '../i18n';
 import type { OrderRecord } from '../types';
 import { openConfirm } from './ConfirmDialog';
 
-const labels = {
+export const orderActionLabels = {
   'zh-CN': ['领取', '退款', '领取后无法自助退款。', '确认取消订单并退款？', '操作未确认，请重新查单。'],
   'zh-TW': ['領取', '退款', '領取後無法自助退款。', '確認取消訂單並退款？', '操作未確認，請重新查單。'],
   en: [
@@ -33,7 +33,7 @@ const labels = {
 };
 export function OrderActions({ row, update }: { row: OrderRecord; update: (next: OrderRecord) => void }) {
   const { locale } = useI18n();
-  const words = labels[locale];
+  const words = orderActionLabels[locale];
   const qc = useQueryClient();
   const op = useMutation({
     mutationFn: (action: 'claim' | 'refund') => ordersApi.finish(row.order_no, action),

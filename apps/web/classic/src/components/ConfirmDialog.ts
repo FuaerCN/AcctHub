@@ -35,7 +35,7 @@ export function clearPendingConfirm(): void {
  */
 export function openConfirm(options: ConfirmOptions): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
-    if (listeners.size === 0) {
+    if (currentPending || listeners.size === 0) {
       resolve(false);
       return;
     }

@@ -2,6 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { z } from 'zod';
 import { formatCny } from '../../packages/money';
+import { askDecision } from './decision';
 import { Amount, amount, Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
@@ -201,8 +202,8 @@ export function FulfillmentSettings({ session, lang, t }: Props & { lang: string
             <button
               type="button"
               disabled={approve.isPending}
-              onClick={() => {
-                if (window.confirm(w.confirm)) approve.mutate(item.id);
+              onClick={async () => {
+                if (await askDecision(w.confirm)) approve.mutate(item.id);
               }}
             >
               {t.approve}

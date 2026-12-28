@@ -70,14 +70,14 @@ export function Epay({ session, t, lang, target }: Props & { lang: string; targe
     },
   });
   const returned = useRef(new URLSearchParams(location.search).get('epay'));
-  const confirm = check.mutate;
+  const checkPayment = check.mutate;
   useEffect(() => {
     const id = returned.current;
     if (!id || !query.data?.enabled || !query.data.items.some((r) => r.id === id)) return;
     returned.current = null;
     window.history.replaceState(null, '', location.pathname);
-    confirm(id);
-  }, [query.data, confirm]);
+    checkPayment(id);
+  }, [query.data, checkPayment]);
   if (query.error) return <p role="alert">{t[issue(query.error)]}</p>;
   if (!query.data || (!query.data.enabled && !query.data.items.length)) return null;
   return (

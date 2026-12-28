@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { z } from 'zod';
+import { askDecision } from './decision';
 import { type Props, post } from './fields';
 import { api, issue } from './shop';
 
@@ -283,8 +284,8 @@ export function Statements({ lang, t, session }: Props & { lang: string }) {
               latest.from !== from ||
               latest.to !== to
             }
-            onClick={() => {
-              if (window.confirm(`${from} – ${to} UTC\n${warning}`)) periodCheck.mutate(true);
+            onClick={async () => {
+              if (await askDecision(`${from} – ${to} UTC\n${warning}`)) periodCheck.mutate(true);
             }}
           >
             {finalize}

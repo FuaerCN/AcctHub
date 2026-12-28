@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { z } from 'zod';
+import { askDecision } from './decision';
 import type { Text } from './fields';
 import { post } from './fields';
 import { Code } from './Security';
@@ -127,8 +128,8 @@ export function Oidc({ slug, lang, t, session = '', enter }: Props) {
           <button
             type="button"
             disabled={unlink.isPending}
-            onClick={() => {
-              if (window.confirm(w.confirm)) unlink.mutate();
+            onClick={async () => {
+              if (await askDecision(w.confirm)) unlink.mutate();
             }}
           >
             {w.unlink}

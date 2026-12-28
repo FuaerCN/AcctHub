@@ -1,19 +1,27 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useCommonModalsI18n } from '../i18n/namespaces/common-modals';
 import type { PaymentIntentInfo } from '../types';
 import { AsyncCashierModal } from './AsyncCashierModal';
 
+const presented = new WeakSet<PaymentIntentInfo>();
 export function GuestCashier({
+  autoOpen,
   token,
   initial,
   onRefresh,
 }: {
+  autoOpen: boolean;
   token: string;
   initial: PaymentIntentInfo;
   onRefresh: () => void;
 }) {
   const m = useCommonModalsI18n();
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(() =>
+    autoOpen && initial.status === 'pending' && !presented.has(initial) ? initial.intent_no : null
+  );
+  useEffect(() => {
+    presented.add(initial);
+  }, [initial]);
   const refresh = () => {
     setOpen(null);
     onRefresh();

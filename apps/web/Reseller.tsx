@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
+import { askDecision } from './decision';
 import { Notice, type Props } from './fields';
 import { api, issue } from './shop';
 
@@ -120,8 +121,8 @@ export function Reseller({ session, t, lang }: Props & { lang: string }) {
             type="button"
             className="plain"
             disabled={revoke.isPending}
-            onClick={() => {
-              if (window.confirm(w.ask)) revoke.mutate(active.id);
+            onClick={async () => {
+              if (await askDecision(w.ask)) revoke.mutate(active.id);
             }}
           >
             {w.revoke}

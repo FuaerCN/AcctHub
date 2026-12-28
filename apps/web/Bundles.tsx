@@ -5,6 +5,7 @@ import { type FormAnswers, formDefinition } from '../../packages/contracts/forms
 import { catalog } from '../../packages/contracts/store.ts';
 import { formatCny } from '../../packages/money';
 import type { Person } from './auth';
+import { askDecision } from './decision';
 import { type FormHandle, InlineForm } from './Forms';
 import { Amount, amount, Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
@@ -215,7 +216,7 @@ export function Bundles({ session, t, admin, lang }: Page & { admin: boolean }) 
       );
     },
   });
-  function submit(row: z.infer<typeof item>) {
+  async function submit(row: z.infer<typeof item>) {
     const forms: Record<string, FormAnswers> = {};
     for (const part of row.parts) {
       if (!part.form) continue;
@@ -224,9 +225,9 @@ export function Bundles({ session, t, admin, lang }: Page & { admin: boolean }) 
       forms[part.sku] = form;
     }
     if (
-      !window.confirm(
+      !(await askDecision(
         `${row.title} · ¥${formatCny(BigInt(row.price))}\n${row.parts.map((part) => part.title).join(' + ')}\n${w.confirm}`
-      )
+      ))
     )
       return;
     const input = { sku: row.sku, expectedCents: row.price, requestId: crypto.randomUUID() };

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { z } from 'zod';
+import { askDecision } from './decision';
 import { Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
@@ -154,9 +155,9 @@ function Editor({
       </p>
       <small>{data.source.description}</small>
       <form
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
-          if (window.confirm(`${publish} · ${languages[locale as keyof typeof languages]}`))
+          if (await askDecision(`${publish} · ${languages[locale as keyof typeof languages]}`))
             save.mutate(value);
         }}
       >
@@ -165,8 +166,8 @@ function Editor({
             <button
               disabled={busy}
               type="button"
-              onClick={() => {
-                if (window.confirm(send)) ai.mutate('translate');
+              onClick={async () => {
+                if (await askDecision(send)) ai.mutate('translate');
               }}
             >
               {translate}
@@ -174,8 +175,8 @@ function Editor({
             <button
               disabled={busy}
               type="button"
-              onClick={() => {
-                if (window.confirm(send)) ai.mutate('polish');
+              onClick={async () => {
+                if (await askDecision(send)) ai.mutate('polish');
               }}
             >
               {polish}
@@ -222,8 +223,8 @@ function Editor({
               type="button"
               className="plain"
               disabled={busy}
-              onClick={() => {
-                if (window.confirm(remove)) save.mutate(null);
+              onClick={async () => {
+                if (await askDecision(remove)) save.mutate(null);
               }}
             >
               {remove}

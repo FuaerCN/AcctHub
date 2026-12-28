@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
+import { askDecision } from './decision';
 import { Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
@@ -204,10 +205,10 @@ export default function Developer({ session, t, lang }: Props & { lang: string }
       </a>
       <p>{w[21]}</p>
       <form
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
-          if (command.isPending || (!sandbox && !window.confirm(w[20]))) return;
           const data = new FormData(e.currentTarget);
+          if (command.isPending || (!sandbox && !(await askDecision(w[20])))) return;
           command.mutate({ action: 'create', data });
         }}
       >
@@ -267,8 +268,8 @@ export default function Developer({ session, t, lang }: Props & { lang: string }
               className="plain"
               type="button"
               disabled={command.isPending}
-              onClick={() => {
-                if (window.confirm(w[13])) command.mutate({ action, id: app.id });
+              onClick={async () => {
+                if (await askDecision(w[13])) command.mutate({ action, id: app.id });
               }}
             >
               {action === 'rotate' ? w[11] : w[12]}

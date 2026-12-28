@@ -55,7 +55,7 @@ export const storefrontZhCN = {
   restockBtn: '到货提醒我',
   restockLoading: '登记中...',
   insufficientBalanceBtn: '余额不足 · 请前往充值中心或改选在线支付',
-  checkoutBtnPrefix: '确认结算并签发凭证',
+  checkoutBtnPrefix: '立即支付',
   totpTitle: '2FA 工具',
   totpSubtitle: '粘贴密钥即可获取动态验证码，也能生成二维码，用手机验证器扫码添加。',
   totpCloudSync: '已登录 · 加密云同步',
