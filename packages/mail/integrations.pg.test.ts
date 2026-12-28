@@ -104,6 +104,30 @@ it('商家渠道按店隔离，凭据随邮件密钥轮换，订单与工单触�
     to: 'user@example.org',
   });
   expect(await invoke('mail')).toMatchObject({ config: { has_api_key: true } });
+  const guest = randomUUID(),
+    request = randomUUID(),
+    mailbox = 'receipt@example.org';
+  await db.execute(
+    sql`insert into accounts(tenant,buyer,email,role,password_hash) values(${tenant},${guest},${`${guest}@guest.invalid`},'member','receipt')`
+  );
+  await db.execute(
+    sql`insert into guest_receipts(tenant,buyer,email,sku,digest,request_id) values(${tenant},${guest},${mailbox},${sku},${randomUUID()},${request})`
+  );
+  await post(db, tenant, 'guest-fund', 'cash', `wallet:${guest}`, 300n);
+  const shopper = { tenant, buyer: guest };
+  const sale = await buy(db, shopper, { sku, requestId: request, expectedCents: '300' });
+  expect((await send('mail/resend', { order: sale.id })).ok).toBe(false);
+  await finish(db, shopper, sale.id, 'claimed');
+  await processNext(db, tenant);
+  await processNext(db, tenant);
+  await dispatchIntegrations(db);
+  await dispatchIntegrations(db);
+  expect(
+    await db.execute(
+      sql`select recipient,status from integration_deliveries where tenant=${tenant} and scene='order.delivered' and reference=${sale.id} and recipient<>''`
+    )
+  ).toMatchObject([{ recipient: mailbox, status: 'sent' }]);
+  expect(await invoke('mail/resend', { order: sale.id })).toMatchObject({ to: mailbox, mail_status: 'sent' });
   await invoke('hook/remove', { id });
   expect(await invoke('hook')).toEqual({ webhooks: [] });
   actor.role = 'member';

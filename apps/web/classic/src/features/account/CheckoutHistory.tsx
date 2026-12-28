@@ -1,10 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useState } from 'react';
+import { RefundQueue } from '../../../../RefundQueue';
 import { cancelPayment, checkoutHistory, resumeCheckout } from '../../api/direct-payment';
 import { session } from '../../api/orders.api';
 import { yuan } from '../../api/platform';
 import { openConfirm } from '../../components/ConfirmDialog';
+import { dictionary } from '../../components/commerce-copy';
 import { words } from '../../components/guest-words';
+import { OrderProgress } from '../../components/OrderProgress';
 import { useI18n } from '../../i18n';
 import { useAccountI18n } from '../../i18n/namespaces/account';
 import { useCommonModalsI18n } from '../../i18n/namespaces/common-modals';
@@ -102,7 +105,18 @@ export function CheckoutHistory({ refresh }: { refresh: () => void }) {
                 {acc.navOrders}
               </a>
             )}
-            {late && <p className="w-full text-[var(--danger)]">{text[2]}</p>}
+            {row.orderId && <OrderProgress id={row.orderId} state={row.state} />}
+            {late && (
+              <div className="acct-commerce w-full">
+                <RefundQueue
+                  t={dictionary[locale]}
+                  lang={locale}
+                  session={session()}
+                  checkout={row.id}
+                  showEmpty
+                />
+              </div>
+            )}
             {row.state === 'pending' && !late && (
               <>
                 {row.payments.length > 0 && (

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
-import { service } from '../../../RefundQueue';
+import { journey } from '../../../JourneyText';
+import { RefundQueue } from '../../../RefundQueue';
 import { api, download } from '../../../shop';
 import { cancelPayment, resumeCheckout } from '../api/direct-payment';
 import {
@@ -15,6 +16,7 @@ import { useI18n } from '../i18n';
 import { useDisplayCurrency } from '../lib/currency';
 import { toast } from '../lib/toast';
 import { openConfirm } from './ConfirmDialog';
+import { dictionary } from './commerce-copy';
 import { GuestCashier } from './GuestCashier';
 import { words } from './guest-words';
 import { orderActionLabels } from './OrderActions';
@@ -271,8 +273,6 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
   const [asset, setAsset] = useState<z.infer<typeof item>>();
   const [message, setMessage] = useState('');
   const [thread, setThread] = useState<z.infer<typeof ticket>>();
-  const [refunds, setRefunds] = useState<string[]>([]);
-  const labels = service(locale);
   const [n, reload] = useState(0);
   const row = data?.orders[0];
   const { formatMoneyFixed } = useDisplayCurrency();
@@ -292,14 +292,6 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
         setAsset(undefined);
       }
       const id = result.requestId ?? entry.requestId;
-      if ((result.orders[0]?.state === 'refunded' || result.checkout?.state === 'unallocated') && id) {
-        const items = await api(
-          z.array(z.object({ status: z.enum(['wallet', 'failed', 'waiting', 'processing', 'returned']) })),
-          token,
-          `/refunds?checkout=${id}`
-        );
-        if (live) setRefunds(items.map((i) => labels[i.status]));
-      }
       if (
         result.checkout?.state === 'pending' &&
         !result.orders.length &&
@@ -317,14 +309,7 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
     return () => {
       live = false;
     };
-  }, [token, entry.requestId, entry.payment_intent, n, labels]);
-  useEffect(() => {
-    if (!refunds.some((label) => label === labels.waiting || label === labels.processing)) return;
-    const timer = window.setTimeout(() => {
-      if (!document.hidden) refresh();
-    }, 15000);
-    return () => window.clearTimeout(timer);
-  }, [refunds, labels, refresh]);
+  }, [token, entry.requestId, entry.payment_intent, n]);
   const run = async (fn: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -367,7 +352,9 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
           {row?.reviewPending && row.state === 'reserved'
             ? w.review
             : row
-              ? w[row.state]
+              ? row.state === 'refunded'
+                ? journey(locale)('requested')
+                : w[row.state]
               : held
                 ? w[held.state]
                 : data
@@ -523,9 +510,17 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
       )}
       {(row?.state === 'refunded' || data?.checkout?.state === 'unallocated') &&
         (data?.requestId || entry.requestId) && (
-          <button type="button" className={button} disabled={busy} onClick={refresh}>
-            {w.refund} · {refunds.join(' · ') || w.waiting}
-          </button>
+          <div className="acct-commerce">
+            <RefundQueue
+              key={n}
+              t={dictionary[locale]}
+              session={token}
+              lang={locale}
+              checkout={data?.requestId ?? entry.requestId}
+              readOnly
+              showEmpty
+            />
+          </div>
         )}
       {row && <OrderProgress id={row.id} state={row.state} token={token} />}
       {row && (

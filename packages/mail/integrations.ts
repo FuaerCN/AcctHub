@@ -217,13 +217,19 @@ async function attempt(db: Db, row: Row, scene: string, recipient = '', ref = ''
  VALUES(${row.tenant},${row.seq},${row.revision},${scene},${recipient},${ref},${r.subject},${r.provider},${good(r.status) ? 'sent' : 'failed'},${r.status}) RETURNING id`);
   return { ...r, event_id: entry.id };
 }
+// 交付任务可能晚于退款或撤销。自动发送和补发都重新核对成交人及原始结算单。
+async function deliveryRecipient(db: Db, tenant: string, orderId: string) {
+  const [purchase] = await db.execute<{ email: string }>(sql`
+ SELECT coalesce(r.email,a.email) AS email FROM purchases p JOIN accounts a USING(tenant,buyer)
+ LEFT JOIN guest_receipts r ON r.tenant=p.tenant AND r.buyer=p.buyer AND r.request_id=p.request_id AND r.sku=p.sku
+ WHERE p.tenant=${tenant} AND p.id=${orderId} AND p.state='claimed'
+ AND NOT EXISTS(SELECT 1 FROM order_reversals WHERE tenant=p.tenant AND order_id=p.id)`);
+  return purchase && !purchase.email.toLowerCase().endsWith('@guest.invalid') ? purchase.email : null;
+}
 export async function resend(db: Db, { tenant }: Actor, orderId: string) {
-  const [purchase] = await db.execute<{ email: string }>(
-    sql`SELECT a.email FROM purchases p JOIN accounts a USING(tenant,buyer) WHERE p.tenant=${tenant} AND p.id=${orderId} AND p.state='claimed' AND NOT EXISTS(SELECT 1 FROM order_reversals WHERE tenant=p.tenant AND order_id=p.id)`
-  );
-  if (!purchase) throw new InvalidIntegration();
+  const to = await deliveryRecipient(db, tenant, orderId);
+  if (!to) throw new InvalidIntegration();
   const row = await load(db, tenant, 'mail');
-  const to = purchase.email;
   const status = row?.settings.enabled
     ? good((await attempt(db, row, 'resend', to, orderId)).status)
       ? 'sent'
@@ -270,13 +276,24 @@ export async function dispatchIntegrations(db: Db) {
     const [row] = await db.execute<Row>(
       sql`SELECT * FROM integration_settings WHERE tenant=${tenant} AND seq=${seq} AND revision=${task.revision}`
     );
+    const recipient =
+      row?.kind === 'mail' && task.scene === 'order.delivered'
+        ? await deliveryRecipient(db, tenant, task.reference)
+        : task.recipient;
     const r =
-      row && attempts <= 5
-        ? await deliver(row, `${tenant}:${id}`, task.scene, task.reference, task.recipient).catch(() => null)
+      row && recipient !== null && attempts <= 5
+        ? await deliver(row, `${tenant}:${id}`, task.scene, task.reference, recipient).catch(() => null)
         : null;
-    const status = !row ? 'cancelled' : r && good(r.status) ? 'sent' : attempts >= 5 ? 'failed' : 'ready';
+    const status =
+      !row || recipient === null
+        ? 'cancelled'
+        : r && good(r.status)
+          ? 'sent'
+          : attempts >= 5
+            ? 'failed'
+            : 'ready';
     await db.execute(
-      sql`UPDATE integration_deliveries SET status=${status},due=clock_timestamp()+interval '30 seconds' * ${attempts}::integer,http_status=${r?.status ?? null},subject=${r?.subject ?? ''},provider=${r?.provider ?? ''} WHERE tenant=${tenant} AND id=${id} AND attempts=${attempts} AND status='leased'`
+      sql`UPDATE integration_deliveries SET status=${status},recipient=${recipient ?? task.recipient},due=clock_timestamp()+interval '30 seconds' * ${attempts}::integer,http_status=${r?.status ?? null},subject=${r?.subject ?? ''},provider=${r?.provider ?? ''} WHERE tenant=${tenant} AND id=${id} AND attempts=${attempts} AND status='leased'`
     );
   }
 }

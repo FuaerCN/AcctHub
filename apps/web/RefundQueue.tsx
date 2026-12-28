@@ -21,7 +21,7 @@ const labels = {
     waiting: '待审核',
     processing: '原路处理中',
     returned: '已原路退回',
-    failed: '原路失败，请核对钱包',
+    failed: '原路退回失败，请联系商家核对',
     wallet: '已退钱包',
     accept: '同意改退钱包，放弃原路退款',
     approve: '批准原路退款',
@@ -43,7 +43,7 @@ const labels = {
     waiting: '待審核',
     processing: '原路處理中',
     returned: '已原路退回',
-    failed: '原路失敗，請核對錢包',
+    failed: '原路退回失敗，請聯絡商家確認',
     wallet: '已退錢包',
     accept: '同意改退錢包，放棄原路退款',
     approve: '批准原路退款',
@@ -65,7 +65,7 @@ const labels = {
     waiting: 'Awaiting review',
     processing: 'Returning to original method',
     returned: 'Returned to original method',
-    failed: 'Return failed, check wallet',
+    failed: 'Refund failed. Contact the shop.',
     wallet: 'Returned to wallet',
     accept: 'Accept wallet instead and waive original refund',
     approve: 'Approve original refund',
@@ -87,7 +87,7 @@ const labels = {
     waiting: '審査待ち',
     processing: '元の決済方法へ返金中',
     returned: '元の決済方法へ返金済み',
-    failed: '返金失敗、残高を確認',
+    failed: '返金失敗。店舗にお問い合わせください',
     wallet: '残高に返金済み',
     accept: '元の決済方法への返金を放棄し残高で受け取る',
     approve: '元の決済方法への返金を承認',
@@ -109,7 +109,7 @@ const labels = {
     waiting: '검토 대기',
     processing: '원 결제 수단 처리 중',
     returned: '원 결제 수단 환불 완료',
-    failed: '환불 실패, 지갑 확인',
+    failed: '환불 실패. 판매자에게 문의하세요',
     wallet: '지갑 환불 완료',
     accept: '원 결제 환불 포기 및 지갑 환불 동의',
     approve: '원 결제 환불 승인',
@@ -127,6 +127,7 @@ const refunds = z.array(
     provider: z.enum(['stripe', 'alipay', 'epay', 'usdt']),
     cents: z.string(),
     created: z.string(),
+    resolvedAt: z.string().nullish(),
     own: z.boolean(),
     title: z.string(),
     orderId: z.uuid().nullable(),
@@ -139,11 +140,13 @@ export function RefundQueue({
   lang,
   checkout,
   showEmpty,
-}: Props & { lang: string; checkout?: string; showEmpty?: boolean }) {
+  readOnly,
+}: Props & { lang: string; checkout?: string; showEmpty?: boolean; readOnly?: boolean }) {
   const w = service(lang);
   const client = useQueryClient();
   const list = useQuery({
     queryKey: ['refunds', checkout],
+    gcTime: 0,
     queryFn: ({ signal }) =>
       api(refunds, session, checkout ? `/refunds?checkout=${checkout}` : '/refunds', { signal }),
     refetchInterval:
@@ -182,6 +185,9 @@ export function RefundQueue({
   return (
     <section>
       <h3>{w.title}</h3>
+      <button type="button" disabled={list.isFetching} onClick={() => void list.refetch()}>
+        {t.refresh}
+      </button>
       {list.data.map((r) => {
         const label = r.own ? w.accept : w.approve;
         const value = `${r.provider} · ¥${formatCny(BigInt(r.cents))}`;
@@ -192,9 +198,10 @@ export function RefundQueue({
             </b>
             <p>
               {r.orderId ?? w.late} · {new Date(r.created).toLocaleString(lang)}
+              {r.resolvedAt && <> → {new Date(r.resolvedAt).toLocaleString(lang)}</>}
             </p>
             <small>{r.receipt}</small>
-            {r.status === 'waiting' && (
+            {!readOnly && r.status === 'waiting' && (
               <button
                 type="button"
                 disabled={action.isPending}

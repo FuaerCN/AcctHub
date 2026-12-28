@@ -120,6 +120,7 @@ export function refundQueue(
   checkout?: string
 ) {
   return db.execute(sql`select r.payment,r.provider,r.receipt_id as receipt,r.cents::text,r.created_at as created,
+ case when r.destination='wallet' then r.resolved_at else coalesce(s.resolved_at,a.resolved_at,u.resolved_at) end as "resolvedAt",
  r.buyer=${buyer} as own,c.title,case when p.state='applied' then c.order_id end as "orderId",
  case when r.destination='wallet' then 'wallet' when r.destination is null then 'waiting'
  when coalesce(s.state,a.state,u.state) in ('succeeded','paid') then 'returned'

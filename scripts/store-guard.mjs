@@ -261,6 +261,8 @@ const extraReaders = {
     'packages/operations',
   ],
   credit_plans: ['packages/operations', 'packages/referrals'],
+  // 交付邮件按租户、买家、结算号和规格核对收件地址。
+  guest_receipts: ['packages/mail'],
   mail_outbox: ['packages/operations'],
   jobs: ['packages/operations'],
   purchases: [
