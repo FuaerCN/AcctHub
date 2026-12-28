@@ -15,6 +15,7 @@ import { dueTenants, processNext } from '../../packages/jobs/timeline.ts';
 import { verifyDataKeys } from '../../packages/keys/index.ts';
 import { queueAlerts } from '../../packages/mail/alerts.ts';
 import { drainMail } from '../../packages/mail/index.ts';
+import { dispatchIntegrations } from '../../packages/mail/integrations.ts';
 import { dispatchPrices } from '../../packages/operations/notifications.ts';
 import { gateways } from '../../packages/payments/index.ts';
 import { recoverTopups } from '../../packages/payments/recover.ts';
@@ -75,6 +76,7 @@ async function submitRefunds() {
   }
 }
 const loops = [
+  schedule('integrations', 5000, controller.signal, () => dispatchIntegrations(db)),
   schedule('automatic-refunds', 60000, controller.signal, submitRefunds),
   schedule('prices', 30000, controller.signal, () => dispatchPrices(db)),
   schedule('forms', 600000, controller.signal, () => purgeForms(db)),

@@ -81,12 +81,14 @@ export function OAuthConfigPanel({ mode, showToast, onError }: OAuthConfigPanelP
   const oa = useOAuthI18n();
   const configQuery = useSiteOAuthConfigQuery(mode);
   const saveMutation = useSaveSiteOAuthConfigMutation(mode);
+  const [enabled, setEnabled] = useState(false);
   const [callbackBaseUrl, setCallbackBaseUrl] = useState('');
   const [drafts, setDrafts] = useState<ProviderDraftMap>(createEmptyDrafts);
 
   useEffect(() => {
     const data = configQuery.data;
     if (!data) return;
+    setEnabled(!!data.oidc?.enabled);
     setCallbackBaseUrl(data.callback_base_url || '');
     const next = createEmptyDrafts();
     for (const item of data.providers) {
@@ -132,6 +134,14 @@ export function OAuthConfigPanel({ mode, showToast, onError }: OAuthConfigPanelP
 
   const handleSave = async () => {
     try {
+      if (configQuery.data?.oidc) {
+        await saveMutation.mutateAsync({
+          providers: {},
+          oidc: { enabled, version: configQuery.data.oidc.version },
+        });
+        showToast(oa.savedToast);
+        return;
+      }
       const providersPayload: Partial<
         Record<
           OAuthProvider,
@@ -170,6 +180,55 @@ export function OAuthConfigPanel({ mode, showToast, onError }: OAuthConfigPanelP
     );
   }
 
+  if (!configQuery.data) return <p role="alert">{oa.loadFailed}</p>;
+  const info = configQuery.data.oidc;
+  if (info)
+    return (
+      <div className="paper-card rounded-2xl p-6 space-y-5">
+        <h2 className="font-editorial text-xl font-semibold flex items-center gap-2">
+          <KeyRound className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+          {mode === 'admin' ? oa.panelTitleAdmin : oa.panelTitleAgent}
+        </h2>
+        <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+          {oa.oidcPolicy}
+        </p>
+        {info.issuer ? (
+          <>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+              {oa.enabledLabel} · OpenID Connect
+            </label>
+            <div className="rounded-xl border p-4 space-y-3 text-xs break-all">
+              <p>{info.issuer}</p>
+              <p>
+                {oa.clientIdLabel} · {info.client_id}
+              </p>
+              <p>{oa.callbackUrlLabel}</p>
+              <button
+                type="button"
+                onClick={() => void handleCopy(`${info.origin}/api/oidc/callback`)}
+                className="inline-flex items-center gap-2"
+              >
+                <Copy className="w-4 h-4" />
+                {info.origin}/api/oidc/callback
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={saveMutation.isPending || enabled === info.enabled}
+              onClick={() => void handleSave()}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-medium cursor-pointer disabled:opacity-60"
+              style={{ backgroundColor: 'var(--accent)', color: '#FAF9F5' }}
+            >
+              <Save className="w-4 h-4" />
+              {saveMutation.isPending ? oa.savingBtn : oa.saveBtn}
+            </button>
+          </>
+        ) : (
+          <p>{oa.bindingsEmptyProviders}</p>
+        )}
+      </div>
+    );
   return (
     <div className="paper-card rounded-2xl p-6 space-y-5">
       <div>

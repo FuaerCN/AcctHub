@@ -1,5 +1,6 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
+import { z } from 'zod';
 import {
   customization,
   customize,
@@ -11,11 +12,14 @@ import {
   sales,
   updatePreferences,
 } from '../../packages/branches/desk.ts';
+import { activeHosts } from '../../packages/branches/governance.ts';
 import { available, command, list, openBranch } from '../../packages/branches/index.ts';
 import { apply, priceInput, styleInput } from '../../packages/branches/prices.ts';
 import { allowance } from '../../packages/identity/index.ts';
 import { hosts, mappedSlug } from '../../packages/sites/index.ts';
+import { agreement, authorizeSupply, fund } from '../../packages/store/consignment.ts';
 import type { Actor } from '../../packages/store/index.ts';
+import { installGovernance } from './governance.ts';
 
 // 绑定域名只允许访问所属店铺，跳转分店须使用未绑定租户的可信主站。
 function storefront(request: string) {
@@ -36,6 +40,21 @@ export function installBranches(
   db: PostgresJsDatabase,
   scoped: PostgresJsDatabase
 ) {
+  installGovernance(app, db, scoped);
+  app.post('/api/branches/consignments', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'agent') return c.json({ code: 'FORBIDDEN' }, 403);
+    const parsed = agreement.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await authorizeSupply(db, actor, parsed.data));
+  });
+  app.post('/api/branches/orders/:id/fund', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'agent') return c.json({ code: 'FORBIDDEN' }, 403);
+    const id = z.uuid().safeParse(c.req.param('id'));
+    if (!id.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await fund(db, id.data, actor));
+  });
   app.get('/api/branches/summary', async (c) => {
     const actor = c.get('actor');
     if (actor.role !== 'agent') return c.json({ code: 'FORBIDDEN' }, 403);
@@ -88,7 +107,10 @@ export function installBranches(
   app.get('/api/branches', async (c) => {
     const data = await list(db, c.get('actor'));
     if (!data) return c.json({ code: 'FORBIDDEN' }, 403);
-    const entries = Object.entries(hosts());
+    const entries = [
+      ...(await activeHosts(scoped, c.get('actor'))).map((r) => [r.hostname, r.slug]),
+      ...Object.entries(hosts()),
+    ];
     return c.json({
       ...data,
       items: data.items.map((row) => ({

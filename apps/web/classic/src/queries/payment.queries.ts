@@ -48,7 +48,10 @@ export function hasSettledPostPayOrderHandoff(
       intent.fulfill_status === 'done' &&
       order &&
       !order.locked &&
-      (order.status === 'grouping' || order.status === 'paid' || order.status === 'awaiting_agent_funding')
+      (order.status === 'delivered' ||
+        order.status === 'grouping' ||
+        order.status === 'paid' ||
+        order.status === 'awaiting_agent_funding')
   );
 }
 

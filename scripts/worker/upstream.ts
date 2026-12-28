@@ -1,7 +1,10 @@
+import { adminApi } from '../../apps/web/classic/src/api/admin.api';
+import { adminRiskApi } from '../../apps/web/classic/src/api/admin-risk.api';
 import { getAuthScope } from '../../apps/web/classic/src/api/http';
 import { key, yuan } from '../../apps/web/classic/src/api/platform';
 import {
   type UpstreamBindingRecord,
+  type UpstreamExceptionOrderRecord,
   type UpstreamItemRecord,
   type UpstreamOrderLedgerRecord,
   type UpstreamSourceInput,
@@ -52,7 +55,32 @@ const now = () => new Date().toISOString();
 function initial(scope: string) {
   return {
     scope,
-    next: 3,
+    next: 10,
+    exceptions: products.slice(0, 3).map(
+      (p, i): UpstreamExceptionOrderRecord => ({
+        id: i + 1,
+        order_no: `DEMO-${i + 1}`,
+        user_id: null,
+        product_id: key(p.sku),
+        product_title: p.title,
+        spec_id: 'default',
+        spec_name: '',
+        quantity: 1,
+        total_amount: yuan(p.price),
+        payment_method: 'balance',
+        contact_email: '',
+        status: 'fulfillment_failed',
+        upstream_source_id: 1,
+        upstream_source_name: '星尘数字供应站',
+        upstream_order_no: '',
+        upstream_cost_total: yuan(p.price),
+        upstream_status: 'failed',
+        upstream_error: '',
+        created_at: now(),
+      })
+    ),
+    replacements: new Map<number, { revision: number; mailStatus: string }>(),
+    refunded: 0n,
     sources: [provider(1, '星尘数字供应站'), provider(2, '云端席位供应站')],
     logs: [] as UpstreamSyncLogRecord[],
     items: [] as UpstreamItemRecord[],
@@ -103,6 +131,51 @@ function catalog(id: number) {
     }
   return s.items.filter((i) => i.source_id === id);
 }
+function removeException(no: string) {
+  const s = state();
+  const row = s.exceptions.find((o) => o.order_no === no) ?? unsupported(1);
+  s.exceptions = s.exceptions.filter((o) => o !== row);
+  return row;
+}
+function simulatePurchase(productId: number, order: string, cost: number, source?: number) {
+  const s = state(),
+    supplier = source
+      ? find(s.sources, source)
+      : (s.sources.find((p) => p.status === 'active') ?? unsupported(1));
+  const cents = BigInt(Math.round(cost * 100));
+  if (
+    supplier.status !== 'active' ||
+    supplier.sandbox_mode === 'always_fail' ||
+    (supplier.cached_balance ?? 0) < cost ||
+    cents + s.spent > BigInt(s.cents)
+  )
+    unsupported(4);
+  s.spent += cents;
+  supplier.cached_balance = (Math.round((supplier.cached_balance ?? 0) * 100) - Number(cents)) / 100;
+  const reference = crypto.randomUUID();
+  s.orders.unshift({
+    id: s.next++,
+    local_order_no: order,
+    attempt_no: 1,
+    idempotency_out_trade_no: reference,
+    source_id: supplier.id,
+    source_name: supplier.name,
+    product_id: productId,
+    spec_id: 'default',
+    upstream_item_id: String(productId),
+    upstream_spec_id: '',
+    quantity: 1,
+    upstream_order_no: reference,
+    upstream_cost: cost,
+    status: 'succeeded',
+    purpose: order.startsWith('T') ? 'after_sale_replace' : 'manual_retry',
+    cards: [],
+    error_message: '',
+    created_at: now(),
+    updated_at: now(),
+  });
+  return { reference, supplier };
+}
 const demo: Partial<typeof upstreamApi> = {
   async listSources() {
     const s = state();
@@ -114,7 +187,7 @@ const demo: Partial<typeof upstreamApi> = {
           .length,
       })),
       logs: s.logs,
-      summary: { pending_orders: 0, failed_orders: 0 },
+      summary: { pending_orders: 0, failed_orders: s.exceptions.length },
       local: products.map((p) => ({ id: key(p.sku), title: p.title, specs: [] as [] })),
     });
   },
@@ -322,12 +395,60 @@ const demo: Partial<typeof upstreamApi> = {
     s.cents = input.cents;
     return { ok: true as const };
   },
+  async retryFailedOrder(no, source) {
+    const row = state().exceptions.find((o) => o.order_no === no) ?? unsupported(1);
+    const { reference } = simulatePurchase(row.product_id, no, row.upstream_cost_total, source);
+    removeException(no);
+    return { ok: true, status: 'delivered', upstream_order_no: reference, message: '' };
+  },
+  async manualFulfillOrder(no, input) {
+    if (!input.cards_text.trim() || /[\r\n]/.test(input.cards_text.trim())) unsupported(4);
+    removeException(no);
+    return { ok: true, status: 'delivered', mail_status: 'disabled' };
+  },
+  async refundFailedOrderToBalance(no, compensation) {
+    if (compensation) unsupported(4);
+    const row = removeException(no);
+    state().refunded += BigInt(Math.round(row.total_amount * 100));
+    return { ok: true, refundedToWallet: true, amount: row.total_amount };
+  },
+  async replaceTicketViaUpstream(id, payload) {
+    const s = state();
+    if (
+      !payload.revision ||
+      (payload.quantity ?? 1) !== 1 ||
+      s.replacements.get(id)?.revision === payload.revision
+    )
+      unsupported(1);
+    const { reference, supplier } = simulatePurchase(
+      key(products[0].sku),
+      `T${id}`,
+      yuan(products[0].price),
+      payload.source_id
+    );
+    s.replacements.set(id, { revision: payload.revision, mailStatus: 'failed' });
+    return {
+      ok: true,
+      status: 'delivered',
+      mailStatus: 'failed',
+      errorMessage: '',
+      cards: [],
+      upstreamOrderNo: reference,
+      upstreamSourceName: supplier.name,
+      cost: yuan(products[0].price),
+    };
+  },
+  async retryReplacementEmail(id) {
+    const r = state().replacements.get(id) ?? unsupported(1);
+    r.mailStatus = 'sent';
+    return { mailStatus: r.mailStatus };
+  },
   async getLedger() {
     const s = state(),
       remaining = BigInt(s.cents) - s.spent;
     return {
       upstream_orders: structuredClone(s.orders),
-      exception_orders: [],
+      exception_orders: structuredClone(s.exceptions),
       budget: {
         day: now().slice(0, 10),
         version: s.version,
@@ -340,3 +461,70 @@ const demo: Partial<typeof upstreamApi> = {
   },
 };
 Object.assign(upstreamApi, demo);
+
+function demoStock() {
+  return products.flatMap((p, i) =>
+    Array.from({ length: p.available }, (_, j) => ({
+      product_id: key(p.sku),
+      product_title: p.title,
+      card_id: key(`stock:${p.sku}:${j}`),
+      code: `DEMO-${i + 1}-${j + 1}`,
+    }))
+  );
+}
+const stock: Partial<typeof adminRiskApi> = {
+  async lookupCards(q) {
+    return {
+      matches: demoStock()
+        .filter((r) => r.code === q.trim())
+        .map(({ product_id, product_title, card_id }) => ({
+          product_id,
+          product_title,
+          card_id,
+          spec_id: 'default',
+          status: 'available',
+          is_loop: 0,
+          order_no: null,
+          sold_at: null,
+          card_content: `•••• · ${card_id}`,
+        })),
+    };
+  },
+  async exportCardsTxt(id) {
+    const codes = demoStock()
+      .filter((row) => row.product_id === id)
+      .map((row) => row.code);
+    if (!codes.length) unsupported(4);
+    return new Blob([codes.join('\r\n')], { type: 'text/plain;charset=utf-8' });
+  },
+  async manualConfirmOrder(id) {
+    removeException(id);
+    return { ok: true, status: 'delivered', delivered_payload: '' };
+  },
+};
+Object.assign(adminRiskApi, stock);
+
+// 演示补发仅在当前标签页更新工单展示和模拟采购记录。
+const readTicket = adminApi.getTicket;
+adminApi.getTicket = async (id: number) => {
+  const data = await readTicket(id);
+  const item = data.ticket.order_info;
+  if (item && data.ticket.category === 'after_sale' && item.status === 'delivered') {
+    const saved = state().replacements.get(id);
+    const record = state().orders.find((r) => r.local_order_no === `T${id}`);
+    const cost = record?.upstream_cost ?? 0;
+    data.replacementMailStatus = saved?.mailStatus ?? null;
+    item.upstream_info = {
+      fulfillment_source: record ? 'upstream' : 'local',
+      upstream_source_id: record?.source_id ?? null,
+      upstream_source_name: record?.source_name ?? '',
+      upstream_order_no: record?.upstream_order_no ?? '',
+      upstream_cost_total: cost,
+      upstream_status: record?.status ?? '',
+      upstream_error: '',
+      net_profit: item.total_amount - cost,
+      has_bindings: !saved,
+    };
+  }
+  return data;
+};

@@ -262,6 +262,7 @@ export interface AgentDomainConfigDto {
 
 /** 代理工作台启动聚合响应 DTO（GET /api/agent/me） */
 export interface AgentMeDto {
+  capabilities?: { allow_own_payment: boolean; allow_private_products: boolean };
   agent: AgentInfoDto | null;
   tier: AgentTierDto | null;
   next_tier: AgentTierDto | null;

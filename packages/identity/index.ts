@@ -274,3 +274,27 @@ export async function resetPassword(
     return true;
   });
 }
+
+export async function resetMember(
+  db: Db,
+  admin: SignedIn,
+  target: { buyer: string; version: number; password: string }
+) {
+  if (admin.role !== 'admin' || admin.duty || admin.buyer === target.buyer) return false;
+  const { tenant } = admin;
+  const encoded = await hash(passwordSchema.parse(target.password));
+  return db.transaction(async (tx) => {
+    const [member] = await tx.execute(
+      sql`update accounts set password_hash=${encoded},action_version=action_version+1 where tenant=${tenant} and buyer=${target.buyer} and role<>'admin' and password_hash<>'guest' and action_version=${target.version} returning buyer`
+    );
+    if (!member) return false;
+    const owner = { tenant, buyer: target.buyer };
+    await tx.execute(
+      sql`insert into member_password_changes(tenant,actor,buyer,version) values(${tenant},${admin.buyer},${target.buyer},${target.version + 1})`
+    );
+    await tx.execute(sql`delete from sessions where tenant=${tenant} and buyer=${target.buyer}`);
+    await cancelReset(tx, owner);
+    await notify(tx, owner, 'changed');
+    return true;
+  });
+}

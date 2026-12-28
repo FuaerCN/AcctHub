@@ -1,6 +1,8 @@
 import type { OAuthDict } from './zh-CN';
 
 export const oauthKo: OAuthDict = {
+  oidcPolicy:
+    '운영자가 OIDC_PROVIDERS에서 신뢰할 로그인 서비스와 인증 정보를 설정합니다. 이 매장의 로그인만 변경하며 비활성화해도 기존 연결은 유지됩니다.',
   tabLabel: '소셜 로그인',
   panelTitleAdmin: '메인 사이트 OAuth 소셜 로그인 설정',
   panelTitleAgent: '분점 독립 OAuth 소셜 로그인 설정',

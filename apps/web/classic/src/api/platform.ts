@@ -3,12 +3,15 @@ import { type Navigation, navigation } from '../../../../../packages/contracts/n
 import { catalog, type Offer } from '../../../../../packages/contracts/store';
 import { api } from '../../../shop';
 import type { BootstrapPayload, Product, UserProfile } from '../types';
+import { directMethods } from './direct-payment';
 import { ApiRequestError, getAuthToken } from './http';
+import { currentPresentation } from './presentation';
 
 type Role = 'admin' | 'member' | 'agent';
 export interface Preview {
   Banner: React.ComponentType<{ lang: string; session: string; exit: () => void }>;
   offers: Offer[];
+  payments?: BootstrapPayload['payment_methods'];
   brand: string;
   announcement: string;
   capabilities: BootstrapPayload['tenant']['capabilities'];
@@ -102,7 +105,13 @@ export async function enter(
 export function leave(token: string) {
   return api(z.object({ ok: z.literal(true) }), token, '/auth/logout', { method: 'POST' });
 }
-export function directory(offers: Offer[], brand: string, notice: string, sections: Navigation = []) {
+export function directory(
+  offers: (Offer & { selection?: boolean })[],
+  brand: string,
+  notice: string,
+  sections: Navigation = [],
+  presentation: Record<string, string> = currentPresentation()
+) {
   const ordered = (a: { sort_order: number }, b: { sort_order: number }) => a.sort_order - b.sort_order;
   const groups: BootstrapPayload['groups'] = sections
     .map((g) => ({
@@ -161,6 +170,7 @@ export function directory(offers: Offer[], brand: string, notice: string, sectio
       slug: offer.sku,
       max_quantity: 1,
       require_login: true,
+      allow_card_selection: offer.selection,
       title: offer.title,
       title_en: offer.translations?.en?.title ?? offer.title,
       subtitle: offer.variant ?? '',
@@ -199,13 +209,13 @@ export function directory(offers: Offer[], brand: string, notice: string, sectio
       isSubAgent: false,
       agentId: null,
       slug: null,
-      brandName: brand,
+      brandName: presentation.brand_name || brand,
       capabilities: preview?.capabilities,
-      brandTagline: null,
+      brandTagline: presentation.brand_tagline || null,
       markupPercent: 0,
       commissionRate: 0,
     },
-    settings: { brand_name: brand, popup_enabled: 'false' },
+    settings: { brand_name: brand, announcement_banner: notice, popup_enabled: 'false', ...presentation },
     groups,
     counts: { all: items.length, featured: items.filter((x) => x.is_featured).length },
     announcements: notice
@@ -222,7 +232,10 @@ export function directory(offers: Offer[], brand: string, notice: string, sectio
           },
         ]
       : [],
-    payment_methods: [{ id: 'balance', name: 'CNY', enabled: 1, description: '' }],
+    payment_methods: [
+      { id: 'balance', name: 'CNY', enabled: 1, description: '' },
+      ...(preview?.payments ?? []),
+    ],
   };
   const tree: Navigation = groups.map((g) => ({
     id: g.id,
@@ -251,13 +264,38 @@ export async function loadDirectory() {
   if (session) {
     const store = await api(catalog, session, '/store');
     if (preview) return directory(store.offers, preview.brand, preview.announcement);
+    const { pickRules } = await import('./selection');
+    const pick = await pickRules(session);
     const { slug } = await api(person, session, '/auth/me');
     const info = await api(
-      z.object({ brand: z.string(), announcement: z.string(), sections: navigation.nullish() }),
+      z.object({
+        brand: z.string(),
+        announcement: z.string(),
+        sections: navigation.nullish(),
+        presentation: z.record(z.string(), z.string()).optional(),
+      }),
       '',
       `/shops/${slug}`
     );
-    return directory(store.offers, info.brand || 'AcctHub', info.announcement, info.sections ?? []);
+    const result = directory(
+      [
+        ...store.offers,
+        ...pick.map((row) => ({
+          sku: row.sku,
+          kind: 'card' as const,
+          title: row.title,
+          price: row.price,
+          available: row.choices?.length ?? 0,
+          selection: true,
+        })),
+      ],
+      info.brand || 'AcctHub',
+      info.announcement,
+      info.sections ?? [],
+      info.presentation
+    );
+    result.bootstrap.payment_methods.push(...(await directMethods(session).catch(() => [])));
+    return result;
   }
   if (preview) return directory(preview.offers, preview.brand, preview.announcement);
   const data = await api(
@@ -267,11 +305,18 @@ export async function loadDirectory() {
       announcement: z.string(),
       paused: z.boolean(),
       sections: navigation.nullish(),
+      presentation: z.record(z.string(), z.string()).optional(),
     }),
     '',
     `/shops/${await shop()}`
   );
-  return directory(data.paused ? [] : data.offers, data.brand, data.announcement, data.sections ?? []);
+  return directory(
+    data.paused ? [] : data.offers,
+    data.brand,
+    data.announcement,
+    data.sections ?? [],
+    data.presentation
+  );
 }
 export function icon(title: string) {
   if (/api/i.test(title)) return 'cpu';

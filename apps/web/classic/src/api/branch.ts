@@ -198,7 +198,13 @@ export async function upgrade(payload: {
   );
 }
 const detail = z.object({
-  account: z.object({ slug: z.string(), brand: z.string(), since: z.string().nullable() }),
+  account: z.object({
+    allow_own_payment: z.boolean(),
+    allow_private_products: z.boolean(),
+    slug: z.string(),
+    brand: z.string(),
+    since: z.string().nullable(),
+  }),
   totals: z.object({ commission: z.string(), bonus: z.string(), revenue: z.string() }),
   ledger: z.array(
     z.object({ id: z.uuid(), depth: z.number(), kind: z.string(), cents: z.string(), at: z.string() })
@@ -323,6 +329,12 @@ export async function me(): Promise<Workbench> {
   const id = key(account.buyer);
   if (session() !== token) throw new Error('STALE');
   return {
+    capabilities: summary
+      ? {
+          allow_own_payment: summary.account.allow_own_payment,
+          allow_private_products: summary.account.allow_private_products,
+        }
+      : undefined,
     branch: child,
     origin: links?.origin,
     parentSlug: account.slug,

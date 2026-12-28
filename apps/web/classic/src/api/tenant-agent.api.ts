@@ -3,12 +3,13 @@ import { branchSession } from './branch';
 import * as desk from './branch-content';
 import * as products from './branch-products';
 import * as settings from './branch-settings';
+import { bindDomain, changeDomain, domains, listPlugins, savePlugin } from './governance';
 /**
  * 分站 SaaS 自治能力 API 客户端（多域名授权、跨站入口、扩展配置、分站优惠券与帮助文章）
  */
 
 import type { BundleItemDto } from '../../shared/index';
-import type { ProductCustomField, ProductFaq, ProductSpec, TenantDomainItem, WarrantyType } from '../types';
+import type { ProductCustomField, ProductFaq, ProductSpec, WarrantyType } from '../types';
 import { apiRequest } from './http';
 
 export interface AgentPrivateProductItem {
@@ -104,40 +105,11 @@ export const tenantAgentApi = {
           target_origin: string | null;
         }>('/api/agent/my-store-entry'),
 
-  listDomains: async () =>
-    !__ACCTHUB_SANDBOX__
-      ? settings.domains()
-      : apiRequest<{
-          items: TenantDomainItem[];
-          quota: {
-            allow_custom_domain: boolean;
-            max_custom_domains: number;
-            used_custom_domains: number;
-          };
-          domain_config: {
-            neutral_base_domain: string;
-            saas_cname_target: string;
-            cf_saas_enabled: boolean;
-          };
-        }>('/api/agent/domains'),
-
-  bindDomain: (payload: { hostname: string; is_primary?: boolean }) =>
-    apiRequest<{ ok: boolean; domain: TenantDomainItem; message: string }>('/api/agent/domains', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-
-  setPrimaryDomain: (id: number) =>
-    apiRequest<{ ok: boolean }>(`/api/agent/domains/${id}/primary`, { method: 'PUT' }),
-
-  verifyDomainById: (id: number) =>
-    apiRequest<{ ok: boolean; status: string; message: string; domain: TenantDomainItem }>(
-      `/api/agent/domains/${id}/verify`,
-      { method: 'POST' }
-    ),
-
-  deleteDomain: (id: number) => apiRequest<{ ok: boolean }>(`/api/agent/domains/${id}`, { method: 'DELETE' }),
-
+  listDomains: domains,
+  bindDomain,
+  setPrimaryDomain: (id: number) => changeDomain(id, { action: 'primary' }).then(() => ({ ok: true })),
+  verifyDomainById: (id: number) => changeDomain(id, { action: 'verify' }),
+  deleteDomain: (id: number) => changeDomain(id, { action: 'remove' }).then(() => ({ ok: true })),
   getSiteSettings: async () =>
     !__ACCTHUB_SANDBOX__
       ? desk.siteSettings()
@@ -305,31 +277,10 @@ export const tenantAgentApi = {
       : apiRequest<{ ok: boolean }>(`/api/agent/private-cards/${cardId}`, { method: 'DELETE' }),
 
   // 分站自有收款通道与待补款订单补发
-  listOwnPaymentPlugins: () =>
-    apiRequest<{
-      plugins: Array<{
-        id: string;
-        name: string;
-        description: string;
-        enabled: number;
-        config_json: string;
-        secrets_configured: Record<string, boolean>;
-        updated_at: string;
-      }>;
-    }>('/api/agent/payment-plugins'),
-
+  listOwnPaymentPlugins: () => listPlugins(branchSession()),
   updateOwnPaymentPlugin: (id: string, payload: { enabled?: boolean; config?: Record<string, unknown> }) =>
-    apiRequest<{ ok: boolean }>(`/api/agent/payment-plugins/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
-
-  retryOrderFunding: (orderNo: string) =>
-    apiRequest<{ ok: boolean; status: string }>(
-      `/api/agent/orders/${encodeURIComponent(orderNo)}/retry-funding`,
-      { method: 'POST' }
-    ),
-
+    savePlugin(branchSession(), id, payload),
+  retryOrderFunding: desk.fundOrder,
   listStoreOrders: (params: { q?: string; status?: string; page?: number; limit?: number } = {}) => {
     const sp = new URLSearchParams();
     if (params.q) sp.set('q', params.q);

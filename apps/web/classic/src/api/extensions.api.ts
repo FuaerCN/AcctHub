@@ -1,22 +1,11 @@
 import { z } from 'zod';
 import { api } from '../../../shop';
-import type {
-  BusinessWebhookEvent,
-  OutboundWebhookDto,
-  SelectableCardPublicDto,
-} from '../../shared/contracts/extensions.contract';
-import { apiRequest, getAuthToken } from './http';
+import { hookApi } from './connectors';
+import { getAuthToken } from './http';
+import { listChoices } from './selection';
 
 export const extensionsApi = {
-  listSelectableCards: (productIdOrSlug: string, specId?: string) => {
-    const qs = specId ? `?spec_id=${encodeURIComponent(specId)}` : '';
-    return apiRequest<{
-      allow_card_selection: boolean;
-      default_select_fee: number;
-      cards: SelectableCardPublicDto[];
-    }>(`/api/storefront/products/${encodeURIComponent(productIdOrSlug)}/selectable-cards${qs}`);
-  },
-
+  listSelectableCards: (product: string, spec?: string) => listChoices(getAuthToken() ?? '', product, spec),
   // 管理员 2FA
   getAdmin2FaStatus: () =>
     api(
@@ -44,27 +33,5 @@ export const extensionsApi = {
     }),
 
   // 业务出站 Webhook
-  listWebhooks: () =>
-    apiRequest<{ webhooks: OutboundWebhookDto[] }>('/api/admin/webhooks', {}, { admin: true }),
-  createWebhook: (payload: {
-    name: string;
-    url: string;
-    secret?: string;
-    events: BusinessWebhookEvent[];
-    enabled?: boolean;
-    allow_fulfill_override?: boolean;
-  }) =>
-    apiRequest<{ ok: boolean; webhook: OutboundWebhookDto }>(
-      '/api/admin/webhooks',
-      { method: 'POST', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
-  deleteWebhook: (id: number) =>
-    apiRequest<{ ok: boolean }>(`/api/admin/webhooks/${id}`, { method: 'DELETE' }, { admin: true }),
-  testWebhook: (id: number) =>
-    apiRequest<{ ok: boolean; status: number; error: string }>(
-      `/api/admin/webhooks/${id}/test`,
-      { method: 'POST' },
-      { admin: true }
-    ),
+  ...hookApi,
 };

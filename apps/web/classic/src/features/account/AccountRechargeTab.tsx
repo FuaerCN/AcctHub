@@ -1,3 +1,4 @@
+import { CheckoutHistory } from './CheckoutHistory';
 /**
  * 会员中心充值中心 Tab（在线余额充值与 CDK 卡密兑换）
  */
@@ -67,6 +68,20 @@ export function AccountRechargeTab({
     queryFn: ({ signal }) => rechargeHistory(signal),
     retry: false,
   });
+  const handled = useRef(false);
+  useEffect(() => {
+    if (!history.data || handled.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const row = history.data.items.find(
+      (item) =>
+        (item.method === 'Stripe' && params.get('topup') === item.id) ||
+        (item.method === 'Epay' && params.get('epay') === item.id)
+    );
+    if (!row) return;
+    handled.current = true;
+    setActiveIntent(row);
+    window.history.replaceState(window.history.state, '', window.location.pathname);
+  }, [history.data]);
   const [channel, setChannel] = useState<'wxpay' | 'alipay'>('alipay');
   const previous = useRef<RechargeInput | null>(null);
   const paymentMethods =
@@ -332,6 +347,7 @@ export function AccountRechargeTab({
           </button>
         </form>
       </div>
+      <CheckoutHistory refresh={onRefreshUser} />
       <RecentRecharges items={history.data?.items ?? []} select={setActiveIntent} />
       {activeIntent && (
         <RechargeReceipt

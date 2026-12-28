@@ -1,10 +1,18 @@
 import { z } from 'zod';
 import { api } from '../../../shop';
 import { riskControlConfigSchema } from '../../shared/contracts/risk.contract';
+import { call as connectorCall } from './connectors';
 import { getAuthRevision } from './http';
 import { session } from './orders.api';
-import { yuan } from './platform';
+import { key, skuFor, yuan } from './platform';
 
+const address = z.object({
+  id: z.int(),
+  ip_pattern: z.string(),
+  reason: z.string(),
+  created_by: z.string(),
+  created_at: z.string(),
+});
 const controls = z.object({
   sales: z.object({ paused: z.boolean(), version: z.int() }),
   delivery: z.object({
@@ -14,10 +22,32 @@ const controls = z.object({
     recent: z.int(),
     hourly: z.int(),
   }),
-  rule: z.object({ reviewCents: z.string(), minutes: z.number(), capacity: z.number() }),
-  budget: z.object({ spent: z.string(), cents: z.string() }),
+  blocks: z.array(address),
+  events: z.array(
+    z.object({
+      id: z.int(),
+      order_no: z.uuid(),
+      summary: z.string(),
+      created_at: z.string(),
+      contact_email: z.string(),
+      buyer_ip: z.string(),
+      mail_alert_count: z.int(),
+    })
+  ),
+  rule: z.object({
+    version: z.int(),
+    hourly: z.int().optional(),
+    perIp: z.int().optional(),
+    perBuyer: z.int().optional(),
+    units: z.int().optional(),
+    alerts: z.string().optional(),
+    reviewCents: z.string(),
+    minutes: z.number(),
+    capacity: z.number(),
+  }),
+  budget: z.object({ version: z.int(), spent: z.string(), cents: z.string() }),
 });
-let revision: { auth: number; version: number; delivery: number } | undefined;
+let revision: { auth: number; rule: number; budget: number; version: number; delivery: number } | undefined;
 
 import { saleDetail, salePage } from './sales';
 /**
@@ -30,7 +60,8 @@ import type {
   RiskEmergencyMode,
   RiskEventDto,
 } from '../../shared/index';
-import { apiDownloadBlob, apiRequest } from './http';
+import { memberTarget } from './admin-members.api';
+import { cents, ok, post } from './branch';
 
 export interface AdminRiskOverviewResponse {
   config: RiskControlConfig;
@@ -121,19 +152,30 @@ export interface CardLookupMatch {
 export const adminRiskApi = {
   getRiskOverview: async (): Promise<AdminRiskOverviewResponse> => {
     const auth = getAuthRevision();
-    const { sales, delivery, rule, budget } = await api(controls, session(), '/manage/controls');
+    const { sales, delivery, rule, budget, blocks, events } = await api(
+      controls,
+      session(),
+      '/manage/controls'
+    );
     if (auth !== getAuthRevision()) throw new Error('STALE');
-    revision = { auth, version: sales.version, delivery: delivery.version };
+    revision = {
+      auth,
+      rule: rule.version,
+      budget: budget.version,
+      version: sales.version,
+      delivery: delivery.version,
+    };
     return {
       config: riskControlConfigSchema.parse({
         emergency_mode: sales.paused ? 'maintenance' : delivery.held ? 'hold_delivery' : 'normal',
         max_upstream_daily_spend: yuan(budget.cents),
         review_order_amount_threshold: yuan(rule.reviewCents),
         max_cards_5m: rule.minutes === 5 ? rule.capacity : 0,
-        max_cards_1h: rule.minutes === 60 ? rule.capacity : 0,
-        max_pending_orders_per_email_10m: 0,
-        max_pending_orders_per_ip_10m: 0,
-        review_order_qty_threshold: 0,
+        max_cards_1h: rule.minutes === 60 ? rule.capacity : (rule.hourly ?? 0),
+        max_pending_orders_per_email_10m: rule.perBuyer ?? 0,
+        alert_emails: rule.alerts ?? '',
+        max_pending_orders_per_ip_10m: rule.perIp ?? 0,
+        review_order_qty_threshold: rule.units ?? 0,
       }),
       live_metrics: {
         cards_5m: delivery.recent,
@@ -141,17 +183,41 @@ export const adminRiskApi = {
         upstream_spend_today: yuan(budget.spent),
         risk_review_orders: delivery.reviews,
       },
-      events: [],
-      ip_blacklist: [],
+      events: events.map((row) => ({
+        ...row,
+        severity: 'warning',
+        event_type: 'risk.review',
+        detail_json: '{}',
+      })),
+      ip_blacklist: blocks,
     };
   },
-  updateRiskConfig: (cfg: RiskControlConfig) =>
-    apiRequest<{ ok: boolean; config: RiskControlConfig }>(
-      '/api/admin/risk/config',
-      { method: 'PUT', body: JSON.stringify(cfg) },
-      { admin: true }
-    ),
-
+  async updateRiskConfig(cfg: RiskControlConfig) {
+    const r = revision;
+    if (!r || getAuthRevision() !== r.auth) throw new Error('STALE');
+    const config = riskControlConfigSchema.parse(cfg);
+    if (!config.min_cost_guard_enabled) throw new Error('INVALID');
+    await api(
+      ok,
+      session(),
+      '/manage/controls/rules',
+      post({
+        rule: {
+          version: r.rule,
+          minutes: 5,
+          capacity: config.max_cards_5m,
+          hourly: config.max_cards_1h,
+          perIp: config.max_pending_orders_per_ip_10m,
+          perBuyer: config.max_pending_orders_per_email_10m,
+          units: config.review_order_qty_threshold,
+          alerts: config.alert_emails,
+          reviewCents: cents(config.review_order_amount_threshold),
+        },
+        budget: { version: r.budget, cents: cents(config.max_upstream_daily_spend) },
+      })
+    );
+    return { ok: true, config };
+  },
   switchEmergencyMode: async (emergency_mode: RiskEmergencyMode, reason = '') => {
     if (!revision || getAuthRevision() !== revision.auth) throw new Error('STALE');
     const { version, delivery } = revision;
@@ -162,22 +228,23 @@ export const adminRiskApi = {
     return { ok: true, emergency_mode };
   },
   sendTestAlert: () =>
-    apiRequest<{ ok: boolean; mail_sent_count: number; event_id: number }>(
-      '/api/admin/risk/test-alert',
-      { method: 'POST' },
-      { admin: true }
+    connectorCall(
+      z.object({ ok: z.boolean(), mail_sent_count: z.int(), event_id: z.int() }),
+      'notify/risk',
+      {}
     ),
 
-  addIpBlacklist: (ip_pattern: string, reason = '') =>
-    apiRequest<{ ok: boolean; item: IpBlacklistItemDto }>(
-      '/api/admin/risk/ip-blacklist',
-      { method: 'POST', body: JSON.stringify({ ip_pattern, reason }) },
-      { admin: true }
-    ),
-
+  async addIpBlacklist(ip_pattern: string, reason = '') {
+    const data = await api(
+      z.object({ item: address }),
+      session(),
+      '/manage/controls/blocks',
+      post({ ip_pattern, reason })
+    );
+    return { ok: true, ...data };
+  },
   deleteIpBlacklist: (id: number) =>
-    apiRequest<{ ok: boolean }>(`/api/admin/risk/ip-blacklist/${id}`, { method: 'DELETE' }, { admin: true }),
-
+    api(ok, session(), `/manage/controls/blocks/${id}`, { method: 'DELETE' }),
   searchOrders: (params: Parameters<typeof salePage>[0]) => salePage(params),
   getOrderDetail: saleDetail,
   approveRiskOrder: async (orderNo: string, note = '') => {
@@ -187,29 +254,57 @@ export const adminRiskApi = {
     });
     return { ok: true, status: (await saleDetail(orderNo)).order.status };
   },
-  manualConfirmOrder: (orderNo: string, manual_payload = '', note = '') =>
-    apiRequest<{ ok: boolean; status: string; delivered_payload: string }>(
-      `/api/admin/orders/${encodeURIComponent(orderNo)}/manual-confirm`,
-      { method: 'POST', body: JSON.stringify({ manual_payload, note }) },
-      { admin: true }
-    ),
-
-  lookupCards: (q: string) =>
-    apiRequest<{ matches: CardLookupMatch[] }>(
-      `/api/admin/cards/lookup?q=${encodeURIComponent(q)}`,
-      {},
-      { admin: true }
-    ),
-
-  exportCardsTxt: (productId: number, specId?: string) => {
-    const qs = specId ? `?spec_id=${encodeURIComponent(specId)}` : '';
-    return apiDownloadBlob(`/api/admin/products/${productId}/cards/export${qs}`, { admin: true });
+  async manualConfirmOrder(orderNo: string, manual_payload = '', note = '') {
+    const result = await api(
+      z.object({ ok: z.literal(true), status: z.literal('delivered') }),
+      session(),
+      '/manage/stock/confirm',
+      { method: 'POST', body: JSON.stringify({ id: z.uuid().parse(orderNo), code: manual_payload, note }) }
+    );
+    return { ...result, delivered_payload: '' };
   },
-
-  resetMemberPassword: (userId: number, new_password: string) =>
-    apiRequest<{ ok: boolean }>(
-      `/api/admin/members/${userId}/password`,
-      { method: 'PUT', body: JSON.stringify({ new_password }) },
-      { admin: true }
-    ),
+  async lookupCards(q: string): Promise<{ matches: CardLookupMatch[] }> {
+    const rows = await api(
+      z.array(
+        z.object({
+          id: z.string(),
+          sku: z.uuid(),
+          title: z.string(),
+          orderId: z.uuid().nullable(),
+          sold: z.string().nullable(),
+          state: z.string().nullable(),
+          status: z.string(),
+        })
+      ),
+      session(),
+      '/manage/stock/lookup',
+      { method: 'POST', body: JSON.stringify({ code: q }) }
+    );
+    return {
+      matches: rows.map((r) => ({
+        card_id: key(`card:${r.sku}:${r.id}`),
+        product_id: key(r.sku),
+        product_title: r.title,
+        spec_id: 'default',
+        status: r.status,
+        is_loop: 0,
+        order_no: r.orderId,
+        sold_at: r.sold,
+        card_content: `•••• · ${r.id}`,
+        order_status: r.state ?? undefined,
+      })),
+    };
+  },
+  async exportCardsTxt(productId: number, specId?: string) {
+    if (specId && specId !== 'default') throw new Error('INVALID');
+    const { codes } = await api(z.object({ codes: z.array(z.string()) }), session(), '/manage/stock/export', {
+      method: 'POST',
+      body: JSON.stringify({ sku: skuFor(productId) }),
+    });
+    return new Blob([codes.join('\r\n')], { type: 'text/plain;charset=utf-8' });
+  },
+  resetMemberPassword: (id: number, password: string) => {
+    const { buyer, version } = memberTarget(id);
+    return api(ok, session(), '/manage/members/password', post({ buyer, version, password }));
+  },
 };

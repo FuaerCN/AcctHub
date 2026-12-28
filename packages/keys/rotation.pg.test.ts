@@ -8,6 +8,7 @@ import { afterAll, afterEach, expect, it, vi } from 'vitest';
 import { installRotation } from '../../apps/api/rotation.ts';
 import { issueSession, session } from '../identity/index.ts';
 import { authorize, confirm, setup } from '../identity/security.ts';
+import * as vault from '../identity/vault.ts';
 import { drainMail, notify, sendGuestCode } from '../mail/index.ts';
 import type { Actor } from '../store/index.ts';
 import { keyStatus, keysFor, material, rotateData, verifyDataKeys } from './index.ts';
@@ -39,6 +40,12 @@ it('待绑定的验证器可在线轮换，保留验证码防重与恢复码，�
   const setupInfo = await db.transaction((tx) => setup(tx, actor));
   const secret = setupInfo && new URL(setupInfo.uri).searchParams.get('secret');
   if (!secret) throw new Error('生成验证码失败');
+  const input = vault.batch.parse({ items: [{ secret }, { secret, issuer: '独立条目', digits: 8 }] });
+  const stored = await vault.add(db, actor, input);
+  if (!stored) throw new Error('保管箱保存失败');
+  const other = { tenant, buyer: randomUUID() };
+  expect((await vault.list(db, other)).items).toHaveLength(0);
+  expect(await vault.remove(db, other, stored.ids[0])).toBe(false);
   await verifyDataKeys(db, 'mfa');
   const app = new Hono<{ Variables: { actor: Actor } }>();
   app.use('*', async (c, next) => {
@@ -53,6 +60,10 @@ it('待绑定的验证器可在线轮换，保留验证码防重与恢复码，�
   using keys = keysFor('mfa');
   const key = material(keys, 2);
   vi.stubEnv('STORE_MFA_KEYS', JSON.stringify({ 2: key.toString('hex') }));
+  const restored = await vault.list(db, actor);
+  expect(restored.items.length).toBe(2);
+  expect(restored.items.every((item) => item.secret === secret)).toBe(true);
+  expect(await vault.remove(db, actor, stored.ids[0])).toBe(true);
   vi.useFakeTimers({ toFake: ['Date'] });
   const code = await generate({ secret });
   const result = await confirm(db, actor, code);

@@ -69,8 +69,9 @@ export const riskControlKo: RiskControlDict = {
   ordApproveRiskBtn: '심사 승인 및 즉시 발권',
   ordApproveRiskToast: '리스크 주문이 승인되었습니다 (상태: {status})',
   ordManualConfirmTitle: '수동 발송 / 결제 누락 복구',
-  ordManualConfirmHint: '비워두면 로컬 재고에서 자동 발권하며, 내용을 입력하면 수동 발송됩니다.',
-  ordManualPayloadPlaceholder: '선택: 수동 발송할 계정/코드 (줄바꿈 구분)',
+  ordManualConfirmHint:
+    '결제 완료 후 수령 전인 일반 주문만 가능합니다. 비워 두면 기존 재고가 사용되며 새 코드를 입력하면 기존 재고가 반환됩니다.',
+  ordManualPayloadPlaceholder: '새 코드 한 개 입력 (선택)',
   ordManualNotePlaceholder: '처리 메모 (예: 입금 확인 완료)',
   ordManualConfirmBtn: '발송 / 복구 확정',
   ordManualConfirmToast: '수동 처리가 완료되었습니다 ({status})',
@@ -78,7 +79,7 @@ export const riskControlKo: RiskControlDict = {
 
   cardLookupOpenBtn: '카드 역조회',
   cardLookupTitle: '카드/계정 내용으로 소속 주문 역조회',
-  cardLookupPlaceholder: '카드 일부, 계정 또는 이메일 입력 (최소 3자)...',
+  cardLookupPlaceholder: '전체 코드를 입력하세요. 결과에는 ID만 표시됩니다.',
   cardLookupSearchBtn: '역조회',
   cardLookupEmpty: '일치하는 카드 기록이 없습니다',
   cardExportTxtBtn: '미판매 TXT 내보내기',

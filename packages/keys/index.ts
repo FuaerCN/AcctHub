@@ -143,6 +143,7 @@ export async function verifyDataKeys(db: Db, scope: Scope) {
   using keys = keysFor(scope);
   const required = await db.execute<{ v: number }>(sql`
  SELECT DISTINCT key_version AS v ${readSource(scope)} WHERE sealed IS NOT NULL
+ ${scope === 'mail' ? sql`UNION SELECT key_version FROM integration_settings WHERE sealed IS NOT NULL` : sql`UNION SELECT key_version FROM authenticator_items`}
  UNION SELECT max(version) FROM data_rotations WHERE scope=${scope} GROUP BY tenant`);
   for (const { v } of required) await pin(db, scope, v, keys);
 }
@@ -150,7 +151,7 @@ async function current(db: Db, scope: Scope, tenant: string, keys: Versions) {
   if (!keys.size) throw new KeyFailure('UNAVAILABLE');
   const [row] = await db.execute<{ v: number }>(sql`SELECT coalesce(
  (SELECT max(version) FROM data_rotations WHERE tenant=${tenant} AND scope=${scope}),
- (SELECT max(key_version) ${readSource(scope)} WHERE tenant=${tenant} AND sealed IS NOT NULL),
+ greatest((SELECT max(key_version) ${readSource(scope)} WHERE tenant=${tenant} AND sealed IS NOT NULL),${scope === 'mail' ? sql`(SELECT max(key_version) FROM integration_settings WHERE tenant=${tenant})` : sql`(SELECT max(key_version) FROM authenticator_items WHERE tenant=${tenant})`}),
  (SELECT ${scope === 'mail' ? sql`mail_floor` : sql`mfa_floor`} FROM custody_releases ORDER BY revision DESC LIMIT 1),
  ${Math.min(...keys.keys())}::integer) AS v`);
   return row.v;
@@ -172,7 +173,18 @@ export async function keyStatus(db: Db, scope: Scope, tenant: string, keys: Vers
  WHERE tenant=${tenant} AND sealed IS NOT NULL AND key_version<>${version}`);
   return {
     version,
-    remaining: row.remaining,
+    remaining: String(
+      BigInt(row.remaining) +
+        BigInt(
+          (
+            await db.execute<{ n: string }>(
+              scope === 'mail'
+                ? sql`SELECT count(*)::text AS n FROM integration_settings WHERE tenant=${tenant} AND key_version<>${version}`
+                : sql`SELECT count(*)::text AS n FROM authenticator_items WHERE tenant=${tenant} AND key_version<>${version}`
+            )
+          )[0].n
+        )
+    ),
     available: [...keys.keys()].filter((v) => v > version).sort((a, b) => a - b),
   };
 }
@@ -214,6 +226,34 @@ export async function rotateData(
       await tx.execute(sql`${scope === 'mfa' ? sql`UPDATE account_factors` : sql`UPDATE mail_outbox`} r SET sealed=v.body,key_version=${next}
  FROM (VALUES ${sql.join(values, sql`,`)}) v(pk,body)
  WHERE r.tenant=${tenant} AND r.${column(scope)}=v.pk`);
+    }
+    if (scope === 'mfa' && rows.length < 50) {
+      const items = await tx.execute<Entry>(
+        sql`SELECT tenant,buyer,id,sealed,key_version FROM authenticator_items WHERE tenant=${tenant} AND key_version<>${next} ORDER BY buyer,id LIMIT ${50 - rows.length} FOR UPDATE SKIP LOCKED`
+      );
+      for (const item of items) {
+        const binding = `vault:${tenant}:${item.buyer}:${item.id}`;
+        const sealed = withPlaintext(material(keys, item.key_version), binding, item.sealed, (bytes) =>
+          encrypt(target, binding, bytes)
+        );
+        await tx.execute(
+          sql`UPDATE authenticator_items SET sealed=${sealed},key_version=${next} WHERE tenant=${tenant} AND buyer=${item.buyer} AND id=${item.id}`
+        );
+      }
+    }
+    if (scope === 'mail' && rows.length < 50) {
+      const configs = await tx.execute<Entry>(
+        sql`SELECT tenant,buyer,id,sealed,key_version FROM integration_settings WHERE tenant=${tenant} AND key_version<>${next} ORDER BY id LIMIT ${50 - rows.length} FOR UPDATE SKIP LOCKED`
+      );
+      for (const row of configs) {
+        const binding = `integration:${tenant}:${row.id}`;
+        const sealed = withPlaintext(material(keys, row.key_version), binding, row.sealed, (bytes) =>
+          encrypt(target, binding, bytes)
+        );
+        await tx.execute(
+          sql`UPDATE integration_settings SET sealed=${sealed},key_version=${next} WHERE tenant=${tenant} AND id=${row.id}`
+        );
+      }
     }
     return await keyStatus(tx, scope, tenant, keys);
   });

@@ -113,3 +113,32 @@ it('可信域名选择唯一商店，只有本站管理员能发布，变更同�
   ).toBe(409);
   expect(await db.execute(sql`SELECT 1 FROM site_changes WHERE tenant=${a.tenant}`)).toHaveLength(3);
 });
+
+it('品牌和展示偏好同版本提交，仅公开白名单字段，陈旧提交回滚', async () => {
+  vi.unstubAllEnvs();
+  const a = await fixture();
+  const base = 'https://main.invalid/api';
+  const data = {
+    kind: 'brand',
+    revision: 0,
+    settings: { brand_tagline: '青山', show_api_docs: true, downline_popup_history: 'private' },
+    command: { version: 1, type: 'brand', brand: '商城', announcement: '公告' },
+  };
+  const save = (token: string) =>
+    app.request(`${base}/branches/desk/customize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(data),
+    });
+  expect((await save(a.member)).status).toBe(403);
+  expect((await save(a.admin)).status).toBe(200);
+  data.command.version = 2;
+  data.command.brand = '不应提交';
+  expect((await save(a.admin)).status).toBe(409);
+  const info = (await (await app.request(`${base}/shops/${a.slug}`)).json()) as {
+    brand: string;
+    presentation: Record<string, string>;
+  };
+  expect(info.brand).toBe('商城');
+  expect(info.presentation).toEqual({ brand_tagline: '青山', show_api_docs: 'true' });
+});

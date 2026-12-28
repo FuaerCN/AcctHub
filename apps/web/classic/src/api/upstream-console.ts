@@ -111,11 +111,15 @@ const order = z.object({
   cents: amount,
   requestId: z.uuid(),
   remoteRequest: z.string(),
+  localOrder: z.uuid().nullable(),
   remoteId: z.string().nullable(),
   state: z.enum(['unknown', 'review', 'imported', 'rejected']),
   createdAt: z.string(),
 });
 const dashboard = z.object({
+  exceptions: z.array(
+    z.object({ id: z.uuid(), sku: z.uuid(), title: z.string(), price: amount, cost: amount, at: z.string() })
+  ),
   providers: z.array(z.object({ id: z.string(), protocol: z.string(), origin: z.string() })),
   settings: z.array(
     z.object({
@@ -124,6 +128,7 @@ const dashboard = z.object({
       name: z.string(),
       enabled: z.boolean(),
       threshold: amount,
+      archived: z.boolean(),
     })
   ),
   local: z.array(z.object({ sku: z.uuid(), title: z.string(), cost: amount })),
@@ -209,6 +214,7 @@ function sourceMeta(data: Snapshot, source: string) {
   );
 }
 type Directory = {
+  standby?: { id: string; origin: string }[];
   sources: UpstreamSourceRecord[];
   logs: UpstreamSyncLogRecord[];
   summary?: { pending_orders: number; failed_orders: number };
@@ -231,51 +237,56 @@ export async function directory(): Promise<Directory> {
     message: l.succeeded ? note(3) : note(1),
     created_at: l.at,
   }));
-  const sources: UpstreamSourceRecord[] = data.providers.map((p) => {
-    const info = sourceMeta(data, p.id);
-    const id = sourceId(p.id);
-    providers.set(id, info);
-    const last = data.logs.find((l) => l.source === p.id);
-    const bindings = data.rules.flatMap((r) => r.choices).filter((c) => c.source === p.id);
-    const draft = emptySourceDraft(0);
-    if (!draft.order_template || !draft.response_mapping) unsupported(1);
-    return {
-      ...draft,
-      order_template: draft.order_template,
-      response_mapping: draft.response_mapping,
-      id,
-      name: info.name,
-      app_id: p.id,
-      version: info.version,
-      adapter_type:
-        p.protocol === 'accthub' ? 'accthub_v1' : p.protocol === 'json' ? 'generic_json' : p.protocol,
-      auth_mode: 'header_bearer',
-      base_url: p.origin,
-      order_url: '',
-      query_order_url: '',
-      balance_url: '',
-      proxy_relay_url: '',
-      has_api_key: true,
-      status: info.enabled ? 'active' : 'paused',
-      cached_balance: last?.balance ? yuan(last.balance) : null,
-      low_balance_threshold: yuan(info.threshold),
-      balance_updated_at: last?.balance ? last.at : null,
-      auto_republish_on_restock: 0,
-      auto_sync_enabled: 0,
-      sync_interval_minutes: 0,
-      sandbox_mode: '',
-      last_sync_at: last?.at ?? null,
-      last_sync_status: last ? (last.succeeded ? 'success' : 'failed') : null,
-      last_sync_message: null,
-      total_items: last?.total ?? 0,
-      collected_items: bindings.length,
-      sold_out_items: last?.sold ?? 0,
-      active_bindings: bindings.filter((c) => c.enabled && info.enabled).length,
-      pricing_rules: { markup_percent: 0, markup_fixed: 0, rounding: 'none', price_spike_guard_pct: 0 },
-    };
-  });
+  const standby = data.providers.filter((p) => data.settings.some((s) => s.source === p.id && s.archived));
+  for (const p of standby) providers.set(sourceId(p.id), sourceMeta(data, p.id));
+  const sources: UpstreamSourceRecord[] = data.providers
+    .filter((p) => !standby.includes(p))
+    .map((p) => {
+      const info = sourceMeta(data, p.id);
+      const id = sourceId(p.id);
+      providers.set(id, info);
+      const last = data.logs.find((l) => l.source === p.id);
+      const bindings = data.rules.flatMap((r) => r.choices).filter((c) => c.source === p.id);
+      const draft = emptySourceDraft(0);
+      if (!draft.order_template || !draft.response_mapping) unsupported(1);
+      return {
+        ...draft,
+        order_template: draft.order_template,
+        response_mapping: draft.response_mapping,
+        id,
+        name: info.name,
+        app_id: p.id,
+        version: info.version,
+        adapter_type:
+          p.protocol === 'accthub' ? 'accthub_v1' : p.protocol === 'json' ? 'generic_json' : p.protocol,
+        auth_mode: 'header_bearer',
+        base_url: p.origin,
+        order_url: '',
+        query_order_url: '',
+        balance_url: '',
+        proxy_relay_url: '',
+        has_api_key: true,
+        status: info.enabled ? 'active' : 'paused',
+        cached_balance: last?.balance ? yuan(last.balance) : null,
+        low_balance_threshold: yuan(info.threshold),
+        balance_updated_at: last?.balance ? last.at : null,
+        auto_republish_on_restock: 0,
+        auto_sync_enabled: 0,
+        sync_interval_minutes: 0,
+        sandbox_mode: '',
+        last_sync_at: last?.at ?? null,
+        last_sync_status: last ? (last.succeeded ? 'success' : 'failed') : null,
+        last_sync_message: null,
+        total_items: last?.total ?? 0,
+        collected_items: bindings.length,
+        sold_out_items: last?.sold ?? 0,
+        active_bindings: bindings.filter((c) => c.enabled && info.enabled).length,
+        pricing_rules: { markup_percent: 0, markup_fixed: 0, rounding: 'none', price_spike_guard_pct: 0 },
+      };
+    });
   return {
     sources,
+    standby,
     logs,
     summary: {
       pending_orders: data.orders.filter((o) => o.state === 'unknown' || o.state === 'review').length,
@@ -285,11 +296,37 @@ export async function directory(): Promise<Directory> {
   };
 }
 
+const created = z.object({ ok: z.literal(true), version: z.int() });
+export async function create(input: UpstreamSourceInput, creationKey: string) {
+  if (!input.app_id) unsupported(0);
+  const id = sourceId(input.app_id);
+  const prior = lookup(providers, id);
+  const next = {
+    source: prior.source,
+    version: prior.version,
+    name: input.name,
+    enabled: input.status !== 'paused',
+    threshold: money(input.low_balance_threshold ?? 0),
+  };
+  const result = await api(
+    created,
+    session(),
+    '/upstream/providers',
+    post({ ...next, action: 'create', creationKey })
+  );
+  providers.set(id, { ...next, version: result.version });
+  return { ok: true, id };
+}
+export async function archive(id: number) {
+  const { source, version } = lookup(providers, id);
+  return api(ok, session(), '/upstream/providers', post({ action: 'archive', source, version }));
+}
 export async function configure(id: number, input: Partial<UpstreamSourceInput> & { version?: number }) {
   const info = lookup(providers, id);
-  if (input.version !== info.version) unsupported(1);
+  if (input.version !== undefined && input.version !== info.version) unsupported(1);
   const next = {
-    ...info,
+    source: info.source,
+    version: info.version,
     name: input.name ?? info.name,
     enabled: input.status ? input.status === 'active' : info.enabled,
     threshold:
@@ -546,7 +583,7 @@ export async function ledger() {
     requests.set(id, o.requestId);
     return {
       id,
-      local_order_no: '',
+      local_order_no: o.localOrder ?? '',
       attempt_no: 1,
       idempotency_out_trade_no: o.remoteRequest,
       source_id: sourceId(o.source),
@@ -559,7 +596,7 @@ export async function ledger() {
       upstream_order_no: o.remoteId ?? o.requestId,
       upstream_cost: yuan(o.cents),
       status: states[o.state],
-      purpose: 'restock_pull',
+      purpose: o.localOrder ? 'manual_retry' : 'restock_pull',
       cards: [],
       error_message: '',
       local_product_title: data.local.find((l) => l.sku === o.sku)?.title,
@@ -569,7 +606,31 @@ export async function ledger() {
   });
   return {
     upstream_orders: rows,
-    exception_orders: [] as UpstreamExceptionOrderRecord[],
+    exception_orders: data.exceptions.map((e): UpstreamExceptionOrderRecord => {
+      const prior = rows.find((o) => o.local_order_no === e.id);
+      const pending = prior?.status === 'pending' || prior?.status === 'timeout_unknown';
+      return {
+        id: key(e.id),
+        order_no: e.id,
+        user_id: null,
+        product_id: key(e.sku),
+        product_title: e.title,
+        spec_id: 'default',
+        spec_name: '',
+        quantity: 1,
+        total_amount: yuan(e.price),
+        payment_method: 'balance',
+        contact_email: '',
+        status: pending ? 'upstream_pending' : 'fulfillment_failed',
+        upstream_source_id: prior?.source_id ?? null,
+        upstream_source_name: prior?.source_name ?? null,
+        upstream_order_no: prior?.upstream_order_no ?? '',
+        upstream_cost_total: yuan(e.cost),
+        upstream_status: prior?.status ?? '',
+        upstream_error: '',
+        created_at: e.at,
+      };
+    }),
     budget: data.budget,
   };
 }
@@ -594,4 +655,81 @@ export function parseBudget(raw: string) {
   const value = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'));
   if (value > 9223372036854775807n) unsupported(1);
   return String(value);
+}
+
+const delivery = z.object({
+  status: z.string(),
+  reference: z.string(),
+  source: z.string(),
+  cents: amount,
+  mail: z.string(),
+});
+export async function retryOrder(id: string, source?: number) {
+  const res = await api(
+    delivery,
+    session(),
+    `/upstream/orders/${z.uuid().parse(id)}/retry`,
+    post({ source: source ? lookup(providers, source).source : undefined })
+  );
+  if (res.status === 'failed') unsupported(1);
+  return {
+    ok: true,
+    status: res.status,
+    upstream_order_no: res.reference,
+    message: res.status === 'pending' ? note(2) : '',
+  };
+}
+export async function manual(
+  id: string,
+  input: { cards_text: string; upstream_order_no?: string; upstream_cost?: number }
+): Promise<{ ok: boolean; status: string; mail_status: 'pending' | 'sent' | 'disabled' | 'failed' }> {
+  return api(
+    z.object({ ok: z.boolean(), status: z.string(), mail_status: z.enum(['disabled', 'sent', 'failed']) }),
+    session(),
+    `/upstream/orders/${z.uuid().parse(id)}/manual`,
+    post({
+      code: input.cards_text,
+      source: input.upstream_order_no,
+      cost: input.upstream_cost === undefined ? undefined : money(input.upstream_cost),
+    })
+  );
+}
+export async function refundOrder(id: string, compensation: boolean) {
+  if (compensation) unsupported(1);
+  const res = await api(
+    z.object({ status: z.literal('refunded'), price: amount }),
+    session(),
+    `/upstream/orders/${z.uuid().parse(id)}/refund`,
+    post({})
+  );
+  return { ok: true, refundedToWallet: true, amount: yuan(res.price) };
+}
+export async function replace(
+  id: number,
+  input: { revision: number; quantity?: number; source_id?: number; note?: string }
+) {
+  if ((input.quantity ?? 1) !== 1) unsupported(4);
+  const res = await api(
+    delivery,
+    session(),
+    `/upstream/tickets/${id}/replace`,
+    post({
+      revision: input.revision,
+      note: input.note,
+      source: input.source_id ? lookup(providers, input.source_id).source : undefined,
+    })
+  );
+  return {
+    ok: res.status === 'delivered',
+    status: res.status,
+    mailStatus: res.mail,
+    errorMessage: res.status === 'failed' ? note(1) : '',
+    cards: [] as string[],
+    upstreamOrderNo: res.reference,
+    upstreamSourceName: res.source,
+    cost: yuan(res.cents),
+  };
+}
+export async function resend(id: number) {
+  return api(z.object({ mailStatus: z.string() }), session(), `/upstream/tickets/${id}/mail`, post({}));
 }

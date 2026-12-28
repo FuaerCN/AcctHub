@@ -1,0 +1,201 @@
+import { z } from 'zod';
+import { type BuyCommand, checkout } from '../../../../../packages/contracts/store';
+import { api } from '../../../shop';
+import { paymentRequest } from '../../../tender';
+import type { OrderRecord, PaymentIntentInfo } from '../types';
+import { currentReceipt, type Method, recharge } from './recharge.api';
+
+const methods = {
+  stripe: 'Stripe',
+  alipay: 'Alipay',
+  epay_alipay: 'Epay · Alipay',
+  epay_wxpay: 'Epay · WeChat Pay',
+  usdt_trc20: 'USDT · TRC20',
+  usdt_erc20: 'USDT · ERC20',
+  usdt_bep20: 'USDT · BEP20',
+};
+const channel = z.enum([
+  'stripe',
+  'alipay',
+  'epay_alipay',
+  'epay_wxpay',
+  'usdt_trc20',
+  'usdt_erc20',
+  'usdt_bep20',
+]);
+export async function directMethods(token: string) {
+  const ids = await api(z.array(channel), token, '/checkout/methods');
+  return ids.map((id) => ({ id, name: methods[id], enabled: 1, description: '' }));
+}
+const post = (body: object) => ({ method: 'POST', body: JSON.stringify(body) });
+const source = z.enum(['stripe', 'alipay', 'epay', 'usdt']);
+function method(name: string): Method {
+  if (name === 'stripe') return 'Stripe';
+  if (name === 'alipay') return 'Alipay';
+  if (name.startsWith('epay_')) return 'Epay';
+  return z.enum(['TRC20', 'ERC20', 'BEP20']).parse(name.slice(5).toUpperCase());
+}
+export async function startCheckout(token: string, command: BuyCommand, name: string) {
+  const selected = channel.parse(__ACCTHUB_SANDBOX__ ? 'alipay' : name);
+  const [type, variant] = selected.split('_');
+  const provider = source.parse(type);
+  const network = method(selected);
+  if (provider === 'stripe' && BigInt(command.expectedCents) < 500n) throw new Error('INVALID');
+  const held = await api(checkout, token, '/checkout', post(command));
+  if (
+    held.requestId !== command.requestId ||
+    held.expectedCents !== command.expectedCents ||
+    held.sku !== command.sku
+  )
+    throw new Error('CONFLICT');
+  const request = await paymentRequest(
+    token,
+    { id: held.requestId, cents: held.expectedCents },
+    provider,
+    provider === 'usdt' ? network : variant
+  );
+  if (request.cents !== held.expectedCents) throw new Error('CONFLICT');
+  const receipt: import('./recharge.api').Receipt = __ACCTHUB_SANDBOX__
+    ? { id: request.requestId, method: network, cents: request.cents, state: 'pending' }
+    : await recharge({
+        ...request,
+        method: network,
+        channel: variant === 'wxpay' ? 'wxpay' : 'alipay',
+      });
+  const amount = Number(request.cents) / 100;
+  const intent: PaymentIntentInfo = {
+    intent_no: request.requestId,
+    biz_type: 'order',
+    biz_ref: held.requestId,
+    provider: selected,
+    currency: receipt.chain ? 'USDT' : 'CNY',
+    amount_cny: amount,
+    pay_amount: receipt.chain ? Number(receipt.chain.units) / 10000 : amount,
+    pay_url: receipt.url ?? '',
+    qr_content: receipt.chain?.address ?? receipt.qr ?? '',
+    form: receipt.form,
+    expires_at: held.expiresAt.toISOString(),
+    chainState: receipt.chain?.state,
+    contract: receipt.chain?.contract,
+    required: receipt.chain?.required,
+    status: 'pending',
+    ...(__ACCTHUB_SANDBOX__ ? { sandbox_simulated: true } : { receiptId: receipt.id }),
+  };
+  const order: OrderRecord = {
+    order_no: held.requestId,
+    product_title: held.title,
+    spec_name: '',
+    quantity: 1,
+    unit_price: amount,
+    total_amount: amount,
+    payment_method: selected,
+    status: 'pending',
+    contact_email: '',
+    delivered_payload: '',
+    created_at: '',
+  };
+  return { requires_payment: true, payment_intent: intent, order };
+}
+const payment = z.object({
+  id: z.uuid(),
+  checkoutId: z.uuid(),
+  provider: source,
+  method: z.string(),
+  cents: z.string(),
+  state: z.enum(['pending', 'applied', 'unallocated']),
+  checkout: z.enum(['pending', 'paid', 'expired', 'cancelled']),
+  expires: z.string(),
+  chainState: z.enum(['open', 'review', 'paid', 'rejected']).nullish(),
+  paidAt: z.string().nullable(),
+  orderId: z.uuid().nullable(),
+});
+export async function inspectPayment(
+  token: string,
+  id: string,
+  receiptId?: string
+): Promise<{ intent: PaymentIntentInfo; orderId: string | null }> {
+  const path = `/checkout/intents/${z.uuid().parse(id)}`;
+  const row = await api(payment, token, path);
+  if (row.id !== id) throw new Error('CONFLICT');
+  const selected = channel.parse(row.method ? `${row.provider}_${row.method.toLowerCase()}` : row.provider);
+  if (receiptId && row.state === 'pending' && row.checkout === 'pending' && row.provider !== 'usdt') {
+    await currentReceipt(
+      { method: method(selected), id: z.uuid().parse(receiptId), state: 'pending', cents: row.cents },
+      true
+    );
+    return inspectPayment(token, id);
+  }
+  const amount = Number(row.cents) / 100;
+  const intent: PaymentIntentInfo = {
+    intent_no: row.id,
+    biz_type: 'order',
+    biz_ref: row.checkoutId,
+    provider: selected,
+    currency: 'CNY',
+    amount_cny: amount,
+    pay_amount: amount,
+    pay_url: '',
+    qr_content: '',
+    expires_at: row.expires,
+    chainState: row.chainState ?? undefined,
+    paid_at: row.paidAt,
+    status:
+      row.state !== 'pending'
+        ? 'paid'
+        : row.checkout === 'pending' && row.chainState !== 'rejected'
+          ? 'pending'
+          : 'expired',
+    fulfill_status: row.state === 'applied' ? 'done' : row.state === 'unallocated' ? 'failed' : 'pending',
+  };
+  return { intent, orderId: row.orderId };
+}
+
+export async function resumeCheckout(token: string, id: string) {
+  const held = await api(checkout.nullable(), token, '/checkout');
+  if (!held || held.requestId !== id) return null;
+  const results = await api(
+    z.object({
+      items: z.array(
+        z.object({ payments: z.array(payment.pick({ provider: true, method: true, state: true })) })
+      ),
+    }),
+    token,
+    `/checkout/results?id=${id}`
+  );
+  const candidate = results.items[0]?.payments[0];
+  if (candidate?.state !== 'pending') return null;
+  const selected = candidate.method
+    ? `${candidate.provider}_${candidate.method.toLowerCase()}`
+    : candidate.provider;
+  return startCheckout(
+    token,
+    {
+      requestId: id,
+      sku: held.sku,
+      expectedCents: held.expectedCents,
+      coupon: held.coupon ?? undefined,
+      instant: held.instant,
+    },
+    selected
+  );
+}
+
+const entry = z.object({
+  id: z.uuid(),
+  title: z.string(),
+  state: payment.shape.checkout,
+  orderId: z.uuid().nullable(),
+  price: z.string(),
+  payments: z.array(payment.pick({ provider: true, state: true, id: true })),
+});
+export function checkoutHistory(token: string, page: number, signal: AbortSignal) {
+  return api(
+    z.object({ items: z.array(entry), more: z.boolean() }),
+    token,
+    `/checkout/results?page=${page}`,
+    { signal }
+  );
+}
+export function cancelPayment(token: string, id: string) {
+  return api(z.object({ ok: z.literal(true) }), token, `/checkout/${z.uuid().parse(id)}/cancel`, post({}));
+}

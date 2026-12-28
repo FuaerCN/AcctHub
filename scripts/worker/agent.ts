@@ -1,12 +1,14 @@
 import { agentApi } from '../../apps/web/classic/src/api/agent.api';
 import { popupHistory } from '../../apps/web/classic/src/api/branch-content';
+import { channels, type Plugin } from '../../apps/web/classic/src/api/governance';
 import { getAuthScope } from '../../apps/web/classic/src/api/http';
+import { tenantAdminApi } from '../../apps/web/classic/src/api/tenant-admin.api';
 import {
   type AgentCouponItem,
   type AgentHelpItem,
   tenantAgentApi,
 } from '../../apps/web/classic/src/api/tenant-agent.api';
-import type { Announcement, TenantDomainItem } from '../../apps/web/classic/src/types';
+import type { Announcement, GlobalSaasPolicy, TenantDomainItem } from '../../apps/web/classic/src/types';
 import { products } from './products';
 
 // 演示数据仅随当前登录与 UTC 日期保存在此标签页内，不向网络发起代理测试。
@@ -14,7 +16,26 @@ const now = () => new Date().toISOString();
 function initial(scope: string) {
   return {
     scope,
+    funded: false,
     id: 1,
+    policy: {
+      main_hostnames: location.hostname,
+      saas_allow_private_products_global: true,
+      saas_allow_own_payment_global: true,
+      private_product_platform_fee_pct: 0,
+    } as GlobalSaasPolicy,
+    plugins: ['epay', 'alipay_f2f', 'stripe', 'usdt_trc20'].map(
+      (id): Plugin => ({
+        id,
+        name: id,
+        description: '',
+        enabled: 1,
+        config_json: '{}',
+        secrets_configured: {},
+        updated_at: now(),
+      })
+    ),
+
     secret: '',
     whitelist: '',
     coupons: [] as AgentCouponItem[],
@@ -119,6 +140,38 @@ const demo: Partial<typeof agentApi> = {
 };
 Object.assign(agentApi, demo);
 const branch: Partial<typeof tenantAgentApi> = {
+  async listStoreOrders(params = {}) {
+    const status = state().funded ? 'delivered' : 'awaiting_agent_funding';
+    const item = {
+      id: 1,
+      order_no: 'AH-2026-001',
+      public_order_no: null,
+      product_title: 'Studio Pro',
+      spec_name: 'Plus',
+      quantity: 1,
+      total_amount: 29,
+      payment_fee_amount: 0,
+      commission_amount: 4,
+      contact_email: 'buyer@example.test',
+      payment_method: 'alipay',
+      settlement_mode: 'direct',
+      status,
+      is_private_product: false,
+      created_at: now(),
+    };
+    const items =
+      (!params.status || params.status === 'all' || params.status === status) &&
+      (!params.q ||
+        [item.product_title, item.contact_email, item.order_no].some((v) => v.includes(params.q ?? '')))
+        ? [item]
+        : [];
+    return { items, total: items.length, page: 1, limit: params.limit ?? 20 };
+  },
+  async retryOrderFunding(id) {
+    if (id !== 'AH-2026-001') throw new Error('INVALID');
+    state().funded = true;
+    return { ok: true, status: 'delivered' };
+  },
   async getMyStoreEntry() {
     return { agent_id: 1, slug: 'studio', brand_name: '星尘 AI 研选社', target_origin: location.origin };
   },
@@ -226,3 +279,28 @@ const branch: Partial<typeof tenantAgentApi> = {
   },
 };
 Object.assign(tenantAgentApi, branch);
+
+channels.list = async () => ({ plugins: structuredClone(state().plugins) });
+channels.save = async (_token, id, payload) => {
+  const row = state().plugins.find((x) => x.id === id);
+  if (!row) throw new Error('NOT_FOUND');
+  if (payload.enabled !== undefined) row.enabled = Number(payload.enabled);
+  row.updated_at = now();
+  return { ok: true };
+};
+tenantAgentApi.listOwnPaymentPlugins = () => channels.list('');
+tenantAgentApi.updateOwnPaymentPlugin = (id, payload) => channels.save('', id, payload);
+tenantAdminApi.getSaasPolicy = async () => ({ ...state().policy });
+tenantAdminApi.updateSaasPolicy = async (patch) => {
+  const s = state();
+  s.policy = { ...s.policy, ...patch };
+  return { ...s.policy, ok: true };
+};
+tenantAdminApi.listDomains = async () => ({ items: structuredClone(state().domains) });
+tenantAdminApi.authorizeDomain = async (id, input) => {
+  const d = find(state().domains, id);
+  if (input.action === 'approve') d.status = 'active';
+  if (input.action === 'revoke') d.status = 'revoked';
+  if (input.action === 'set_expiry') d.expires_at = input.expires_at ?? null;
+  return { ok: true, status: d.status };
+};

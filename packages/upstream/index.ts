@@ -5,6 +5,7 @@ import { post } from '../ledger/index.ts';
 import { addCards, assertCardKeys } from '../store/cards.ts';
 import { type Actor, Conflict } from '../store/index.ts';
 import { BudgetExceeded, budget, lockBudget } from './budget.ts';
+import { apply, plan, type Target } from './rescues.ts';
 
 type Db = PostgresJsDatabase;
 
@@ -81,10 +82,22 @@ export async function routeState(db: Db, tenant: string) {
     name: string;
     enabled: boolean;
     threshold: string;
+    archived: boolean;
   }>(sql`
-    SELECT DISTINCT ON(source) source,version,name,enabled,threshold::text FROM upstream_source_settings
+    SELECT DISTINCT ON(source) source,version,name,enabled,threshold::text,archived FROM upstream_source_settings
     WHERE tenant=${tenant} ORDER BY source,version DESC`);
-  const available = new Set(sources(tenant).map((s) => s.id));
+  const catalog = sources(tenant);
+  for (const source of catalog)
+    if (source.standby && !settings.some((s) => s.source === source.id))
+      settings.push({
+        source: source.id,
+        version: 0,
+        name: source.id,
+        threshold: '0',
+        archived: true,
+        enabled: false,
+      });
+  const available = new Set(catalog.map((s) => s.id));
   for (const s of settings) if (!s.enabled) available.delete(s.source);
   const active = Array.from(rules.values(), (r) => ({
     sku: r.sku,
@@ -119,7 +132,8 @@ export async function overview(db: Db, tenant: string) {
   const local = await db.execute(
     sql`SELECT sku,title,cost::text FROM offers WHERE tenant=${tenant} AND kind='card' ORDER BY title,sku`
   );
-  const orders = await db.execute(sql`SELECT ${columns},remote_id AS "remoteId",created_at AS "createdAt"
+  const orders =
+    await db.execute(sql`SELECT ${columns},remote_id AS "remoteId",created_at AS "createdAt",(select r.order_id from upstream_rescues r where r.tenant=upstream_orders.tenant and r.request_id=upstream_orders.request_id) as "localOrder"
  FROM upstream_orders WHERE tenant=${tenant} ORDER BY (state in ('unknown','review')) DESC,created_at DESC LIMIT 100`);
   return {
     local,
@@ -191,7 +205,7 @@ export async function sourceOne(db: Db, actor: Actor, cmd: Pick<Input, 'sku' | '
   return purchase(db, actor, { ...cmd, ...selected }, true);
 }
 
-export async function purchase(db: Db, actor: Actor, input: Input, routed = false) {
+export async function purchase(db: Db, actor: Actor, input: Input, routed = false, target?: Target) {
   const { tenant, buyer } = actor;
   // 重放优先读取原单，避免再次触发交易开关、额度和商品校验。网络调用在事务外执行。
   const { intent, first } = await db.transaction(async (tx) => {
@@ -237,6 +251,7 @@ export async function purchase(db: Db, actor: Actor, input: Input, routed = fals
  FROM offers WHERE tenant=${tenant} AND sku=${input.sku} AND kind='card' AND cost=${input.cents}
  ON CONFLICT DO NOTHING RETURNING ${columns},remote_id`);
     if (!inserted) throw new Conflict('CONFLICT');
+    if (target) await plan(tx, actor, input.requestId, input.sku, target);
     const current = await budget(tx, tenant);
     if (BigInt(current.spent) + BigInt(current.held) > BigInt(current.cents)) throw new BudgetExceeded();
     return { intent: inserted, first: true };
@@ -324,6 +339,7 @@ async function sync(db: Db, tenant: string, intent: Intent, first: boolean) {
       sql`UPDATE offers SET available=available+1,version=version+1 WHERE tenant=${tenant} AND sku=${sku}`
     );
     await post(tx, tenant, `upstream:${requestId}`, 'inventory', 'upstream_wallet', BigInt(cents));
+    await apply(tx, tenant, requestId);
     return update('imported', parsed.data.order.id);
   });
 }

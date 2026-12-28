@@ -121,6 +121,7 @@ export function useApproveRiskOrderMutation() {
 export function useManualConfirmOrderMutation() {
   const qc = useQueryClient();
   return useMutation({
+    gcTime: 0,
     mutationFn: ({
       orderNo,
       manualPayload = '',
@@ -143,6 +144,7 @@ export function useManualConfirmOrderMutation() {
 export function useManualFulfillOrderMutation() {
   const qc = useQueryClient();
   return useMutation({
+    gcTime: 0,
     mutationFn: ({
       orderNo,
       payload,
@@ -302,6 +304,7 @@ export function useResendAdminOrderEmailMutation() {
 
 export function useAdminCardLookupMutation() {
   return useMutation({
+    gcTime: 0,
     mutationFn: (q: string) => adminRiskApi.lookupCards(q),
   });
 }

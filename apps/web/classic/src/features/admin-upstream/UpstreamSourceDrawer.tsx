@@ -34,6 +34,7 @@ import { emptySourceDraft, type SourceEditorDraft } from './upstream-constants';
 type DrawerTab = 'connection' | 'protocol' | 'filters' | 'pricing';
 
 interface UpstreamSourceDrawerProps {
+  standby: { id: string; origin: string }[];
   editingSourceId: number | 'new' | null;
   editingSourceMeta: UpstreamSourceRecord | null;
   categories: Array<{ id: number; name: string }>;
@@ -111,6 +112,7 @@ function buildDraftFromSource(src: UpstreamSourceRecord, fallbackCatId: number):
 }
 
 export function UpstreamSourceDrawer({
+  standby,
   editingSourceId,
   editingSourceMeta,
   categories,
@@ -420,47 +422,68 @@ export function UpstreamSourceDrawer({
           {!__ACCTHUB_SANDBOX__ && (
             <>
               <p className="text-xs">{note(11)}</p>
-              {editingSourceId !== 'new' && (
-                <>
-                  <label className="block font-semibold">
-                    {d.connNameLabel}
-                    <input
-                      className="acct-input"
-                      value={sourceDraft.name}
-                      onChange={(e) => setSourceDraft({ ...sourceDraft, name: e.target.value })}
-                    />
-                  </label>
-                  <label className="block font-semibold">
-                    {d.pricingLowBalLabel}
-                    <input
-                      className="acct-input"
-                      type="number"
-                      min={0}
-                      step="0.01"
-                      value={sourceDraft.low_balance_threshold ?? 0}
-                      onChange={(e) =>
-                        setSourceDraft({ ...sourceDraft, low_balance_threshold: Number(e.target.value) })
-                      }
-                    />
-                  </label>
-                  <label className="block font-semibold">
-                    {d.pricingStatusLabel}
-                    <select
-                      className="acct-input"
-                      value={sourceDraft.status}
-                      onChange={(e) =>
-                        setSourceDraft({
-                          ...sourceDraft,
-                          status: e.target.value === 'active' ? 'active' : 'paused',
-                        })
-                      }
-                    >
-                      <option value="active">{d.pricingStatusActive}</option>
-                      <option value="paused">{d.pricingStatusDisabled}</option>
-                    </select>
-                  </label>
-                </>
+              {editingSourceId === 'new' && (
+                <label className="block font-semibold">
+                  {d.connNameLabel}
+                  <select
+                    className="acct-input"
+                    value={sourceDraft.app_id ?? ''}
+                    onChange={(e) => {
+                      const selected = standby.find((p) => p.id === e.target.value);
+                      setSourceDraft({
+                        ...sourceDraft,
+                        name: selected?.id ?? '',
+                        app_id: selected?.id ?? '',
+                        base_url: selected?.origin ?? '',
+                      });
+                    }}
+                  >
+                    <option value="">—</option>
+                    {standby.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.id} · {p.origin}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               )}
+              <label className="block font-semibold">
+                {d.connNameLabel}
+                <input
+                  className="acct-input"
+                  value={sourceDraft.name}
+                  onChange={(e) => setSourceDraft({ ...sourceDraft, name: e.target.value })}
+                />
+              </label>
+              <label className="block font-semibold">
+                {d.pricingLowBalLabel}
+                <input
+                  className="acct-input"
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={sourceDraft.low_balance_threshold ?? 0}
+                  onChange={(e) =>
+                    setSourceDraft({ ...sourceDraft, low_balance_threshold: Number(e.target.value) })
+                  }
+                />
+              </label>
+              <label className="block font-semibold">
+                {d.pricingStatusLabel}
+                <select
+                  className="acct-input"
+                  value={sourceDraft.status}
+                  onChange={(e) =>
+                    setSourceDraft({
+                      ...sourceDraft,
+                      status: e.target.value === 'active' ? 'active' : 'paused',
+                    })
+                  }
+                >
+                  <option value="active">{d.pricingStatusActive}</option>
+                  <option value="paused">{d.pricingStatusDisabled}</option>
+                </select>
+              </label>
             </>
           )}
           {__ACCTHUB_SANDBOX__ && drawerTab === 'connection' && (
@@ -522,7 +545,10 @@ export function UpstreamSourceDrawer({
           </button>
           <button
             type="button"
-            disabled={savingMode !== null || (!__ACCTHUB_SANDBOX__ && editingSourceId === 'new')}
+            disabled={
+              savingMode !== null ||
+              (!__ACCTHUB_SANDBOX__ && editingSourceId === 'new' && !sourceDraft.app_id)
+            }
             onClick={() => void persistSource(false)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer"
             style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
@@ -532,7 +558,10 @@ export function UpstreamSourceDrawer({
           </button>
           <button
             type="button"
-            disabled={savingMode !== null || (!__ACCTHUB_SANDBOX__ && editingSourceId === 'new')}
+            disabled={
+              savingMode !== null ||
+              (!__ACCTHUB_SANDBOX__ && editingSourceId === 'new' && !sourceDraft.app_id)
+            }
             onClick={() => void persistSource(true)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
             style={{ backgroundColor: 'var(--accent)', color: '#FAF9F5' }}

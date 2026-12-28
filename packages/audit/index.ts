@@ -120,6 +120,8 @@ export async function audit(db: PostgresJsDatabase, tenant: string, input: z.inf
  UNION ALL SELECT 'config','issueVoucher',issued_at,issued_by,NULL,id::text,cents,NULL,NULL FROM vouchers WHERE tenant=${tenant}
  UNION ALL SELECT 'config','redeemVoucher',redeemed_at,redeemed_by,NULL,id::text,cents,NULL,NULL FROM vouchers WHERE tenant=${tenant} AND redeemed_at IS NOT NULL
  UNION ALL SELECT 'config','issueCoupon',created_at,issued_by,id,id::text,cents,NULL,NULL FROM coupons WHERE tenant=${tenant} AND created_at IS NOT NULL
+ UNION ALL SELECT 'member','resetPassword',created_at,actor,buyer,version::text,NULL,NULL,NULL FROM member_password_changes WHERE tenant=${tenant}
+ UNION ALL SELECT 'catalog',action,created_at,actor,coalesce(order_id,sku),id::text,NULL,quantity::text,NULL FROM stock_access_events WHERE tenant=${tenant}
  UNION ALL SELECT 'config',a.action,a.created_at,a.actor,a.target,a.id::text,v.cents,NULL,NULL
  FROM promotion_actions a LEFT JOIN vouchers v ON a.action='revokeVoucher' AND v.tenant=a.tenant AND v.id=a.target
  WHERE a.tenant=${tenant}

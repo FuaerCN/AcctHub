@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { api } from '../../../shop';
-import type { TenantDomainItem } from '../types';
+
 import { branches, branchSession, cents, context, me, ok, post } from './branch';
 import { session } from './orders.api';
 import { key } from './platform';
@@ -25,38 +25,6 @@ export async function entry() {
     slug: item.slug,
     brand_name: item.brand,
     target_origin: item.domains[0] ? `https://${item.domains[0]}` : origin,
-  };
-}
-export async function domains() {
-  const {
-    items: [item],
-  } = await branches();
-  const { buyer } = await api(z.object({ buyer: z.uuid() }), session(), '/auth/me');
-  const items: TenantDomainItem[] = (item?.domains ?? []).map((hostname, i) => ({
-    id: key(`host:${hostname}`),
-    agent_id: key(buyer),
-    hostname,
-    domain_type: 'custom',
-    is_primary: i === 0,
-    auth_mode: 'manual_approval',
-    status: 'active',
-    verification_token: '',
-    cf_hostname_id: '',
-    ssl_status: '',
-    authorized_at: null,
-    expires_at: null,
-    error_message: '',
-    created_at: '',
-    updated_at: '',
-  }));
-  return {
-    items,
-    quota: {
-      allow_custom_domain: false,
-      max_custom_domains: items.length,
-      used_custom_domains: items.length,
-    },
-    domain_config: { neutral_base_domain: '', saas_cname_target: '', cf_saas_enabled: false },
   };
 }
 export async function brand(input: {

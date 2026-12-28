@@ -310,9 +310,22 @@ export function useCheckoutPricingPreview(params: {
         : (bootstrap?.payment_methods ?? []).filter((m) => Boolean(m.is_tenant_own));
     }
     return (bootstrap?.payment_methods ?? []).filter(
-      (m) => !m.is_tenant_own && (m.id !== 'balance' || hasSignedInUser) && Boolean(m.enabled)
+      (m) =>
+        ((!effectiveGroupBuyMode && !selectedCardId) || m.id === 'balance') &&
+        (m.id !== 'stripe' || totalAmount >= 5) &&
+        !m.is_tenant_own &&
+        (m.id !== 'balance' || hasSignedInUser) &&
+        Boolean(m.enabled)
     );
-  }, [bootstrap?.payment_methods, bootstrap?.tenant_payment_methods, hasSignedInUser, isPrivateProduct]);
+  }, [
+    bootstrap?.payment_methods,
+    bootstrap?.tenant_payment_methods,
+    hasSignedInUser,
+    isPrivateProduct,
+    effectiveGroupBuyMode,
+    selectedCardId,
+    totalAmount,
+  ]);
 
   const selectedPaymentObj = availablePayments.find((p) => p.id === paymentMethod) ?? null;
   const paymentFeeRatePct =

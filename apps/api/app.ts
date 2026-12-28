@@ -1,15 +1,19 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { Hono } from 'hono';
 import { z } from 'zod';
+import { merchants } from '../../packages/alipay/gateway.ts';
 import { catalog, command, coupon, uuid } from '../../packages/contracts/store.ts';
 import { unavailable } from '../../packages/database/availability.ts';
 import { platformDatabase, tenantDatabase } from '../../packages/database/scope.ts';
+import { gateways as epayGateways } from '../../packages/epay/index.ts';
 import { grantAgent } from '../../packages/identity/agents.ts';
+import { gateways as stripeGateways } from '../../packages/payments/index.ts';
 import { cancelCheckout, currentCheckout, openCheckout, preflight } from '../../packages/store/checkout.ts';
 import { type Actor, buy, Conflict, finish } from '../../packages/store/index.ts';
-import { orderDetail, paymentResults } from '../../packages/store/journey.ts';
+import { orderDetail, paymentIntent, paymentResults } from '../../packages/store/journey.ts';
 import { snapshot } from '../../packages/store/read.ts';
 import { preparePayment, tender } from '../../packages/store/tenders.ts';
+import { networks } from '../../packages/usdt/index.ts';
 import { installAlipay, installAlipayWebhook } from './alipay.ts';
 import { installAssets } from './assets.ts';
 import { installAudit } from './audit.ts';
@@ -24,11 +28,13 @@ import { installFinance } from './finance.ts';
 import { installForms } from './forms.ts';
 import { installFulfillment } from './fulfillment.ts';
 import { installFx } from './fx.ts';
+import { installGovernanceGate } from './governance.ts';
 import { installGroup } from './group.ts';
 import { installHooks } from './hooks.ts';
 import { installIdentity } from './identity.ts';
 import { installLocales } from './locales.ts';
 import { installMail } from './mail.ts';
+import { clientAddress } from './network.ts';
 import { installNotifications } from './notifications.ts';
 import { installOidc } from './oidc.ts';
 import { installOperations } from './operations.ts';
@@ -51,6 +57,7 @@ export function createApp(root: PostgresJsDatabase) {
   const platform = platformDatabase(root);
   const db = tenantDatabase(root);
   const app = new Hono<{ Variables: { actor: Actor } }>();
+  installGovernanceGate(app, platform, db);
   installReseller(app, platform);
   installEpayWebhook(app, platform);
   installWebhook(app, platform);
@@ -108,7 +115,14 @@ export function createApp(root: PostgresJsDatabase) {
   installPromotions(app, db);
   app.onError((err, c) => {
     if (err instanceof Conflict)
-      return c.json({ code: err.message }, err.message === 'FULFILLMENT_LIMIT' ? 429 : 409);
+      return c.json(
+        { code: err.message },
+        err.message === 'FORBIDDEN'
+          ? 403
+          : err.message === 'FULFILLMENT_LIMIT' || err.message === 'RATE_LIMITED'
+            ? 429
+            : 409
+      );
     const cause = err.cause;
     if (cause instanceof Error && 'constraint_name' in cause && cause.constraint_name === 'renewal_active')
       return c.json({ code: 'CONFLICT' }, 409);
@@ -146,6 +160,33 @@ export function createApp(root: PostgresJsDatabase) {
     if (!input.success) return c.json({ code: 'INVALID' }, 400);
     return c.json(await preflight(db, c.get('actor'), input.data.sku, input.data.coupon));
   });
+  const stripes = new Set(stripeGateways().map((g) => g.tenant));
+  const epay = new Set(
+    epayGateways()
+      .filter((g) => g.active)
+      .map((g) => g.tenant)
+  );
+  const alipay = new Set(
+    merchants()
+      .filter((g) => g.active)
+      .map((g) => g.tenant)
+  );
+  const chains = networks().map((n) => `usdt_${n.network.toLowerCase()}`);
+  app.get('/api/checkout/methods', (c) => {
+    const { tenant, role } = c.get('actor');
+    return c.json([
+      ...(stripes.has(tenant) ? ['stripe'] : []),
+      ...(alipay.has(tenant) ? ['alipay'] : []),
+      ...(epay.has(tenant) ? ['epay_alipay', 'epay_wxpay'] : []),
+      ...(role === 'admin' ? [] : chains),
+    ]);
+  });
+  app.get('/api/checkout/intents/:id', async (c) => {
+    const id = uuid.safeParse(c.req.param('id'));
+    if (!id.success) return c.json({ code: 'INVALID' }, 400);
+    const data = await paymentIntent(db, c.get('actor'), id.data);
+    return data ? c.json(data) : c.json({ code: 'NOT_FOUND' }, 404);
+  });
   app.get('/api/checkout/results', async (c) => {
     const page = z.coerce
       .number()
@@ -161,7 +202,7 @@ export function createApp(root: PostgresJsDatabase) {
   app.post('/api/checkout', async (c) => {
     const input = command.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ code: 'INVALID' }, 400);
-    return c.json(await openCheckout(db, c.get('actor'), input.data));
+    return c.json(await openCheckout(db, c.get('actor'), input.data, clientAddress(c.req.raw)));
   });
   app.post('/api/checkout/:id/payments', async (c) => {
     const id = uuid.safeParse(c.req.param('id'));

@@ -113,3 +113,112 @@ it('分店可以继续开店，达到三十二层后拒绝创建', async () => {
     (await agent('branches', { slug: randomUUID(), password: randomUUID(), confirmed: true })).status
   ).toBe(403);
 });
+
+it('域名持有证明和审核缺一不可，撤销后停止映射，开关只约束新交易', async () => {
+  vi.stubEnv('STORE_ORIGIN', 'https://example.test');
+  const { admin, agent, email, token } = await setup();
+  expect((await admin('agents', { email })).status).toBe(200);
+  const actor = await session(db, token);
+  if (!actor) throw new Error('代理未登入');
+  const branch = { slug: randomUUID(), password: randomUUID(), confirmed: true };
+  expect((await agent('branches', branch)).status).toBe(200);
+  const hostname = `${branch.slug}.example.test`;
+  const policy = { revision: 0, main_hostnames: 'example.test', saas_allow_own_payment_global: false };
+  expect((await admin('branches/policy', policy)).status).toBe(200);
+  expect((await admin('branches/policy', policy)).status).toBe(409);
+  expect((await agent('branches/policy', policy)).status).toBe(403);
+  expect((await agent('branches/domains', { hostname: 'example.test' })).status).toBe(409);
+  const registration = await agent('branches/domains', { hostname });
+  expect(registration.status).toBe(200);
+  const { domain } = (await registration.json()) as { domain: { id: number; verification_token: string } };
+  const path = `branches/domains/${domain.id}`;
+  const { changeDomain } = await import('./governance.ts');
+  expect(await (await admin('branches/policy')).json()).toMatchObject({ main_hostnames: 'example.test' });
+  const { tenantDatabase, withTenant } = await import('../database/scope.ts');
+  const [{ buyer }] = await db.execute<{ buyer: string }>(
+    sql`select buyer from accounts where tenant=${actor.tenant} and role='admin'`
+  );
+  const verify = (admin: boolean, value: string) =>
+    withTenant(actor.tenant, () =>
+      changeDomain(
+        tenantDatabase(db),
+        admin ? { tenant: actor.tenant, buyer, role: 'admin' } : actor,
+        domain.id,
+        { action: admin ? 'approve' : 'verify' },
+        async (name) => (name === `_accthub-verify.${hostname}` ? [[value]] : [])
+      )
+    );
+  await expect(verify(false, 'other')).rejects.toThrow('INVALID');
+  await expect(verify(false, domain.verification_token)).resolves.toMatchObject({ status: 'pending_review' });
+  await expect(verify(true, domain.verification_token)).resolves.toMatchObject({ status: 'active' });
+  expect((await agent(path, { action: 'primary' })).status).toBe(200);
+  expect(await (await api('', `https://${hostname}`)('site')).json()).toMatchObject({ slug: branch.slug });
+  const { token: branchToken } = (await (
+    await api('')('auth/login', { slug: branch.slug, email, password: branch.password })
+  ).json()) as { token: string };
+  const child = api(branchToken);
+  expect(await (await child('branches/plugins')).json()).toMatchObject({ plugins: [] });
+  expect((await child('branches/plugins', { enabled: false, provider: 'stripe' })).status).toBe(403);
+  expect((await admin('branches/policy', { revision: 1, saas_allow_own_payment_global: true })).status).toBe(
+    200
+  );
+  expect(await (await agent('branches/summary')).json()).toMatchObject({
+    account: { allow_own_payment: true, allow_private_products: true },
+  });
+  expect(
+    (await agent('branches/controls', { buyer: actor.buyer, allow_own_payment_override: 0 })).status
+  ).toBe(403);
+  expect(
+    (await admin('branches/controls', { buyer: actor.buyer, allow_own_payment_override: 0 })).status
+  ).toBe(200);
+  expect(await (await agent('branches/summary')).json()).toMatchObject({
+    account: { allow_own_payment: false, allow_private_products: true },
+  });
+  expect((await child('branches/plugins', { enabled: false, provider: 'stripe' })).status).toBe(403);
+  expect(
+    (await admin('branches/controls', { buyer: actor.buyer, allow_own_payment_override: null })).status
+  ).toBe(200);
+  expect((await child('branches/plugins', { enabled: false, provider: 'stripe' })).status).toBe(200);
+  expect((await child('topups', {})).status).toBe(403);
+  expect((await admin(path, { action: 'revoke' })).status).toBe(200);
+  expect((await api('', `https://${hostname}`)('site')).status).toBe(404);
+  expect((await agent(path, { action: 'remove' })).status).toBe(200);
+  const ticket = await child('support/tickets', { subject: '咨询', topic: 'other', body: '仅供分店查看' });
+  const { id } = (await ticket.json()) as { id: number };
+  expect((await agent('branches/escalate', { id, note: '请协助' })).status).toBe(200);
+  expect((await agent('branches/escalate', { id })).status).toBe(200);
+  expect(await (await child(`support/tickets/${id}`)).json()).toMatchObject({ escalated: true });
+  expect(await (await admin('support/tickets?view=inbox')).json()).toMatchObject({ total: 1 });
+});
+
+it('上级仅能管理直属代理，不能解除管理员冻结，同一冻结只记一次', async () => {
+  const { tenant, admin, agent, email, token } = await setup();
+  expect((await admin('agents', { email })).status).toBe(200);
+  const actor = await session(db, token);
+  if (!actor) throw new Error('代理未登入');
+  const buyer = randomUUID();
+  await db.execute(sql`insert into accounts(tenant,buyer,email,password_hash,role)
+       values(${tenant},${buyer},'direct@example.test','disabled','agent')`);
+  const path = 'branches/controls';
+  const freeze = { buyer, status: 'suspended' };
+  const resume = { buyer, status: 'active' };
+  expect((await agent(path, freeze)).status).toBe(403);
+  await db.execute(
+    sql`insert into agent_relations(tenant,buyer,parent,bps) values (${tenant},${buyer},${actor.buyer},1)`
+  );
+  expect((await agent(path, freeze)).status).toBe(200);
+  expect((await agent(path, freeze)).status).toBe(200);
+  expect(
+    await db.execute(sql`select 1 from member_actions where tenant=${tenant} and buyer=${buyer}`)
+  ).toHaveLength(1);
+  expect(await (await agent('branches/summary')).json()).toMatchObject({
+    children: [{ buyer, suspended: true }],
+  });
+  expect((await agent(path, resume)).status).toBe(200);
+  expect((await admin(path, freeze)).status).toBe(200);
+  expect((await agent(path, resume)).status).toBe(403);
+  expect((await admin(path, resume)).status).toBe(200);
+  expect(await (await agent('branches/summary')).json()).toMatchObject({
+    children: [{ buyer, suspended: false }],
+  });
+});

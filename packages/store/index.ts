@@ -29,7 +29,7 @@ const fields = sql`id,sku,kind,title,price::text,promo_cents::text AS "promoCent
 export async function buy(
   db: Db,
   actor: Actor,
-  input: BuyCommand & { renewal?: true },
+  input: BuyCommand & { renewal?: true; confirmedTender?: true },
   channel: 'store' | 'reseller' = 'store',
   group?: { id: string; price: string },
   bundle?: { id: string; price: string },
@@ -135,6 +135,26 @@ export async function buy(
     if (sale.price !== input.expectedCents) throw new Conflict('PRICE_CHANGED');
     const total = BigInt(sale.price);
     if (ordinary && !input.renewal && item.instant !== (input.instant ?? false)) throw new Conflict('STALE');
+    const [supply] = await tx.execute<{ cents: string; max_units: number }>(
+      sql`select cents::text,max_units from consignment_offers where tenant=${tenant} and sku=${input.sku}`
+    );
+    if (
+      supply &&
+      (!ordinary ||
+        !input.confirmedTender ||
+        !hold ||
+        !item.instant ||
+        item.kind !== 'license' ||
+        item.cost !== supply.cents ||
+        total < BigInt(supply.cents))
+    )
+      throw new Conflict('INVALID');
+    if (supply) {
+      const [usage] = await tx.execute<{ used: number }>(
+        sql`select count(*)::int as used from consignment_orders c join purchases p on p.tenant=c.tenant and p.id=c.order_id where c.tenant=${tenant} and c.sku=${input.sku} and p.state<>'refunded'`
+      );
+      if (usage.used >= supply.max_units) throw new Conflict('SOLD_OUT');
+    }
     if (!hold) await captureForm(tx, actor, input, false);
     const [order] =
       await tx.execute<Purchase>(sql`insert into purchases(instant,list_price,price_kind,premium,promo_cents,bundle_id,group_id,channel,tenant,buyer,request_id,sku,kind,title,price,cost,warranty_days,coupon,discount)
@@ -156,6 +176,12 @@ export async function buy(
     const reviewPending =
       channel === 'store' && !group && !bundle && !pricing && (await flagOrder(tx, tenant, order.id, total));
     await enqueue(tx, tenant, `reserved:${order.id}`, { orderId: order.id, state: order.state });
+    if (supply) {
+      await tx.execute(
+        sql`insert into consignment_orders(tenant,sku,order_id) values(${tenant},${input.sku},${order.id})`
+      );
+      return order;
+    }
     if (ordinary && !input.renewal && item.instant && !reviewPending) {
       await finish(tx, actor, order.id, 'claimed');
       return { ...order, state: 'claimed' as const };
@@ -229,6 +255,14 @@ export async function finish(
         );
       }
     } else {
+      if (
+        (
+          await tx.execute(
+            sql`select 1 from consignment_orders where tenant=${tenant} and order_id=${id} and supplier_order is null`
+          )
+        ).length
+      )
+        throw new Conflict('REVIEW_REQUIRED');
       if (await needsReview(tx, tenant, id)) throw new Conflict('REVIEW_REQUIRED');
       // 卡密领取快照会读取商品。与下单保持先商品再账本的加锁顺序。
       if (order.kind === 'card')

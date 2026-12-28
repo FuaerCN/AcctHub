@@ -188,37 +188,35 @@ export const UpstreamSourcesTab = memo(function UpstreamSourcesTab({
                     <Pencil className="w-3.5 h-3.5" />
                     {au.editSourceBtn}
                   </button>
-                  {__ACCTHUB_SANDBOX__ && (
-                    <button
-                      type="button"
-                      disabled={deletingId === src.id}
-                      onClick={async () => {
-                        if (deletingId !== null) return;
-                        const ok = await openConfirm({
-                          title: au.deleteConfirmTitle,
-                          description: fmt(au.deleteConfirmDesc, { name: src.name }),
-                          confirmLabel: au.deleteConfirmBtn,
-                          tone: 'danger',
-                        });
-                        if (!ok) return;
-                        setDeletingId(src.id);
-                        try {
-                          await deleteSourceMutation.mutateAsync(src.id);
-                          showToast(fmt(au.deleteSuccessToast, { name: src.name }));
-                        } catch (err) {
-                          showToast(err instanceof Error ? err.message : au.opFailedFallback);
-                        } finally {
-                          setDeletingId(null);
-                        }
-                      }}
-                      className="p-1.5 rounded-lg cursor-pointer disabled:opacity-50"
-                      style={{ color: 'var(--danger)' }}
-                      title={au.deleteSourceTooltip}
-                      aria-label={au.deleteSourceTooltip}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    disabled={deletingId === src.id}
+                    onClick={async () => {
+                      if (deletingId !== null) return;
+                      const ok = await openConfirm({
+                        title: au.deleteConfirmTitle,
+                        description: fmt(au.deleteConfirmDesc, { name: src.name }),
+                        confirmLabel: au.deleteConfirmBtn,
+                        tone: 'danger',
+                      });
+                      if (!ok) return;
+                      setDeletingId(src.id);
+                      try {
+                        await deleteSourceMutation.mutateAsync(src.id);
+                        showToast(fmt(au.deleteSuccessToast, { name: src.name }));
+                      } catch (err) {
+                        showToast(err instanceof Error ? err.message : au.opFailedFallback);
+                      } finally {
+                        setDeletingId(null);
+                      }
+                    }}
+                    className="p-1.5 rounded-lg cursor-pointer disabled:opacity-50"
+                    style={{ color: 'var(--danger)' }}
+                    title={au.deleteSourceTooltip}
+                    aria-label={au.deleteSourceTooltip}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
 

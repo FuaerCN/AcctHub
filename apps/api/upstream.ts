@@ -1,14 +1,21 @@
+import { randomUUID } from 'node:crypto';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
+import { resend } from '../../packages/mail/integrations.ts';
 import type { Actor } from '../../packages/store/index.ts';
+import { Conflict } from '../../packages/store/index.ts';
+import { restore } from '../../packages/store/rescue.ts';
+import { ticketOrder } from '../../packages/support/index.ts';
 import { availability } from '../../packages/upstream/availability.ts';
 import { BudgetExceeded, budgetInput, setBudget } from '../../packages/upstream/budget.ts';
 import {
-  configured,
   consoleState,
   itemAction,
   preference,
+  register,
+  registered,
+  registration,
   saveRule,
   settings,
   synchronize,
@@ -25,6 +32,17 @@ import {
   sources,
 } from '../../packages/upstream/index.ts';
 import { funds, identifier, permitted } from '../../packages/upstream/protocol.ts';
+import {
+  delivered,
+  lockOrder,
+  manual,
+  recordMail,
+  replacement,
+  result,
+  retry,
+  type Target,
+  warranty,
+} from '../../packages/upstream/rescues.ts';
 
 const request = z.strictObject({
   bindingVersion: z.int().min(0).optional(),
@@ -39,7 +57,125 @@ export function installUpstream(app: Hono<{ Variables: { actor: Actor } }>, db: 
     if (c.get('actor').role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
     await next();
   });
+  const ticket = z.coerce.number().int().positive().max(2147483647);
+  async function notify(actor: Actor, order: string, requestId?: string) {
+    const status = await resend(db, actor, order).then(
+      (r) => r.mail_status,
+      () => 'failed' as const
+    );
+    if (requestId) await recordMail(db, actor.tenant, requestId, status);
+    return status;
+  }
+  async function supply(actor: Actor, target: Target, item: { sku: string; cost: string }, source?: string) {
+    const { tenant } = actor;
+    const snapshot = await routeState(db, tenant);
+    const option = snapshot.active
+      .find((r) => r.sku === item.sku)
+      ?.choices.find((o) => !source || o.source === source);
+    const rule = snapshot.rules.find((r) => r.sku === item.sku);
+    if (!option || !rule) throw new Conflict('NOT_FOUND');
+    const requestId = randomUUID();
+    let receipt: Awaited<ReturnType<typeof purchase>>;
+    try {
+      receipt = await purchase(
+        db,
+        actor,
+        { ...option, sku: item.sku, cents: item.cost, bindingVersion: rule.version, requestId },
+        false,
+        target
+      );
+    } catch (e) {
+      if (e instanceof BudgetExceeded) throw new Conflict('UNAVAILABLE');
+      throw e;
+    }
+    const detail = await result(db, tenant, requestId);
+    const status = detail.applied
+      ? 'delivered'
+      : receipt.state === 'unknown' || receipt.state === 'review'
+        ? 'pending'
+        : 'failed';
+    return {
+      status,
+      cents: item.cost,
+      source: detail.source,
+      reference: detail.remote ?? requestId,
+      mail: detail.applied ? await notify(actor, target.order, requestId) : 'disabled',
+    };
+  }
+  app.post('/api/upstream/orders/:id/retry', async (c) => {
+    const actor = c.get('actor'),
+      id = z.uuid().safeParse(c.req.param('id')),
+      input = retry.safeParse(await c.req.json().catch(() => null));
+    if (!input.success || !id.success) return c.json({ code: 'INVALID' }, 400);
+    const item = await db.transaction((tx) => lockOrder(tx, actor, id.data));
+    return c.json(await supply(actor, { order: id.data, revision: 0, note: '' }, item, input.data.source));
+  });
+  app.post('/api/upstream/orders/:id/manual', async (c) => {
+    const actor = c.get('actor'),
+      id = z.uuid().safeParse(c.req.param('id')),
+      input = manual.safeParse(await c.req.json().catch(() => null));
+    if (!input.success || !id.success) return c.json({ code: 'INVALID' }, 400);
+    await db.transaction(async (tx) => {
+      await lockOrder(tx, actor, id.data);
+      await restore(tx, actor, id.data, { action: 'manual', ...input.data });
+    });
+    return c.json({ ok: true, status: 'delivered', mail_status: await notify(actor, id.data) });
+  });
+  app.post('/api/upstream/orders/:id/refund', async (c) => {
+    const actor = c.get('actor'),
+      id = z.uuid().safeParse(c.req.param('id'));
+    if (!id.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(
+      await db.transaction(async (tx) => {
+        await lockOrder(tx, actor, id.data);
+        return restore(tx, actor, id.data, { action: 'refund' });
+      })
+    );
+  });
+  app.post('/api/upstream/tickets/:id/replace', async (c) => {
+    const actor = c.get('actor'),
+      id = ticket.safeParse(c.req.param('id')),
+      input = replacement.safeParse(await c.req.json().catch(() => null));
+    if (!input.success || !id.success) return c.json({ code: 'INVALID' }, 400);
+    const { source, revision, note } = input.data;
+    const item = await warranty(db, actor, id.data, revision);
+    return c.json(await supply(actor, { order: item.id, ticket: id.data, revision, note }, item, source));
+  });
+  app.get('/api/upstream/tickets/:id/mail', async (c) => {
+    const id = ticket.safeParse(c.req.param('id'));
+    if (!id.success) return c.json({ code: 'INVALID' }, 400);
+    const row = await delivered(db, c.get('actor').tenant, id.data);
+    const { tenant } = c.get('actor');
+    const info = await ticketOrder(db, tenant, id.data);
+    const applied = row ? await result(db, tenant, row.request) : null;
+    const active = info?.open && (await routeState(db, tenant)).active.some((r) => r.sku === info.sku);
+    return c.json({
+      mailStatus: row ? (row.mail ?? 'pending') : null,
+      info: info
+        ? {
+            active: !!active,
+            cost: applied?.cost ?? info.cost,
+            profit: info.profit,
+            source: applied?.source ?? '',
+            reference: applied?.remote ?? '',
+          }
+        : null,
+    });
+  });
+  app.post('/api/upstream/tickets/:id/mail', async (c) => {
+    const actor = c.get('actor'),
+      id = ticket.safeParse(c.req.param('id'));
+    if (!id.success) return c.json({ code: 'INVALID' }, 400);
+    const row = await delivered(db, actor.tenant, id.data);
+    if (!row) return c.json({ code: 'NOT_FOUND' }, 404);
+    return c.json({ mailStatus: row.mail === 'sent' ? 'sent' : await notify(actor, row.order, row.request) });
+  });
   app.get('/api/upstream/console', async (c) => c.json(await consoleState(db, c.get('actor'))));
+  app.post('/api/upstream/providers', async (c) => {
+    const parsed = registration.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await register(db, c.get('actor'), parsed.data));
+  });
   app.post('/api/upstream/settings', async (c) => {
     const input = preference.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ code: 'INVALID' }, 400);
@@ -56,7 +192,7 @@ export function installUpstream(app: Hono<{ Variables: { actor: Actor } }>, db: 
     return c.json(await updateItem(db, c.get('actor'), input.data));
   });
   app.get('/api/upstream/balance/:source', async (c) => {
-    const amount = await funds(configured(c.get('actor').tenant, c.req.param('source')));
+    const amount = await funds(await registered(db, c.get('actor').tenant, c.req.param('source')));
     return amount === null ? c.json({ code: 'UPSTREAM' }, 502) : c.json({ cents: amount });
   });
   app.post('/api/upstream/sync/:source', async (c) =>
@@ -71,15 +207,20 @@ export function installUpstream(app: Hono<{ Variables: { actor: Actor } }>, db: 
   });
   app.get('/api/upstream', async (c) => {
     const { tenant } = c.get('actor');
+    const state = await routeState(db, tenant);
     return c.json({
-      routes: (await routeState(db, tenant)).active,
-      sources: sources(tenant).map((s) => s.id),
+      routes: state.active,
+      sources: sources(tenant)
+        .filter((p) => !state.settings.some((s) => s.source === p.id && s.archived))
+        .map((s) => s.id),
       ...(await overview(db, tenant)),
     });
   });
   app.get('/api/upstream/products/:source', async (c) => {
-    const source = sources(c.get('actor').tenant).find((s) => s.id === c.req.param('source'));
-    if (!source) return c.json({ code: 'NOT_FOUND' }, 404);
+    const { tenant } = c.get('actor');
+    const source = sources(tenant).find((s) => s.id === c.req.param('source'));
+    if (!source || (await routeState(db, tenant)).settings.some((s) => s.source === source.id && s.archived))
+      return c.json({ code: 'NOT_FOUND' }, 404);
     const data = await products(source);
     return data
       ? c.json(data.map((p) => (permitted(source, p.sku, p.price) ? p : { ...p, readOnly: true })))

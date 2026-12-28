@@ -15,9 +15,10 @@ import { confirm, gateways, parseSession } from '../payments/index.ts';
 import { ReturnConflict, start } from '../returns/index.ts';
 import { submit } from '../support/index.ts';
 import { cancelCheckout, currentCheckout, expireCheckouts, openCheckout, preflight } from './checkout.ts';
+import { authorizeSupply, fund } from './consignment.ts';
 import { configureLimit } from './fulfillment.ts';
 import { buy, finish } from './index.ts';
-import { orderDetail, paymentResults } from './journey.ts';
+import { orderDetail, paymentIntent, paymentResults } from './journey.ts';
 import { history } from './promotions.ts';
 import { preparePayment, receive } from './tenders.ts';
 
@@ -251,6 +252,13 @@ it('渠道确认与原号重放同事务完成订单，额外渠道到账不再�
     );
     expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(0n);
     expect(await balance(db, tenant, `return_due:${buyer}`)).toBe(500n);
+    expect(await paymentIntent(db, actor, stripe.requestId)).toMatchObject({ state: 'applied', orderId });
+    expect(await paymentIntent(db, actor, other.requestId)).toMatchObject({
+      state: 'unallocated',
+      orderId: null,
+    });
+    expect(await paymentIntent(db, { ...actor, buyer: randomUUID() }, stripe.requestId)).toBeNull();
+    expect(await paymentIntent(db, { ...actor, tenant: randomUUID() }, stripe.requestId)).toBeNull();
     const center = await paymentResults(db, actor, 0, input.requestId);
     expect(center.items).toMatchObject([
       {
@@ -379,6 +387,67 @@ it('预检按券后价提示审核，重复试算不消耗券或库存', async (
     expect((await preflight(db, actor, sku)).review).toBe(true);
     for (let i = 0; i < 2; i++) expect((await preflight(db, actor, sku, 'SAVE')).review).toBe(false);
     expect(await stock()).toMatchObject({ available: 1, remaining: 1 });
+  } finally {
+    await client.end();
+  }
+});
+
+it.each(['双击补扣', '补扣与退款', '自动供货'])('分店直收 %s，父子库存和钱包一致', async (mode) => {
+  const { client, db, actor, tenant, buyer, sku } = await fixture();
+  const parent = randomUUID(),
+    agent = randomUUID(),
+    source = randomUUID();
+  const owner = { tenant: parent, buyer: agent, role: 'agent' as const };
+  try {
+    await client`insert into tenants(tenant,slug) values(${parent},${parent})`;
+    await client`insert into accounts(tenant,buyer,email,password_hash,role) values(${parent},${agent},'supplier@example.org','-','agent')`;
+    await client`insert into branches(parent,agent,branch,administrator) values(${parent},${agent},${tenant},${buyer})`;
+    await client`insert into offers(tenant,sku,title,price,cost,available) values(${parent},${source},'供货',200,100,2)`;
+    await client`update offers set instant=true where tenant=${tenant}`;
+    if (mode === '自动供货') await post(db, parent, 'fund', 'cash', `wallet:${agent}`, 500n);
+    await authorizeSupply(db, owner, { sku, source, cents: '200', units: 1 });
+    const input = { sku, requestId: randomUUID(), expectedCents: '500', instant: true };
+    await openCheckout(db, actor, input);
+    const payment = await preparePayment(db, actor, input.requestId, { provider: 'alipay', cents: '500' });
+    await db.transaction((tx) =>
+      receive(tx, 'alipay', { tenant, buyer, id: randomUUID(), request_id: payment.requestId, cents: '500' })
+    );
+    const [order] = await client`select id,state from purchases where tenant=${tenant}`;
+    if (mode === '自动供货') {
+      expect(order?.state).toBe('claimed');
+      expect(await balance(db, parent, `wallet:${agent}`)).toBe(300n);
+      return;
+    }
+    expect(order?.state).toBe('reserved');
+    await expect(finish(db, actor, order.id, 'claimed')).rejects.toThrow('REVIEW_REQUIRED');
+    await expect(fund(db, order.id, actor)).rejects.toThrow('FORBIDDEN');
+    await post(db, parent, 'fund', 'cash', `wallet:${agent}`, 500n);
+    if (mode === '补扣与退款') {
+      const race = await Promise.allSettled([
+        fund(db, order.id, owner),
+        finish(db, actor, order.id, 'refunded'),
+      ]);
+      expect(race.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const delivered = race[0].status === 'fulfilled';
+      expect(await balance(db, parent, `wallet:${agent}`)).toBe(delivered ? 300n : 500n);
+      expect(await client`select available from offers where tenant=${parent}`).toMatchObject([
+        { available: delivered ? 1 : 2 },
+      ]);
+      expect(await client`select state from purchases where tenant=${tenant}`).toMatchObject([
+        { state: delivered ? 'claimed' : 'refunded' },
+      ]);
+      return;
+    }
+    const result = await Promise.all([fund(db, order.id, owner), fund(db, order.id, owner)]);
+    expect(result.map((r) => r.status)).toEqual(['delivered', 'delivered']);
+    expect(await balance(db, parent, `wallet:${agent}`)).toBe(300n);
+    expect(await client`select state from purchases where tenant=${parent}`).toMatchObject([
+      { state: 'claimed' },
+    ]);
+    expect(await client`select available from offers where tenant=${parent}`).toMatchObject([
+      { available: 1 },
+    ]);
+    await expect(finish(db, actor, order.id, 'refunded')).rejects.toThrow('ORDER_FINAL');
   } finally {
     await client.end();
   }

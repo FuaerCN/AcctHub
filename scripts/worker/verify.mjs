@@ -26,7 +26,7 @@ export async function verify(origin, revision) {
   assert.equal(role, 'member');
   const state = await call('/api/store', null, member);
   assert.equal(state.balance, '5000');
-  assert.equal(state.offers.length, 13);
+  assert.equal(state.offers.length, 14);
   const { sku, price } = state.offers.find((item) => item.title === 'Studio');
   const cmd = { sku, expectedCents: price, requestId: randomUUID() };
   const { id } = await call('/api/orders', cmd, member);
@@ -84,11 +84,17 @@ export async function verify(origin, revision) {
   assert.equal(info.role, 'admin');
   const agent = await login('agent');
   assert.equal((await call('/api/auth/me', null, agent)).role, 'agent');
-  const [group] = (await call('/api/groups', null, member)).items;
+  const groups = (await call('/api/groups', null, member)).items;
+  const group = groups.find((g) => g.price === '590');
+  assert.ok(group);
+  assert.ok(groups.some((g) => g.price === '1990'));
   const join = `/api/groups/${group.id}/join`;
   await call(join, { expectedCents: '590' }, member);
   await call(join, { expectedCents: '590' }, agent);
-  assert.equal((await call('/api/groups', null, member)).items.length, 0);
+  assert.deepEqual(
+    (await call('/api/groups', null, member)).items.map((g) => g.price),
+    ['1990']
+  );
   const [bundle] = (await call('/api/bundles', null, member)).items;
   await call(`/api/bundles/${bundle.sku}/buy`, { requestId: randomUUID(), expectedCents: '1590' }, member);
   const [rule] = (await call('/api/pricing', null, member)).items;
@@ -103,6 +109,20 @@ export async function verify(origin, revision) {
   assert.notEqual((await call('/api/auth/me', null, isolated)).slug, slug);
   await call(`/api/orders/${id}`, null, isolated, 404);
   assert.equal((await call(`/api/orders/request/${cmd.requestId}`, null, isolated)).order, null);
+  const held = await call('/api/checkout', { ...cmd, requestId: randomUUID() }, member);
+  const payment = await call(
+    `/api/checkout/${held.requestId}/payments`,
+    { provider: 'alipay', cents: price },
+    member
+  );
+  const demoPay = `/api/demo/pay/${payment.requestId}`;
+  await call(demoPay, {}, isolated, 404);
+  await call(demoPay, {}, member);
+  await call(demoPay, {}, member);
+  const applied = await call(`/api/checkout/intents/${payment.requestId}`, null, member);
+  assert.equal(applied.state, 'applied');
+  assert.equal((await call('/api/store', null, member)).balance, '10040');
+  assert.equal((await call(`/api/orders/${applied.orderId}`, null, member)).sku, sku);
   await call('/api/auth/logout', {}, member);
   await call('/api/auth/me', null, member, 401);
   console.log('演示登录、三角色、跨店隔离、模拟购买、重复请求、退款、领取与退出通过');

@@ -1,4 +1,6 @@
 export const oauthZhCN = {
+  oidcPolicy:
+    '由部署端通过 OIDC_PROVIDERS 配置可信登录服务和凭据。此处仅控制当前店铺的登录开关，停用后仍保留已有绑定。',
   tabLabel: '第三方登录',
   panelTitleAdmin: '主站第三方 OAuth 授权登录配置',
   panelTitleAgent: '分站独立第三方 OAuth 授权登录配置',

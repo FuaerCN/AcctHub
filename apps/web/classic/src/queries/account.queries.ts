@@ -172,6 +172,7 @@ export function useTotpVaultQuery(enabled: boolean) {
   const scope = usePrivateSessionScope();
   return useQuery({
     queryKey: queryKeys.totpVault(scope),
+    gcTime: 0,
     queryFn: ({ signal }) => accountApi.totpVaultList(signal),
     enabled,
   });
@@ -180,6 +181,7 @@ export function useTotpVaultQuery(enabled: boolean) {
 export function useTotpVaultAddMutation() {
   const qc = useQueryClient();
   return useMutation({
+    gcTime: 0,
     mutationFn: (payload: CreateTotpVaultInput) => accountApi.totpVaultAdd(payload),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['account', 'totp-vault'] });
@@ -191,6 +193,7 @@ export function useTotpVaultAddMutation() {
 export function useTotpVaultBatchMutation() {
   const qc = useQueryClient();
   return useMutation({
+    gcTime: 0,
     mutationFn: (items: BatchTotpVaultInput['items']) => accountApi.totpVaultBatch(items),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['account', 'totp-vault'] });

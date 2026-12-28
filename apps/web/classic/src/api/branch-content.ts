@@ -7,7 +7,16 @@ import { key, yuan } from './platform';
 import type { AgentCouponItem, AgentHelpItem } from './tenant-agent.api';
 
 const pageSchema = { total: z.number(), page: z.number(), limit: z.number() };
+export function fundOrder(id: string) {
+  return api(
+    z.object({ ok: z.boolean(), status: z.string() }),
+    session(),
+    `/branches/orders/${z.uuid().parse(id)}/fund`,
+    post({})
+  );
+}
 const order = z.object({
+  consigned: z.boolean(),
   id: z.uuid(),
   title: z.string(),
   price: z.string(),
@@ -49,7 +58,7 @@ export async function actualOrders(query: URLSearchParams) {
       payment_method: row.payment,
       settlement_mode: row.channel,
       status: row.status,
-      is_private_product: true,
+      is_private_product: !row.consigned,
       created_at: row.created_at,
     })),
   };
@@ -271,4 +280,13 @@ export async function publishPopup(token: string, values: Record<string, string>
     post({ revision, settings: { ...patch, downline_popup_history: JSON.stringify(items) } })
   );
   return { ok: true, items };
+}
+
+export function consign(sku: string, source: string, price: string, units: number) {
+  return api(
+    ok,
+    session(),
+    '/branches/consignments',
+    post({ sku, source, cents: cents(Number(price)), units })
+  );
 }

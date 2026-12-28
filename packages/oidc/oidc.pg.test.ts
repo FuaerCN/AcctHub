@@ -10,6 +10,7 @@ import { installOidc } from '../../apps/api/oidc.ts';
 import { configureFactor, createTenant, issueSession, session } from '../identity/index.ts';
 import { confirm } from '../identity/security.ts';
 import type { Actor } from '../store/index.ts';
+import { changeProvider, configuration, permitted } from './index.ts';
 
 const url = process.env.ACCT_TEST_URL;
 if (!url) throw new Error('缺少测试库');
@@ -40,6 +41,23 @@ it('本地模拟 OIDC 签发方，实际执行发现、签名校验、绑定、�
       { origin: 'https://other.invalid', issuer: 'https://id2.invalid', id: 'other', secret: randomUUID() },
     ])
   );
+  expect(await configuration(db, tenant, origin)).toEqual({
+    origin,
+    issuer,
+    client_id: id,
+    enabled: true,
+    version: 0,
+  });
+  expect(await changeProvider(db, { tenant, buyer }, origin, 0, false)).toMatchObject({
+    version: 1,
+    enabled: false,
+  });
+  expect(await permitted(db, origin, slug)).toBe(false);
+  expect(await changeProvider(db, { tenant, buyer }, origin, 0, true)).toBeNull();
+  expect(await changeProvider(db, { tenant, buyer }, origin, 1, true)).toMatchObject({
+    version: 2,
+    enabled: true,
+  });
   const { privateKey, publicKey } = await generateKeyPair('RS256');
   const jwk = await exportJWK(publicKey);
   let nonce = '';

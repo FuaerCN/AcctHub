@@ -1,3 +1,4 @@
+import { consign } from '../../api/branch-content';
 /**
  * 代理分站独立订单检索 & 本店注册会员列表面板（带本地化状态徽标、直收补扣底价结算与服务端分页）
  */
@@ -137,6 +138,58 @@ export function AgentStoreOrdersTab({ onRefreshUser }: { onRefreshUser?: () => v
 
   return (
     <div className="paper-card rounded-2xl p-6 space-y-4 text-xs">
+      {!__ACCTHUB_SANDBOX__ && (
+        <details>
+          <summary className="cursor-pointer font-bold">{ss.supplyTitle}</summary>
+          <form
+            className="mt-3 grid gap-3 sm:grid-cols-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = event.currentTarget;
+              const data = new FormData(form);
+              void runOrderAction('consign', async () => {
+                await consign(
+                  String(data.get('sku')).trim(),
+                  String(data.get('source')).trim(),
+                  String(data.get('price')),
+                  Number(data.get('units'))
+                );
+                if (mountedRef.current) {
+                  form.reset();
+                  toast.auto(ss.supplyDone);
+                }
+              });
+            }}
+          >
+            <label>
+              {ss.supplySku}
+              <input className="acct-input w-full" name="sku" required maxLength={36} />
+            </label>
+            <label>
+              {ss.supplySource}
+              <input className="acct-input w-full" name="source" required maxLength={36} />
+            </label>
+            <label>
+              {ss.supplyPrice}
+              <input
+                className="acct-input w-full"
+                name="price"
+                type="number"
+                min="0.01"
+                step="0.01"
+                required
+              />
+            </label>
+            <label>
+              {ss.supplyUnits}
+              <input className="acct-input w-full" type="number" min="1" max="10000" name="units" required />
+            </label>
+            <button type="submit" className="acct-btn-primary sm:col-span-2" disabled={busyOrderNo !== null}>
+              {ss.supplyConfirm}
+            </button>
+          </form>
+        </details>
+      )}
       <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2">
         <input
           type="text"

@@ -175,12 +175,12 @@ export function Banner({ lang, session, exit }: { lang: string; session: string;
   if (!session) return null;
   async function reset() {
     if (!window.confirm(w[7])) return;
+    sessionStorage.removeItem(key);
+    exit();
     if (session)
       await api(z.object({ ok: z.boolean() }), session, '/auth/logout', { method: 'POST' }).catch(
         () => undefined
       );
-    sessionStorage.removeItem(key);
-    exit();
   }
   return (
     <details className="demo-banner">

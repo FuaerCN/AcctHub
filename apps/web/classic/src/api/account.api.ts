@@ -13,9 +13,25 @@ import { supportApi } from './support.api';
 
 import type { AccountAffiliateQuery } from '../../shared/contracts/account.contract';
 import type { BatchTotpVaultInput, CreateTotpVaultInput } from '../../shared/index';
-import type { OrderRecord, TotpVaultItem, WalletTransactionRecord } from '../types';
+import type { OrderRecord, WalletTransactionRecord } from '../types';
 import { apiRequest } from './http';
 
+const vaultPath = '/account/vault';
+const vaultRow = z.object({
+  id: z.uuid(),
+  issuer: z.string().default(''),
+  account_name: z.string().default(''),
+  secret: z.string(),
+  digits: z.number().default(6),
+  period: z.number().default(30),
+  created_at: z.string().optional(),
+});
+function saveVault(items: BatchTotpVaultInput['items']) {
+  return api(z.object({ ids: z.array(z.uuid()).min(1) }), session(), vaultPath, {
+    method: 'POST',
+    body: JSON.stringify({ items }),
+  });
+}
 export interface AccountSummaryResponse {
   balance: number;
   monthly_spend: number;
@@ -252,17 +268,17 @@ export const accountApi = {
     });
   },
   totpVaultList: (signal?: AbortSignal) =>
-    apiRequest<{ items: TotpVaultItem[] }>('/api/account/totp-vault', { signal }),
-  totpVaultAdd: (payload: CreateTotpVaultInput) =>
-    apiRequest<{ ok: boolean; item: TotpVaultItem }>('/api/account/totp-vault', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  totpVaultBatch: (items: BatchTotpVaultInput['items']) =>
-    apiRequest<{ ok: boolean; imported: number }>('/api/account/totp-vault/batch', {
-      method: 'POST',
-      body: JSON.stringify({ items }),
-    }),
+    api(z.object({ items: z.array(vaultRow) }), session(), vaultPath, { signal }),
+  async totpVaultAdd(payload: CreateTotpVaultInput) {
+    const { ids } = await saveVault([payload]);
+    return { ok: true, item: vaultRow.parse({ ...payload, id: ids[0] }) };
+  },
+  async totpVaultBatch(items: BatchTotpVaultInput['items']) {
+    const { ids } = await saveVault(items);
+    return { ok: true, imported: ids.length };
+  },
   totpVaultDelete: (id: string) =>
-    apiRequest<{ ok: boolean }>(`/api/account/totp-vault/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    api(z.object({ ok: z.boolean() }), session(), `/account/vault/${z.uuid().parse(id)}`, {
+      method: 'DELETE',
+    }),
 };

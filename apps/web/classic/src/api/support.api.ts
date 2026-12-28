@@ -57,6 +57,7 @@ const action = z.enum(['close', 'message', 'replace']);
 const row = z.object({
   id: z.int().positive(),
   topic: z.string(),
+  escalated: z.boolean().optional(),
   subject: z.string(),
   orderId: z.uuid().nullable(),
   own: z.boolean(),
@@ -122,17 +123,19 @@ function ticket(r: z.infer<typeof row>): SupportTicketRecord {
     contact_email: r.email,
     site_agent_id: 0,
     user_id: null,
-    escalated_to_admin: 0,
+    escalated_to_admin: Number(!!r.escalated),
     status:
-      r.reversed && r.topic === 'after_sale'
-        ? 'closed'
-        : r.action !== 'message'
-          ? r.staff
-            ? 'resolved'
-            : 'closed'
-          : r.staff
-            ? 'admin_replied'
-            : 'open',
+      r.escalated && r.action === 'message' && !r.reversed
+        ? 'escalated'
+        : r.reversed && r.topic === 'after_sale'
+          ? 'closed'
+          : r.action !== 'message'
+            ? r.staff
+              ? 'resolved'
+              : 'closed'
+            : r.staff
+              ? 'admin_replied'
+              : 'open',
     message_count: r.revision,
     last_message_id: r.revision,
     last_sender_role: r.staff ? 'admin' : 'user',
@@ -178,7 +181,11 @@ async function get(id: number, token?: string) {
     created_at: new Date(m.at).toLocaleString(getStoredLocale()),
     content: m.body || words[m.action === 'replace' ? 3 : 2],
   }));
-  return { ticket: ticket(r), messages, replacementMailStatus: null as string | null };
+  return {
+    ticket: ticket(r),
+    messages,
+    replacementMailStatus: null as string | null,
+  };
 }
 async function create(input: { order_no?: string; category?: string; subject: string; content: string }) {
   const { id } = await request(z.object({ id: z.int().positive() }), '', {
@@ -208,7 +215,47 @@ export const supportApi = {
   get,
   reply: (id: number, revision: number, body: string) => respond(id, revision, body, false),
   close: (id: number, revision: number) => respond(id, revision, '', true),
-  adminDetail: get,
+  async adminDetail(id: number) {
+    const data = await get(id);
+    const order = data.ticket.order_info;
+    if (
+      !__ACCTHUB_SANDBOX__ &&
+      order &&
+      data.ticket.category === 'after_sale' &&
+      order.status === 'delivered'
+    ) {
+      const { info, mailStatus } = await api(
+        z.object({
+          mailStatus: z.string().nullable(),
+          info: z
+            .object({
+              active: z.boolean(),
+              source: z.string(),
+              reference: z.string(),
+              cost: z.string(),
+              profit: z.string(),
+            })
+            .nullable(),
+        }),
+        session(),
+        `/upstream/tickets/${id}/mail`
+      );
+      data.replacementMailStatus = mailStatus;
+      if (info)
+        order.upstream_info = {
+          fulfillment_source: info.source ? 'upstream' : 'local',
+          upstream_source_id: null,
+          upstream_source_name: info.source,
+          upstream_order_no: info.reference,
+          upstream_cost_total: yuan(info.cost),
+          upstream_status: info.source ? 'succeeded' : '',
+          upstream_error: '',
+          net_profit: Number(info.profit) / 100,
+          has_bindings: info.active,
+        };
+    }
+    return data;
+  },
   adminReply: (id: number, revision: number, body: string, status: 'admin_replied' | 'resolved' | 'closed') =>
     respond(id, revision, body, status !== 'admin_replied'),
   adminStatus: (id: number, revision: number, _status: 'resolved' | 'closed') =>

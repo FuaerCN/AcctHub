@@ -9,6 +9,18 @@ export const limitInput = z.strictObject({
   version: z.int().min(0).max(2147483646),
   minutes: z.int().min(1).max(1440),
   capacity: z.int().min(0).max(1000000),
+  hourly: z.int().min(0).max(50000).optional(),
+  perIp: z.int().min(0).max(100).optional(),
+  perBuyer: z.int().min(0).max(100).optional(),
+  units: z.int().min(0).max(1000).optional(),
+  alerts: z
+    .string()
+    .trim()
+    .max(500)
+    .transform((raw) => [...new Set(raw.split(/[\s,;，；]+/).filter(Boolean))])
+    .pipe(z.array(z.email()).max(20))
+    .transform((values) => values.join(','))
+    .optional(),
   reviewCents: z
     .string()
     .regex(/^(0|[1-9]\d{0,18})$/)
@@ -22,8 +34,9 @@ export async function configureLimit(db: Db, { tenant, buyer }: Actor, input: Li
   return db.transaction(async (tx) => {
     await lock(tx, tenant);
     const rows =
-      await tx.execute(sql`INSERT INTO fulfillment_limits(tenant,version,actor,minutes,capacity,review_cents)
- SELECT ${tenant},${input.version + 1},${buyer},${input.minutes},${input.capacity},${input.reviewCents}
+      await tx.execute(sql`INSERT INTO fulfillment_limits(tenant,version,actor,minutes,capacity,review_cents,hourly,per_ip,per_buyer,units,alerts)
+ SELECT ${tenant},${input.version + 1},${buyer},${input.minutes},${input.capacity},${input.reviewCents},coalesce(${input.hourly ?? null}::int,prev.hourly,0),coalesce(${input.perIp ?? null}::int,prev.per_ip,0),coalesce(${input.perBuyer ?? null}::int,prev.per_buyer,0),coalesce(${input.units ?? null}::int,prev.units,0),coalesce(${input.alerts ?? null}::text,prev.alerts,'')
+ FROM (select 1) d LEFT JOIN fulfillment_limits prev on prev.tenant=${tenant} and prev.version=${input.version}
  WHERE ${input.version}::integer=(SELECT coalesce(max(version),0) FROM fulfillment_limits WHERE tenant=${tenant})
  RETURNING version`);
     return rows.length === 1;
@@ -31,7 +44,7 @@ export async function configureLimit(db: Db, { tenant, buyer }: Actor, input: Li
 }
 export async function fulfillment(db: Db, tenant: string) {
   const [row] = await db.execute<Limit & { used: number }>(sql`
- SELECT version,minutes,capacity,review_cents::text AS "reviewCents",
+ SELECT version,minutes,capacity,hourly,per_ip as "perIp",per_buyer as "perBuyer",units,alerts,review_cents::text AS "reviewCents",
  (SELECT count(*)::int FROM purchases p WHERE p.tenant=r.tenant AND p.state='claimed'
  AND p.finished_at>statement_timestamp()-r.minutes*interval '1 minute') AS used
  FROM fulfillment_limits r WHERE tenant=${tenant} ORDER BY version DESC LIMIT 1`);
@@ -48,7 +61,7 @@ export async function checkLimit(tx: Db, tenant: string, stage: 'reserve' | 'cla
     if (last?.held) throw new Conflict('PAUSED');
   }
   const [full] = await tx.execute(sql`
- SELECT 1 FROM (SELECT minutes,capacity FROM fulfillment_limits WHERE tenant=${tenant} ORDER BY version DESC LIMIT 1) r
+ SELECT 1 FROM (SELECT minutes,capacity,hourly FROM fulfillment_limits WHERE tenant=${tenant} ORDER BY version DESC LIMIT 1) s CROSS JOIN LATERAL (VALUES(s.minutes,s.capacity),(60,s.hourly)) r(minutes,capacity)
  WHERE r.capacity>0 AND EXISTS(
  SELECT 1 FROM purchases WHERE tenant=${tenant} AND state='claimed'
  AND finished_at>statement_timestamp()-r.minutes*interval '1 minute'
@@ -60,8 +73,8 @@ export async function flagOrder(tx: Db, tenant: string, id: string, total: bigin
   await lock(tx, tenant);
   const rows = await tx.execute(sql`INSERT INTO fulfillment_reviews(tenant,order_id,version)
  SELECT tenant,${id},version FROM (
- SELECT tenant,version,review_cents FROM fulfillment_limits WHERE tenant=${tenant} ORDER BY version DESC LIMIT 1
- ) r WHERE review_cents>0 AND review_cents<=${total.toString()} RETURNING order_id`);
+ SELECT tenant,version,review_cents,units FROM fulfillment_limits WHERE tenant=${tenant} ORDER BY version DESC LIMIT 1
+ ) r WHERE units=1 OR (review_cents>0 AND review_cents<=${total.toString()}) RETURNING order_id`);
   return rows.length === 1;
 }
 export const pendingReview = sql`state='reserved' AND EXISTS(
@@ -112,4 +125,13 @@ export async function approve(db: Db, { tenant, buyer, role }: Actor, id: string
  ON CONFLICT DO NOTHING RETURNING order_id`);
     return rows.length === 1;
   });
+}
+
+export function riskEvents(db: Db, tenant: string) {
+  return db.execute(sql`select (row_number() over(order by r.requested_at desc,r.order_id))::int as id,
+ r.order_id as order_no,p.title as summary,r.requested_at as created_at,a.email as contact_email,coalesce(host(c.source_address),'') as buyer_ip,
+ (select count(*)::int from integration_deliveries d where d.tenant=r.tenant and d.scene='risk.review' and d.reference=r.order_id::text and d.status='sent') as mail_alert_count
+ from (select tenant,order_id,requested_at from fulfillment_reviews where tenant=${tenant} order by requested_at desc,order_id limit 50) r
+ join purchases p on p.tenant=r.tenant and p.id=r.order_id join accounts a on a.tenant=p.tenant and a.buyer=p.buyer
+ left join checkouts c on c.tenant=p.tenant and c.buyer=p.buyer and c.request_id=p.request_id order by r.requested_at desc,r.order_id`);
 }

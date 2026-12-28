@@ -4,7 +4,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import { allowance, session } from '../../packages/identity/index.ts';
 import { codeSchema } from '../../packages/identity/security.ts';
-import { begin, callback, complete, linked, provider, unlink } from '../../packages/oidc/index.ts';
+import { begin, callback, complete, linked, permitted, provider, unlink } from '../../packages/oidc/index.ts';
 import { mappedSlug, slugSchema } from '../../packages/sites/index.ts';
 import type { Actor } from '../../packages/store/index.ts';
 
@@ -25,10 +25,14 @@ export function installOidc(app: Hono<{ Variables: { actor: Actor } }>, db: Db) 
     const p = provider(c.req.url);
     if (!p) return c.json({ enabled: false, linked: false });
     const raw = c.req.header('Authorization')?.match(/^Bearer ([0-9a-f]{64})$/)?.[1];
-    const user = raw && (await session(db, raw));
+    const user = raw ? await session(db, raw) : undefined;
     const bound = mappedSlug(c.req.url);
     if (raw && (!user || (bound && bound !== user.slug))) return c.json({ code: 'UNAUTHORIZED' }, 401);
-    return c.json({ enabled: true, linked: user ? await linked(db, user) : false });
+    const slug = bound || user?.slug || c.req.query('slug') || 'main';
+    return c.json({
+      enabled: await permitted(db, p.origin, slug),
+      linked: user ? await linked(db, user) : false,
+    });
   });
   app.post('/api/oidc/start', async (c) => {
     const p = provider(c.req.url);
@@ -75,7 +79,7 @@ export function installOidc(app: Hono<{ Variables: { actor: Actor } }>, db: Db) 
   });
   app.delete('/api/oidc/link', async (c) => {
     const raw = c.req.header('Authorization')?.match(/^Bearer ([0-9a-f]{64})$/)?.[1];
-    const user = raw && (await session(db, raw));
+    const user = raw ? await session(db, raw) : undefined;
     const bound = mappedSlug(c.req.url);
     if (!user || (bound && user.slug !== bound)) return c.json({ code: 'UNAUTHORIZED' }, 401);
     return (await unlink(db, user)) ? c.json({ ok: true }) : c.json({ code: 'NOT_FOUND' }, 404);

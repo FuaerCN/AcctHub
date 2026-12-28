@@ -11,6 +11,7 @@ import { issueSession, type SignedIn, session } from '../../packages/identity/in
 import { processNext } from '../../packages/jobs/timeline.ts';
 import { post } from '../../packages/ledger/index.ts';
 import { configure } from '../../packages/pricing/index.ts';
+import { receive } from '../../packages/store/tenders.ts';
 import { products } from './products.ts';
 
 type Env = { DEMO_DATABASE_URL: string; DEMO_REVISION?: string };
@@ -133,6 +134,9 @@ async function openShop(root: PostgresJsDatabase, input: z.infer<typeof login>) 
         );
         const end = new Date(Date.now() + 86400000).toISOString();
         await createGroup(tx, admin, { sku: notes, price: '590', goal: 2, deadline: end });
+        const family = products.find((p) => p.title.startsWith('Netflix 4K 家庭组'));
+        if (!family) throw new Error('缺少拼团演示商品');
+        await createGroup(tx, admin, { sku: family.sku, price: '1990', goal: 2, deadline: end });
         await createBundle(tx, admin, { title: 'Studio + Notes', price: '1590', skus: [studio, notes] });
         await configure(tx, admin, {
           sku: flash,
@@ -167,6 +171,37 @@ async function reserveDemoAttempt(root: PostgresJsDatabase, tenant: string) {
  on conflict(scope) do update set attempts=auth_limits.attempts+1 where auth_limits.attempts<60 returning attempts`)
   );
 }
+
+async function settle(root: PostgresJsDatabase, { tenant, buyer }: SignedIn, id: string) {
+  if (!z.uuid().safeParse(id).success) return reply({ code: 'INVALID' }, 400);
+  return withTenant(tenant, () =>
+    tenantDatabase(root).transaction(async (tx) => {
+      const [payment] = await tx.execute<{
+        state: string;
+        cents: string;
+        checkout_id: string;
+      }>(sql`select state,cents::text,checkout_id from checkout_payments
+ where tenant=${tenant} and buyer=${buyer} and request_id=${id} and provider='alipay' for update`);
+      if (!payment) return reply({ code: 'NOT_FOUND' }, 404);
+      if (payment.state === 'applied') return reply({ ok: true });
+      const [held] = await tx.execute(
+        sql`select 1 from checkouts where tenant=${tenant} and buyer=${buyer} and request_id=${payment.checkout_id} and state='pending' and expires_at>clock_timestamp() and price-promo_cents=${payment.cents} for update`
+      );
+      if (!held || payment.state !== 'pending') return reply({ code: 'CONFLICT' }, 409);
+      // 仅演示库创建一笔完整的模拟渠道收据，金额以本人预留单为准。
+      const [row] = await tx.execute<{
+        id: string;
+        tenant: string;
+        buyer: string;
+        request_id: string;
+        cents: string;
+      }>(sql`insert into alipay_topups(tenant,buyer,request_id,merchant,app_id,seller_id,cents,state,trade_no,paid_at)
+ values(${tenant},${buyer},${id},${tenant},'sandbox',${tenant},${payment.cents},'paid',${id},clock_timestamp()) returning id,tenant,buyer,request_id,cents::text`);
+      await receive(tx, 'alipay', row);
+      return reply({ ok: true });
+    })
+  );
+}
 const writes = new Set([
   '/api/auth/logout',
   '/api/redeem',
@@ -190,6 +225,9 @@ export default {
     const order =
       request.method === 'POST' &&
       (trade.test(pathname) ||
+        /^\/api\/(?:checkout(?:\/[a-f0-9-]{36}\/(?:payments|cancel))?|demo\/pay\/[a-f0-9-]{36})$/.test(
+          pathname
+        ) ||
         /^\/api\/support\/tickets(?:\/[1-9]\d{0,9})?$/.test(pathname) ||
         pathname === '/api/restock-alerts');
     if (request.method === 'POST') {
@@ -226,7 +264,10 @@ export default {
           const [allowed] = await reserveDemoAttempt(root, actor.tenant);
           if (!allowed) return reply({ code: 'RATE_LIMITED' }, 429);
         }
-        const response = await createApp(root).fetch(request);
+        const response =
+          actor && pathname.startsWith('/api/demo/pay/')
+            ? await settle(root, actor, pathname.slice('/api/demo/pay/'.length))
+            : await createApp(root).fetch(request);
         if (actor && response.ok) {
           // 按交易推进时间线，同号重试可接管上次未完成的任务。空闲不查库。
           await withTenant(actor.tenant, async () => {

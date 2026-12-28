@@ -3,16 +3,21 @@ import { layout } from '../../../../../packages/contracts/navigation';
 import { catalog } from '../../../../../packages/contracts/store';
 import { api } from '../../../shop';
 import type { AdminOverview } from '../features/admin/admin.types';
+import { displayLevel, rememberLevels } from './admin-levels';
 import { content } from './articles';
 import { preferences } from './branch-content';
+import { notifySettings } from './connectors';
+import { listPlugins } from './governance';
 import { getAuthRevision } from './http';
 import { rememberNavigation } from './navigation';
 import { session } from './orders.api';
 import { directory, key, yuan } from './platform';
+import { currentPresentation, displaySettings, rememberPresentation } from './presentation';
 import { rememberProducts } from './product-editor';
 import { salePage } from './sales';
 
 const site = z.object({
+  version: z.int(),
   navigation: layout,
   brand: z.string(),
   announcement: z.string(),
@@ -36,6 +41,9 @@ const agent = z.object({
   email: z.string(),
   name: z.string(),
   suspended: z.boolean(),
+  level: z.int(),
+  allowPrivate: z.boolean().nullable(),
+  allowPayment: z.boolean().nullable(),
   bps: z.number(),
   commission: z.string(),
   revenue: z.string(),
@@ -75,7 +83,9 @@ export async function overview(signal?: AbortSignal): Promise<AdminOverview> {
   const agents = await api(z.array(agent), token, '/manage/distribution', { signal });
   const { levels } = await api(z.object({ levels: z.array(tier) }), token, '/tiers', { signal });
   const notices = await content(true, signal);
-  const { settings } = await preferences(token);
+  const { config: notify_config } = await notifySettings();
+  const { revision: prefVersion, settings } = await preferences(token);
+  const { plugins } = await listPlugins(token);
   const popup = Object.fromEntries(
     Object.entries(settings)
       .filter(([k]) => k.startsWith('downline_popup_'))
@@ -84,6 +94,7 @@ export async function overview(signal?: AbortSignal): Promise<AdminOverview> {
   if (revision !== getAuthRevision()) throw new Error('STALE');
   rememberNavigation({ revision: config.navigation.revision, sections: tree });
   const result: AdminOverview = {
+    notify_config,
     stats: {
       total_orders: orders.total,
       total_gmv: yuan(String(BigInt(totals.sales) + BigInt(totals.tierIncome))),
@@ -94,6 +105,9 @@ export async function overview(signal?: AbortSignal): Promise<AdminOverview> {
     },
     settings: {
       ...bootstrap.settings,
+      announcement_banner: config.announcement,
+      ...displaySettings(settings),
+      ...currentPresentation(),
       ...popup,
       seo_title: config.seoTitle,
       seo_description: config.seoDescription,
@@ -120,30 +134,20 @@ export async function overview(signal?: AbortSignal): Promise<AdminOverview> {
       total_revenue: yuan(a.revenue),
       total_commission: yuan(a.commission),
       tier_name: null,
-      tier_id: null,
+      tier_id: a.level,
+      allow_private_products_override: a.allowPrivate == null ? null : Number(a.allowPrivate),
+      allow_own_payment_override: a.allowPayment == null ? null : Number(a.allowPayment),
       tier_discount_rate: null,
       status: a.suspended ? 'disabled' : 'active',
       markup_percent: 0,
     })),
-    agent_tiers: levels
-      .filter((t) => t.enabled)
-      .map((t) => ({
-        id: t.level,
-        code: String(t.level),
-        name: `Lv. ${t.level}`,
-        level_rank: t.level,
-        min_recharge: yuan(t.cents),
-        discount_rate: 1 - t.discountBps / 10000,
-        commission_rate: t.bps / 10000,
-        sub_override_rate: 0,
-        max_sub_agents: 0,
-        badge_color: '',
-        perks: [],
-      })),
+    agent_tiers: levels.filter((t) => t.enabled).map((t) => displayLevel(t, settings)),
     ...funds,
     ...notices,
-    payment_plugins: [],
+    payment_plugins: plugins,
   };
+  rememberPresentation(config, prefVersion);
+  rememberLevels(levels, prefVersion, settings);
   rememberProducts(
     result.products,
     stock.offers.map((o) => o.version),

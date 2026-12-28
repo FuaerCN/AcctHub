@@ -34,3 +34,14 @@ export async function paymentResults(db: Db, { tenant, buyer }: Actor, page: num
  order by c.created_at desc,c.request_id desc limit 11 offset ${page * 10}`);
   return { items: rows.slice(0, 10), more: rows.length > 10 };
 }
+
+export async function paymentIntent(db: Db, { tenant, buyer }: Actor, id: string) {
+  const [row] =
+    await db.execute(sql`select p.request_id as id,p.provider,p.method,p.cents::text,p.state,p.received_at as "paidAt",c.request_id as "checkoutId",c.expires_at as expires,
+ case when c.state='pending' and c.expires_at<=clock_timestamp() then 'expired' else c.state end as checkout,
+ case when p.provider='usdt' then (select u.state from usdt_topups u where u.tenant=p.tenant and u.buyer=p.buyer and u.request_id=p.request_id) end as "chainState",
+ case when p.state='applied' then c.order_id end as "orderId"
+ from checkout_payments p join checkouts c on c.tenant=p.tenant and c.buyer=p.buyer and c.request_id=p.checkout_id
+ where p.tenant=${tenant} and p.buyer=${buyer} and p.request_id=${id}`);
+  return row ?? null;
+}

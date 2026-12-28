@@ -1,6 +1,9 @@
 import { financeActions } from './admin-finance';
+import { previewLoss, saveLevel } from './admin-levels';
 import { publish } from './articles';
 import { publishPopup } from './branch-content';
+import { mailApi, notifyApi } from './connectors';
+import { savePlugin, savePolicy, updateAgent } from './governance';
 import { overview } from './management';
 import { navigationApi } from './navigation';
 import { session } from './orders.api';
@@ -11,7 +14,6 @@ import { supportApi } from './support.api';
  * 运营总控后台与财务对账领域 API 客户端
  */
 
-import type { EmailDeliveryLogRow, SiteMailConfigPublic } from '../types';
 import type {
   AdminAuditLogRow,
   AdminCashflowsResponse,
@@ -21,7 +23,8 @@ import type {
 } from './admin.types';
 import { adminMembersApi } from './admin-members.api';
 import { auditLogs, downloadAuditLogsCsv, downloadFinanceCsv, financeReconciliation } from './admin-reports';
-import { apiRequest } from './http';
+import { syncFx } from './connectors';
+import { savePresentation } from './presentation';
 
 export type {
   AdminAuditLogRow,
@@ -29,19 +32,6 @@ export type {
   AdminMembersResponse,
   AdminMemberTransactionsResponse,
   FinanceReconciliationResponse,
-};
-
-type AgentTierLossPreview = {
-  loss_confirmation: string | null;
-  safe_min_discount: number;
-  loss_items: Array<{
-    product_title: string;
-    spec_name: string;
-    sell_price: number;
-    cost_price: number;
-    min_agent_price: number;
-    loss_amount: number;
-  }>;
 };
 
 export const adminApi = {
@@ -53,7 +43,7 @@ export const adminApi = {
   updateSettings: (settings: Record<string, string>) =>
     settings.downline_popup_version && Object.keys(settings).every((k) => k.startsWith('downline_popup_'))
       ? publishPopup(session(), settings)
-      : apiRequest('/api/admin/settings', { method: 'PUT', body: JSON.stringify(settings) }, { admin: true }),
+      : savePresentation(session(), settings),
 
   deleteDownlinePopupHistory: (historyId: string) => publishPopup(session(), {}, historyId),
   updateSaasConfig: (payload: {
@@ -64,39 +54,14 @@ export const adminApi = {
     clear_cf_token?: boolean;
     agent_signup_platform_fee_pct?: number;
     agent_withdrawal_fee_pct?: number;
-  }) =>
-    apiRequest<{ ok: boolean }>(
-      '/api/admin/saas-config',
-      { method: 'PUT', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
+  }) => savePolicy(payload),
 
   ...financeActions,
 
   getTicket: supportApi.adminDetail,
   replyTicket: supportApi.adminReply,
   updateTicketStatus: supportApi.adminStatus,
-  updateNotifyConfig: (payload: {
-    tg_bot_token?: string;
-    clear_tg_token?: boolean;
-    tg_chat_id?: string;
-    webhook_url?: string;
-    events?: string[];
-    low_stock_threshold?: number;
-  }) =>
-    apiRequest<{ ok: boolean }>(
-      '/api/admin/notify-config',
-      { method: 'PUT', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
-
-  testNotify: () =>
-    apiRequest<{ ok: boolean; sentTelegram: boolean; sentWebhook: boolean }>(
-      '/api/admin/notify-test',
-      { method: 'POST' },
-      { admin: true }
-    ),
-
+  ...notifyApi,
   ...navigationApi,
   ...productApi,
   createAnnouncement: (payload: {
@@ -134,8 +99,7 @@ export const adminApi = {
       allow_private_products_override?: number | null;
       allow_own_payment_override?: number | null;
     }
-  ) =>
-    apiRequest(`/api/admin/agents/${id}`, { method: 'PUT', body: JSON.stringify(payload) }, { admin: true }),
+  ) => updateAgent(id, payload),
 
   createAgentTier: (payload: {
     code: string;
@@ -153,15 +117,9 @@ export const adminApi = {
     allow_private_products?: boolean;
     allow_own_payment?: boolean;
     loss_confirmation?: string;
-  }) =>
-    apiRequest('/api/admin/agent-tiers', { method: 'POST', body: JSON.stringify(payload) }, { admin: true }),
+  }) => saveLevel(payload),
 
-  previewNewAgentTierLoss: (code: string, discountRate: number) =>
-    apiRequest<AgentTierLossPreview>(
-      `/api/admin/agent-tiers/loss-preview?${new URLSearchParams({ code, discount_rate: String(discountRate) })}`,
-      {},
-      { admin: true }
-    ),
+  previewNewAgentTierLoss: (_code: string, discountRate: number) => previewLoss(discountRate),
 
   updateAgentTier: (
     id: number,
@@ -180,63 +138,16 @@ export const adminApi = {
       allow_own_payment?: boolean;
       loss_confirmation?: string;
     }
-  ) =>
-    apiRequest(
-      `/api/admin/agent-tiers/${id}`,
-      { method: 'PUT', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
-  previewAgentTierLoss: (id: number, discountRate: number) =>
-    apiRequest<AgentTierLossPreview>(
-      `/api/admin/agent-tiers/${id}/loss-preview?discount_rate=${encodeURIComponent(discountRate)}`,
-      {},
-      { admin: true }
-    ),
+  ) => saveLevel(payload, id),
+  previewAgentTierLoss: (_id: number, discountRate: number) => previewLoss(discountRate),
 
-  deleteAgentTier: (id: number) =>
-    apiRequest(`/api/admin/agent-tiers/${id}`, { method: 'DELETE' }, { admin: true }),
+  deleteAgentTier: (id: number) => saveLevel({}, id, true),
 
   updatePaymentPlugin: (id: string, payload: { enabled?: boolean; config?: Record<string, string> }) =>
-    apiRequest(
-      `/api/admin/payment-plugins/${id}`,
-      { method: 'PUT', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
+    savePlugin(session(), id, payload),
 
-  getMailConfig: () =>
-    apiRequest<{ config: SiteMailConfigPublic; logs: EmailDeliveryLogRow[] }>(
-      '/api/admin/mail-config',
-      {},
-      { admin: true }
-    ),
-
-  updateMailConfig: (payload: Record<string, unknown>) =>
-    apiRequest<{ ok: boolean; config: SiteMailConfigPublic }>(
-      '/api/admin/mail-config',
-      { method: 'PUT', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
-
-  sendTestMail: (to_email: string) =>
-    apiRequest<{ ok: boolean; provider?: string }>(
-      '/api/admin/mail-test',
-      { method: 'POST', body: JSON.stringify({ to_email }) },
-      { admin: true }
-    ),
-
-  resendOrderEmail: (orderNo: string) =>
-    apiRequest<{ ok: boolean; to: string; mail_status: 'pending' | 'sent' | 'disabled' | 'failed' }>(
-      `/api/admin/orders/${encodeURIComponent(orderNo)}/resend-email`,
-      { method: 'POST' },
-      { admin: true }
-    ),
-
+  ...mailApi(session),
   auditLogs,
   downloadAuditLogsCsv,
-  syncPaymentFx: () =>
-    apiRequest<{
-      ok: boolean;
-      snapshot: { usd_cny: number; usdt_cny: number; updated_at: string; source: string };
-      guardMessage?: string;
-    }>('/api/admin/payment-plugins/sync-fx', { method: 'POST' }, { admin: true }),
+  syncPaymentFx: syncFx,
 };

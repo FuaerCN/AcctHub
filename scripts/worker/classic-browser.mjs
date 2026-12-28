@@ -32,7 +32,7 @@ export async function classicBrowser(origin) {
     page.on('pageerror', (e) => errors.push(e.name));
     page.on('response', (r) => {
       if (r.status() >= 400) {
-        console.log('HTTP', r.status(), new URL(r.url()).pathname);
+        console.log('HTTP', r.status(), new URL(r.url()).pathname, new URL(page.url()).pathname);
         errors.push([r.status(), new URL(r.url()).pathname]);
       }
     });
@@ -81,7 +81,11 @@ export async function classicBrowser(origin) {
       .first()
       .getAttribute('href');
     assert.match(link, /^\/item\/[0-9a-f-]{36}$/);
-    await visit(link, 'product-detail');
+    const plus = products.find((p) => p.title.startsWith('ChatGPT Plus'));
+    assert.ok(plus);
+    await visit(`/item/${plus.sku}`, 'product-detail');
+    await expect(page.locator('main')).toContainText('ChatGPT Plus');
+    await visit(link, 'product-gemini');
     await visit('/?tenant=studio', 'agent-store');
     for (const role of ['admin', 'agent', 'member']) {
       await page.evaluate(() => sessionStorage.clear());
@@ -115,6 +119,13 @@ export async function classicBrowser(origin) {
           await expect(nav).toHaveAttribute('aria-current', 'page');
           await page.waitForLoadState('networkidle');
           await shot(`${role}-${tab}`);
+          if (role === 'agent' && tab === 'store_orders') {
+            const retry = page.getByRole('button', { name: '补扣底价并发卡' });
+            await expect(retry).toHaveCount(1);
+            await retry.click();
+            await expect(retry).toHaveCount(0);
+            await expect(page.locator('main')).toContainText('AH-2026-001');
+          }
         }
         if (role === 'admin') {
           await page.locator('aside [data-tab="products"]:visible').first().click();
@@ -127,10 +138,10 @@ export async function classicBrowser(origin) {
         }
       }
     }
-    const notes = products.find((x) => x.title === 'Notes');
+    const notes = products.find((x) => x.title.startsWith('Netflix 4K 家庭组'));
     assert.ok(notes);
     await visit(`/item/${notes.sku}`, 'product-groupbuy');
-    await expect(page.locator('main')).toContainText('5.90');
+    await expect(page.locator('main')).toContainText('19.90');
     for (const action of ['refund', 'claim']) {
       await page.goto(origin + link);
       if (action === 'refund') {
@@ -190,11 +201,13 @@ export async function classicBrowser(origin) {
     for (const mode of ['start', 'join']) {
       if (mode === 'join') {
         await page.locator('[aria-controls="acct-header-account-menu"]').first().click();
+        const loggedOut = page.waitForResponse((r) => r.url().endsWith('/api/auth/logout'));
         await page.locator('#acct-header-account-menu button:has(.lucide-log-out)').click();
         await page
           .getByRole('button', { name: /登录.*注册/ })
           .first()
           .click();
+        assert.equal((await loggedOut).status(), 200);
         await page.click('#demo-agent');
         await page.waitForSelector('.demo-banner summary');
         await page.waitForLoadState('networkidle');
@@ -210,7 +223,9 @@ export async function classicBrowser(origin) {
     }
     await page.click('.demo-banner summary');
     page.once('dialog', (dialog) => dialog.accept());
+    const revoked = page.waitForResponse((r) => r.url().endsWith('/api/auth/logout'));
     await page.click('#demo-reset');
+    assert.equal((await revoked).status(), 200);
     await page
       .getByRole('button', { name: /登录.*注册/ })
       .first()

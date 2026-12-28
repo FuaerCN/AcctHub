@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { inspectPayment, startCheckout } from './direct-payment';
 import { currentReceipt, type RechargeInput, recharge, rechargeHistory } from './recharge.api';
 
 vi.mock('./orders.api', () => ({ session: () => 'test' }));
@@ -100,4 +101,67 @@ it('演示充值只能走模拟收银台且金额固定', async () => {
   await expect(recharge({ ...input, cents: '1000' })).rejects.toThrow('INVALID');
   expect(await recharge(input)).toMatchObject({ state: 'paid' });
   expect(calls).toEqual(['/api/demo/cashier']);
+});
+
+it('商品直接支付先锁价，核单后按支付分配结果区分履约与待退款', async () => {
+  const sku = crypto.randomUUID(),
+    id = crypto.randomUUID(),
+    requestId = crypto.randomUUID(),
+    receipt = crypto.randomUUID(),
+    orderId = crypto.randomUUID();
+  const expires = new Date(Date.now() + 60000).toISOString();
+  const row = {
+    id,
+    checkoutId: requestId,
+    provider: 'stripe',
+    method: '',
+    cents: '500',
+    state: 'pending',
+    checkout: 'pending',
+    expires,
+    paidAt: null,
+    orderId: null,
+  };
+  const command = { sku, requestId, expectedCents: '500' };
+  const calls = endpoint([
+    {
+      ...command,
+      kind: 'card',
+      title: '测试',
+      promoCents: null,
+      retail: null,
+      discount: '0',
+      coupon: null,
+      expiresAt: expires,
+      secondsLeft: 60,
+      instant: false,
+      warrantyDays: 0,
+    },
+    { requestId: id, cents: '500' },
+    { id: receipt, url: 'https://checkout.stripe.com/pay' },
+    row,
+    { state: 'paid' },
+    { ...row, state: 'applied', checkout: 'paid', orderId },
+    { ...row, state: 'unallocated', checkout: 'expired' },
+    { ...row, state: 'applied', checkout: 'paid', id: crypto.randomUUID(), orderId },
+  ]);
+  const result = await startCheckout('test', command, 'stripe');
+  expect(result.payment_intent).toMatchObject({ intent_no: id, receiptId: receipt, status: 'pending' });
+  expect(await inspectPayment('test', id, receipt)).toMatchObject({
+    intent: { status: 'paid', fulfill_status: 'done' },
+    orderId,
+  });
+  expect(calls).toEqual([
+    '/api/checkout',
+    `/api/checkout/${requestId}/payments`,
+    '/api/topups',
+    `/api/checkout/intents/${id}`,
+    `/api/topups/${receipt}/check`,
+    `/api/checkout/intents/${id}`,
+  ]);
+  expect(await inspectPayment('test', id)).toMatchObject({
+    intent: { status: 'paid', fulfill_status: 'failed' },
+    orderId: null,
+  });
+  await expect(inspectPayment('test', id)).rejects.toThrow('CONFLICT');
 });

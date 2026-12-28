@@ -15,12 +15,22 @@ import {
   recheck,
   review,
 } from '../../packages/usdt/index.ts';
+import { marketRate } from '../../packages/usdt/rate.ts';
 import { custody, refund } from '../../packages/usdt/returns.ts';
 export function installUsdt(
   app: Hono<{ Variables: { actor: Actor } }>,
   db: PostgresJsDatabase,
   config = networks()
 ) {
+  app.get('/api/manage/usdt/rate', async (c) => {
+    const a = c.get('actor');
+    if (a.role !== 'admin' || a.duty) return c.json({ code: 'FORBIDDEN' }, 403);
+    if (!(await allowance(db, `fx-read:${a.tenant}`, 12))) return c.json({ code: 'RATE_LIMITED' }, 429);
+    if (!config.length || (!process.env.COINGECKO_DEMO_KEY && new Set(config.map((n) => n.cnyRate)).size > 1))
+      return c.json({ code: 'UNAVAILABLE' }, 409);
+    const rate = await marketRate(config[0].cnyRate);
+    return rate ? c.json(rate) : c.json({ code: 'UNAVAILABLE' }, 409);
+  });
   app.get('/api/usdt', async (c) => {
     const actor = c.get('actor');
     return c.json({

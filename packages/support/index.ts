@@ -37,7 +37,14 @@ export async function threads(db: Db, { tenant, buyer, role, duty }: Principal, 
  ORDER BY e.recent DESC NULLS LAST,p.finished_at DESC,p.id LIMIT 21 OFFSET ${page * 20}`);
 }
 
-async function exchange(tx: Db, tenant: string, id: string, sku: string, revision: number) {
+async function exchange(
+  tx: Db,
+  tenant: string,
+  id: string,
+  sku: string,
+  revision: number,
+  upstreamRequest?: string
+) {
   const [item] = await tx.execute<{ cost: string }>(sql`
  UPDATE offers SET available=available-1,version=version+1
  WHERE tenant=${tenant} AND sku=${sku} AND kind='card' AND available>0 RETURNING cost::text`);
@@ -48,8 +55,10 @@ async function exchange(tx: Db, tenant: string, id: string, sku: string, revisio
   if (!old) throw new SupportError('CONFLICT');
   const [fresh] = await tx.execute<{ id: string }>(sql`
  UPDATE stock_cards SET order_id=${id} WHERE id=(
- SELECT id FROM sellable_cards WHERE tenant=${tenant} AND sku=${sku}
- ORDER BY expires_at NULLS LAST,id LIMIT 1) RETURNING id::text`);
+ SELECT c.id FROM sellable_cards c JOIN stock_cards s ON s.tenant=c.tenant AND s.sku=c.sku AND s.id=c.id
+ LEFT JOIN inventory_batches b ON b.tenant=s.tenant AND b.sku=s.sku AND b.id=s.batch_id
+ WHERE c.tenant=${tenant} AND c.sku=${sku} AND (${upstreamRequest ?? null}::uuid IS NULL OR b.upstream_request=${upstreamRequest ?? null})
+ ORDER BY c.expires_at NULLS LAST,c.id LIMIT 1) RETURNING id::text`);
   if (!fresh) throw new SupportError('SOLD_OUT');
   if (BigInt(item.cost) > 0n)
     await post(tx, tenant, `warranty:${id}:${revision}`, 'warranty_cost', 'inventory', BigInt(item.cost));
@@ -60,7 +69,8 @@ export async function submit(
   db: Db,
   { tenant, buyer, role, duty }: Principal,
   { orderId: id, revision, action, body, category, decision, creditCents }: Action,
-  subject?: string
+  subject?: string,
+  upstreamRequest?: string
 ) {
   return db.transaction(async (tx) => {
     const [order] = await tx.execute<{ buyer: string; sku: string; kind: string; paid: string }>(sql`
@@ -101,7 +111,8 @@ export async function submit(
       FROM purchases WHERE tenant=${tenant} AND id=${id} RETURNING id`);
       ticketId = ticket.id;
     }
-    const cards = action === 'replace' ? await exchange(tx, tenant, id, order.sku, revision + 1) : null;
+    const cards =
+      action === 'replace' ? await exchange(tx, tenant, id, order.sku, revision + 1, upstreamRequest) : null;
     await tx.execute(sql`
     INSERT INTO support_events(tenant,order_id,revision,actor,staff,action,body,opened_at,old_card,new_card,replacement_cost,category)
     VALUES (${tenant},${id},${revision + 1},${buyer},${staff},${action},${body},
@@ -125,4 +136,20 @@ export async function submit(
     }
     return ticketId;
   });
+}
+
+export async function ticketOrder(db: Db, tenant: string, id: number) {
+  const [row] = await db.execute<{
+    sku: string;
+    cost: string;
+    profit: string;
+    open: boolean;
+  }>(sql`select p.sku,p.cost::text,(p.price-p.cost
+ - coalesce((select sum(s.replacement_cost) from support_events s where s.tenant=p.tenant and s.order_id=p.id),0)
+ - coalesce((select sum(c.cents) from support_credits c where c.tenant=p.tenant and c.order_id=p.id),0))::text as profit,(e.action='message' and e.opened_at<p.finished_at+p.warranty_days*interval '24 hours') as open
+ from support_tickets t join purchases p on p.tenant=t.tenant and t.order_id=p.id
+ join lateral(select action,opened_at from support_events where tenant=t.tenant and order_id=t.order_id order by revision desc limit 1)e on true
+ where t.tenant=${tenant} and t.id=${id} and t.topic='after_sale' and p.kind='card' and p.state='claimed'
+ and not exists(select from order_reversals r where r.tenant=p.tenant and r.order_id=p.id)`);
+  return row;
 }

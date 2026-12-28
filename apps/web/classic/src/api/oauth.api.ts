@@ -6,15 +6,40 @@ import type {
   OAuthProvider,
   PublicOAuthProviderDto,
 } from '../../shared/contracts/oauth.contract';
+import { branchSession } from './branch';
+import { call } from './connectors';
 import { apiRequest, getAuthToken } from './http';
+import { session } from './orders.api';
 import { identify, leave, shop } from './platform';
 
+const oidc = z.object({
+  origin: z.string(),
+  issuer: z.string(),
+  client_id: z.string(),
+  enabled: z.boolean(),
+  version: z.int(),
+});
+const preview = z.object({
+  callback_base_url: z.string(),
+  providers: z.array(
+    z.object({
+      provider: z.enum(['google', 'github', 'qq', 'wechat_open', 'wechat_mp']),
+      enabled: z.boolean(),
+      client_id: z.string(),
+      has_secret: z.boolean(),
+      secret_masked: z.string(),
+      callback_path: z.string(),
+    })
+  ),
+});
 export interface SiteOAuthConfigPayload {
+  oidc?: z.infer<typeof oidc>;
   callback_base_url: string;
   providers: AdminOAuthProviderConfigDto[];
 }
 
 export interface SiteOAuthConfigUpdatePayload {
+  oidc?: { version: number; enabled: boolean };
   callback_base_url?: string;
   providers: Partial<
     Record<
@@ -38,7 +63,7 @@ export const oauthApi = {
   }> => {
     if (__ACCTHUB_SANDBOX__)
       return apiRequest<{ providers: PublicOAuthProviderDto[] }>('/api/auth/oauth/providers');
-    const { enabled } = await api(status, '', '/oidc/status');
+    const { enabled } = await api(status, '', `/oidc/status?slug=${encodeURIComponent(await shop())}`);
     return { providers: enabled ? [{ provider: 'oidc', enabled }] : [] };
   },
   startAuthorize: async (input: {
@@ -85,20 +110,20 @@ export const oauthApi = {
     if (__ACCTHUB_SANDBOX__ || provider !== 'oidc') throw new Error('UNAVAILABLE');
     return api(z.object({ ok: z.literal(true) }), getAuthToken() ?? '', '/oidc/link', { method: 'DELETE' });
   },
-  getSiteConfig: (mode: 'admin' | 'agent') =>
-    apiRequest<SiteOAuthConfigPayload>(
-      mode === 'admin' ? '/api/admin/oauth/config' : '/api/agent/oauth/config',
-      {},
-      { admin: mode === 'admin' }
-    ),
-
-  updateSiteConfig: (mode: 'admin' | 'agent', payload: SiteOAuthConfigUpdatePayload) =>
-    apiRequest<SiteOAuthConfigPayload>(
-      mode === 'admin' ? '/api/admin/oauth/config' : '/api/agent/oauth/config',
-      {
-        method: 'PUT',
-        body: JSON.stringify(payload),
-      },
-      { admin: mode === 'admin' }
-    ),
+  async getSiteConfig(mode: 'admin' | 'agent'): Promise<SiteOAuthConfigPayload> {
+    const token = mode === 'admin' ? session : branchSession;
+    if (__ACCTHUB_SANDBOX__) return call(preview, 'oauth', undefined, token);
+    const info = await call(oidc, 'oidc', undefined, token);
+    return { callback_base_url: info.origin, providers: [], oidc: info };
+  },
+  async updateSiteConfig(
+    mode: 'admin' | 'agent',
+    payload: SiteOAuthConfigUpdatePayload
+  ): Promise<SiteOAuthConfigPayload> {
+    const token = mode === 'admin' ? session : branchSession;
+    if (__ACCTHUB_SANDBOX__) return call(preview, 'oauth/save', payload, token);
+    if (!payload.oidc) throw new Error('INVALID');
+    const info = await call(oidc, 'oidc', payload.oidc, token);
+    return { callback_base_url: info.origin, providers: [], oidc: info };
+  },
 };

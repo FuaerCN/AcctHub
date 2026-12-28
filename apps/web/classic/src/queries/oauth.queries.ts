@@ -11,7 +11,8 @@ import { invalidateOuterStorefrontQueries } from '../app/query-client';
 export const oauthQueryKeys = {
   publicProviders: () => ['oauth', 'public-providers', getCurrentHostScope()] as const,
   myBindings: () => ['oauth', 'my-bindings', getAuthScope()] as const,
-  siteConfig: (mode: 'admin' | 'agent') => ['oauth', 'site-config', mode, getCurrentHostScope()] as const,
+  siteConfig: (mode: 'admin' | 'agent') =>
+    ['oauth', 'site-config', mode, getCurrentHostScope(), getAuthScope()] as const,
 };
 
 export function usePublicOAuthProvidersQuery(enabled = true) {

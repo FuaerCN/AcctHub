@@ -1,3 +1,4 @@
+import { useMutation } from '@tanstack/react-query';
 import {
   Check,
   CheckCircle2,
@@ -9,9 +10,9 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-
 import { useEffect, useRef, useState } from 'react';
-import { fmt } from '../i18n';
+import { chainProof } from '../api/recharge.api';
+import { fmt, useI18n } from '../i18n';
 import { useCommonModalsI18n } from '../i18n/namespaces/common-modals';
 import { toast } from '../lib/toast';
 import {
@@ -101,7 +102,31 @@ export function AsyncCashierModal({ intent, onClose, onTerminalClose, onPaid }: 
   const checkPaymentMutation = useCheckPaymentIntentMutation();
   const simulateSandboxMutation = useSimulateSandboxPayMutation();
   const matchedQueryData = resolveMatchedCashierQueryData(intent, query.data);
-  const liveIntent = intent ? (matchedQueryData?.intent ?? intent) : null;
+  const { locale } = useI18n();
+  const words = {
+    'zh-CN': ['提交交易哈希', '核验中，请勿重复支付', '代币合约', '确认数'],
+    'zh-TW': ['提交交易雜湊', '核驗中，請勿重複付款', '代幣合約', '確認數'],
+    en: ['Submit transaction hash', 'Under review. Do not pay again.', 'Token contract', 'Confirmations'],
+    ja: ['取引ハッシュを送信', '確認中です。重複して支払わないでください。', 'トークン契約', '承認数'],
+    ko: ['거래 해시 제출', '확인 중입니다. 중복 결제하지 마세요.', '토큰 계약', '확인 수'],
+  }[locale];
+  const proof = useMutation({
+    mutationFn: ({ id, hash }: { id: string; hash: string }) => chainProof(id, hash),
+    onSuccess: () => {
+      void query.refetch();
+    },
+  });
+  const status = matchedQueryData?.intent;
+  const liveIntent =
+    intent && status
+      ? {
+          ...intent,
+          chainState: status.chainState ?? intent.chainState,
+          status: status.status,
+          fulfill_status: status.fulfill_status,
+          paid_at: status.paid_at,
+        }
+      : intent;
   const notifiedIntent = useRef<string | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -274,6 +299,7 @@ export function AsyncCashierModal({ intent, onClose, onTerminalClose, onPaid }: 
       await checkPaymentMutation.mutateAsync({
         intentNo: targetIntentNo,
         viewToken: intent?.view_token,
+        receiptId: intent?.receiptId,
       });
       if (latestIntentNoRef.current !== targetIntentNo || actionSeqRef.current !== reqSeq) return;
       await query.refetch({ throwOnError: true });
@@ -373,7 +399,11 @@ export function AsyncCashierModal({ intent, onClose, onTerminalClose, onPaid }: 
           )}
         </div>
 
-        {deliveryFailed || awaitingDelivery ? (
+        {liveIntent.status === 'pending' &&
+        (liveIntent.chainState === 'review' ||
+          (proof.isSuccess && proof.variables.id === liveIntent.receiptId)) ? (
+          <p role="status">{words[1]}</p>
+        ) : deliveryFailed || awaitingDelivery ? (
           <div className="space-y-2.5 text-sm" role="status">
             <div className="rounded-xl p-4" style={{ backgroundColor: 'var(--bg-subtle)' }}>
               {deliveryFailed ? m.cshDeliveryFailedBanner : m.cshAwaitingDeliveryBanner}
@@ -484,6 +514,57 @@ export function AsyncCashierModal({ intent, onClose, onTerminalClose, onPaid }: 
               </div>
             )}
 
+            {liveIntent.chainState === 'open' && liveIntent.receiptId && (
+              <form
+                className="space-y-2 text-xs break-all"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (liveIntent.receiptId)
+                    proof.mutate({
+                      id: liveIntent.receiptId,
+                      hash: String(new FormData(e.currentTarget).get('hash')),
+                    });
+                }}
+              >
+                <p>
+                  {words[2]} · {liveIntent.contract}
+                </p>
+                <p>
+                  {words[3]} ≥ {liveIntent.required}
+                </p>
+                <input
+                  className="acct-input"
+                  aria-label="TXID"
+                  name="hash"
+                  placeholder="TXID"
+                  required
+                  pattern="(0[xX])?[0-9a-fA-F]{64}"
+                />
+                <button
+                  className="w-full py-2 rounded-xl border cursor-pointer"
+                  type="submit"
+                  disabled={proof.isPending}
+                >
+                  {words[0]}
+                </button>
+                {proof.error && <p role="alert">{m.cshCheckErr}</p>}
+              </form>
+            )}
+            {liveIntent.form && (
+              <form method="post" action={liveIntent.form.action} target="_blank" rel="noopener noreferrer">
+                {Object.entries(liveIntent.form.fields).map(([name, value]) => (
+                  <input key={name} name={name} type="hidden" value={value} />
+                ))}
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl text-sm font-medium inline-flex items-center justify-center gap-2"
+                  style={{ backgroundColor: 'var(--accent)', color: '#FAF9F5' }}
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  {m.cshGoPayBtn}
+                </button>
+              </form>
+            )}
             {liveIntent.pay_url && isSafeNavigateUrl(liveIntent.pay_url) && (
               <a
                 href={liveIntent.pay_url}

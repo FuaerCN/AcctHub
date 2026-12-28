@@ -1,6 +1,8 @@
 import type { OAuthDict } from './zh-CN';
 
 export const oauthEn: OAuthDict = {
+  oidcPolicy:
+    'The operator configures trusted providers and credentials in OIDC_PROVIDERS. This switch only affects this store. Disabling sign-in preserves existing links.',
   tabLabel: 'Social Login',
   panelTitleAdmin: 'Main Site OAuth Social Login Settings',
   panelTitleAgent: 'Storefront Independent OAuth Login Settings',

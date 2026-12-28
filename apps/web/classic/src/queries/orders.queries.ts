@@ -55,8 +55,8 @@ export function useRecoverCheckoutMutation() {
 export function useCheckPaymentIntentMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ intentNo, viewToken }: { intentNo: string; viewToken?: string }) =>
-      ordersApi.checkPaymentIntent(intentNo, viewToken),
+    mutationFn: ({ intentNo, receiptId }: { intentNo: string; viewToken?: string; receiptId?: string }) =>
+      ordersApi.checkPaymentIntent(intentNo, receiptId),
     onSuccess: (_res, vars) => {
       void qc.invalidateQueries({ queryKey: queryKeys.paymentIntent(vars.intentNo, vars.viewToken) });
     },
@@ -68,7 +68,7 @@ export function useSimulateSandboxPayMutation() {
   return useMutation({
     mutationFn: (intentNo: string) => {
       if (!ordersApi.simulateSandboxPay) {
-        return Promise.reject(new Error('Sandbox simulate pay is disabled'));
+        return Promise.reject(new Error('UNAVAILABLE'));
       }
       return ordersApi.simulateSandboxPay(intentNo);
     },

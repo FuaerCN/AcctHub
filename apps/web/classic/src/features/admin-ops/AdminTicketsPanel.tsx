@@ -170,7 +170,7 @@ export function AdminTicketsPanel({
                   try {
                     const res = await replaceUpstreamMutation.mutateAsync({
                       ticketId: active.ticket.id,
-                      payload: { quantity: 1 },
+                      payload: { quantity: 1, revision: active.ticket.last_message_id ?? 0 },
                     });
                     if (res.status !== 'delivered' && !['pending', 'timeout_unknown'].includes(res.status)) {
                       throw new Error(res.errorMessage || ao.tkReplaceFailErr);

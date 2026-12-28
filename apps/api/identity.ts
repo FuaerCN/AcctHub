@@ -14,6 +14,7 @@ import {
   initializeStore,
   logout,
   passwordSchema,
+  resetMember,
   type SignedIn,
   session,
   setupInput,
@@ -23,6 +24,7 @@ import {
 import { codeSchema, confirm, revoke, security } from '../../packages/identity/security.ts';
 import { exchangeSso, issueSso, prepareSso } from '../../packages/identity/sso.ts';
 import { assign, staff } from '../../packages/identity/staff.ts';
+import * as vault from '../../packages/identity/vault.ts';
 import { agentOrigin, mappedSlug } from '../../packages/sites/index.ts';
 import type { Actor } from '../../packages/store/index.ts';
 
@@ -148,6 +150,17 @@ export function installIdentity(app: Hono<{ Variables: { actor: Actor } }>, root
       ? c.json({ redirect_url: `${target}/sso/callback#ticket=${ticket}` })
       : c.json({ code: 'UNAUTHORIZED' }, 401);
   });
+  app.post('/api/manage/members/password', async (c) => {
+    const admin = c.get('actor') as SignedIn;
+    if (admin.role !== 'admin' || admin.duty) return c.json({ code: 'FORBIDDEN' }, 403);
+    const input = z
+      .strictObject({ buyer: z.uuid(), version: z.int().nonnegative(), password: passwordSchema })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    if (!(await allowance(platform, `password-change:${admin.tenant}:${admin.buyer}`, 10)))
+      return c.json({ code: 'RATE_LIMITED' }, 429);
+    return (await resetMember(db, admin, input.data)) ? c.json({ ok: true }) : c.json({ code: 'STALE' }, 409);
+  });
   app.get('/api/auth/me', (c) => {
     const { buyer, email, slug, role, guest, duty, displayName } = c.get('actor') as SignedIn;
     return c.json({
@@ -193,6 +206,24 @@ export function installIdentity(app: Hono<{ Variables: { actor: Actor } }>, root
     if (!(await changePassword(db, actor as SignedIn, currentPassword, newPassword, parsed.data.code)))
       return c.json({ code: 'UNAUTHORIZED' }, 401);
     return c.json({ ok: true });
+  });
+  app.use('/api/account/vault/*', async (c, next) => {
+    if ((c.get('actor') as SignedIn).guest) return c.json({ code: 'FORBIDDEN' }, 403);
+    await next();
+  });
+  app.get('/api/account/vault', async (c) => c.json(await vault.list(db, c.get('actor'))));
+  app.post('/api/account/vault', async (c) => {
+    const data = vault.batch.safeParse(await c.req.json().catch(() => null));
+    if (!data.success) return c.json({ code: 'INVALID' }, 400);
+    const result = await vault.add(db, c.get('actor'), data.data);
+    return result ? c.json(result) : c.json({ code: 'CONFLICT' }, 409);
+  });
+  app.delete('/api/account/vault/:id', async (c) => {
+    const id = z.uuid().safeParse(c.req.param('id'));
+    if (!id.success) return c.json({ code: 'INVALID' }, 400);
+    return (await vault.remove(db, c.get('actor'), id.data))
+      ? c.json({ ok: true })
+      : c.json({ code: 'NOT_FOUND' }, 404);
   });
   app.get('/api/auth/security', async (c) => c.json(await security(db, c.get('actor') as SignedIn)));
   app.delete('/api/auth/sessions/:id', async (c) => {

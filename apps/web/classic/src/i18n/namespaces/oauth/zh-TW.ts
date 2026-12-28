@@ -1,6 +1,8 @@
 import type { OAuthDict } from './zh-CN';
 
 export const oauthZhTW: OAuthDict = {
+  oidcPolicy:
+    '由部署端透過 OIDC_PROVIDERS 設定可信登入服務與憑證。此處只控制目前商店的登入開關，停用後仍保留既有綁定。',
   tabLabel: '第三方登入',
   panelTitleAdmin: '主站第三方 OAuth 授權登入設定',
   panelTitleAgent: '分站獨立第三方 OAuth 授權登入設定',

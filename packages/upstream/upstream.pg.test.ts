@@ -8,7 +8,10 @@ import { installIdentity } from '../../apps/api/identity.ts';
 import { installUpstream } from '../../apps/api/upstream.ts';
 import { issueSession } from '../identity/index.ts';
 import { balance, post } from '../ledger/index.ts';
-import type { Actor } from '../store/index.ts';
+import { reveal } from '../store/cards.ts';
+import { change } from '../store/catalog.ts';
+import { type Actor, buy } from '../store/index.ts';
+import { openTicket } from '../support/tickets.ts';
 import { saveRule, settings, updateItem } from './console.ts';
 import { purchase } from './index.ts';
 
@@ -282,4 +285,104 @@ it('日额度并发预占，跨日未决保留，明确失败释放，管理员�
   expect(await (await request(token, '')).json()).toMatchObject({
     budget: { version: 2, cents: '0', held: '40', remaining: '0' },
   });
+});
+
+it('托管连接上线和撤下，预留失效按原单补采、手动履约或退款，售后补发与邮件重试', async () => {
+  const tenant = randomUUID(),
+    buyer = randomUUID(),
+    member = randomUUID(),
+    source = 'factory',
+    remoteSku = randomUUID(),
+    origin = 'https://supplier.invalid';
+  const actor = { tenant, buyer, role: 'admin' } as const;
+  const customer = { tenant, buyer: member, role: 'member' } as const;
+  vi.stubEnv(
+    'UPSTREAM_SOURCES',
+    JSON.stringify([
+      { tenant, id: source, origin, standby: true, key: `ah_${randomBytes(32).toString('hex')}` },
+    ])
+  );
+  vi.stubEnv('UPSTREAM_ROUTES', '[]');
+  await db.execute(sql`insert into tenants(tenant,slug) values(${tenant},${tenant})`);
+  await db.execute(
+    sql`insert into accounts(tenant,buyer,email,password_hash,role) values(${tenant},${buyer},'owner@demo.invalid','-','admin'),(${tenant},${member},'user@demo.invalid','-','member')`
+  );
+  const admin = await issueSession(db, tenant, buyer),
+    user = await issueSession(db, tenant, member);
+  const add = {
+    action: 'create',
+    creationKey: randomUUID(),
+    source,
+    version: 0,
+    name: '补发仓库',
+    threshold: '0',
+    enabled: true,
+  };
+  expect((await request(user, '/providers', add)).status).toBe(403);
+  expect((await request(admin, '/providers', add)).status).toBe(200);
+  expect((await request(admin, '/providers', add)).status).toBe(200);
+  expect((await request(admin, '/providers', { source, action: 'archive', version: 1 })).status).toBe(200);
+  expect((await request(admin, '/providers', { ...add, creationKey: randomUUID(), version: 2 })).status).toBe(
+    200
+  );
+  const { sku } = await change(db, actor, {
+    mode: 'create',
+    item: { title: '补发卡', available: 3, price: '100', cost: '30' },
+    codes: [randomUUID(), randomUUID(), randomUUID()],
+  });
+  await db.execute(sql`update offers set warranty_days=7 where tenant=${tenant}`);
+  await post(db, tenant, 'fund', 'cash', `wallet:${member}`, 500n);
+  const reserve = () => buy(db, customer, { requestId: randomUUID(), sku, expectedCents: '100' });
+  const one = await reserve(),
+    two = await reserve(),
+    three = await reserve();
+  await db.execute(
+    sql`update inventory_batches set acquired_at=now()-interval '2 days',expires_at=now()-interval '1 day' where tenant=${tenant}`
+  );
+  expect((await request(admin, '/budget', { version: 0, cents: '200' })).status).toBe(200);
+  await saveRule(db, actor, {
+    sku,
+    version: 0,
+    choices: [{ source, remoteSku, enabled: true, priority: 10 }],
+  });
+  const gateway = vi.fn(async (_url: string, init: RequestInit) =>
+    Response.json({
+      requestId: JSON.parse(String(init.body)).requestId,
+      order: { sku: remoteSku, price: '30', kind: 'card', id: randomUUID(), state: 'claimed' },
+      delivery: randomUUID(),
+    })
+  );
+  vi.stubGlobal('fetch', gateway);
+  const code = randomUUID();
+  expect(await (await request(admin, `/orders/${one.id}/manual`, { code, cost: '30' })).json()).toMatchObject(
+    { status: 'delivered' }
+  );
+  expect(await reveal(db, tenant, member, one.id)).toBe(code);
+  expect(await (await request(admin, `/orders/${two.id}/refund`, {})).json()).toMatchObject({
+    status: 'refunded',
+  });
+  expect(await (await request(admin, `/orders/${three.id}/retry`, { source })).json()).toMatchObject({
+    status: 'delivered',
+  });
+  const ticket = await openTicket(db, customer, {
+    orderId: one.id,
+    topic: 'after_sale',
+    subject: '补发',
+    body: '无法使用',
+  });
+  expect((await request(user, `/tickets/${ticket}/mail`)).status).toBe(403);
+  expect(await (await request(admin, `/tickets/${ticket}/mail`)).json()).toMatchObject({
+    info: { active: true, profit: '70' },
+  });
+  expect(await (await request(admin, `/tickets/${ticket}/replace`, { revision: 1 })).json()).toMatchObject({
+    status: 'delivered',
+  });
+  expect(await reveal(db, tenant, member, one.id)).not.toBe(code);
+  expect(await (await request(admin, `/tickets/${ticket}/mail`, {})).json()).toEqual({
+    mailStatus: 'disabled',
+  });
+  expect(await (await request(admin, `/tickets/${ticket}/mail`)).json()).toMatchObject({
+    info: { active: false, profit: '40', source },
+  });
+  expect(gateway).toHaveBeenCalledTimes(2);
 });

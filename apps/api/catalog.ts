@@ -14,6 +14,7 @@ import {
 } from '../../packages/store/catalog.ts';
 import { archive, cards, editProduct, removeCard, saveProduct } from '../../packages/store/editor.ts';
 import type { Actor } from '../../packages/store/index.ts';
+import { confirmPaid, exportStock, locate } from '../../packages/store/stock-access.ts';
 
 const cents = z.string().regex(/^[1-9]\d{0,11}$/);
 const codes = z.array(z.string().trim().min(1).max(2048)).min(1).max(500);
@@ -24,6 +25,39 @@ const item = z.strictObject({
   available: z.int().min(0).max(1000000),
 });
 export function installCatalog(app: Hono<{ Variables: { actor: Actor } }>, db: PostgresJsDatabase) {
+  app.use('/api/manage/stock/*', async (c, next) => {
+    c.header('Cache-Control', 'private, no-store');
+    const actor = c.get('actor');
+    if (actor.role !== 'admin' || actor.duty) return c.json({ code: 'FORBIDDEN' }, 403);
+    await next();
+  });
+  app.post('/api/manage/stock/lookup', async (c) => {
+    const q = z
+      .strictObject({ code: z.string().trim().min(1).max(2048) })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!q.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await locate(db, c.get('actor'), q.data.code));
+  });
+  app.post('/api/manage/stock/export', async (c) => {
+    const q = z.strictObject({ sku: uuid }).safeParse(await c.req.json().catch(() => null));
+    if (!q.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await exportStock(db, c.get('actor'), q.data.sku));
+  });
+  app.post('/api/manage/stock/confirm', async (c) => {
+    const q = z
+      .strictObject({
+        id: uuid,
+        code: z
+          .string()
+          .trim()
+          .max(2048)
+          .refine((v) => !v.includes('\0') && !/[\r\n]/.test(v)),
+        note: z.string().trim().max(500),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!q.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await confirmPaid(db, c.get('actor'), q.data.id, q.data));
+  });
   app.get('/api/manage/vouchers', async (c) => {
     const actor = c.get('actor');
     if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);

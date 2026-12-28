@@ -10,8 +10,10 @@ export function report(db: Db, { tenant, buyer }: Actor) {
   return db.transaction(
     async (tx) => {
       const [account] = await tx.execute(sql`SELECT t.brand,t.slug,a.email,
+ coalesce((p.rules->>'saas_allow_own_payment_global')::boolean,true) and coalesce(c.allow_payment,true) as allow_own_payment,
+ coalesce((p.rules->>'saas_allow_private_products_global')::boolean,true) and coalesce(c.allow_private,true) as allow_private_products,
  coalesce(g.granted_at,(SELECT min(created_at) FROM tier_upgrades WHERE tenant=a.tenant AND buyer=a.buyer),a.registered_at) as since
- FROM accounts a JOIN tenants t USING(tenant) LEFT JOIN agent_grants g USING(tenant,buyer)
+ FROM accounts a JOIN tenants t USING(tenant) LEFT JOIN agent_grants g USING(tenant,buyer) LEFT JOIN branch_policy p USING(tenant) LEFT JOIN branch_controls c USING(tenant,buyer)
  WHERE tenant=${tenant} AND buyer=${buyer} AND a.role='agent' AND NOT a.suspended`);
       if (!account) return null;
       const [totals] = await tx.execute(sql`SELECT coalesce(sum(c.cents),0)::text as commission,
@@ -40,7 +42,7 @@ export function report(db: Db, { tenant, buyer }: Actor) {
         await tx.execute(sql`SELECT a.buyer,a.email,a.display_name,a.registered_at,a.suspended,r.bps,
  (select count(*)::integer from agent_relations where tenant=a.tenant AND parent=a.buyer) as children,
  (select coalesce(sum(cents),0)::text from tier_upgrades where tenant=a.tenant AND buyer=a.buyer) as upgraded,
- (select greatest(1,max(level)) from tier_upgrades where tenant=a.tenant AND buyer=a.buyer) as level,
+ (select greatest(1,max(level),(select level from branch_controls where tenant=a.tenant and buyer=a.buyer)) from tier_upgrades where tenant=a.tenant AND buyer=a.buyer) as level,
  (select coalesce(sum(c.cents),0)::text from commission_plan c join purchases p on (p.tenant,p.id)=(c.tenant,c.purchase)
  where c.tenant=a.tenant and c.beneficiary=${buyer} and p.buyer=a.buyer and p.state='claimed'
  AND NOT EXISTS(SELECT 1 FROM order_reversals WHERE tenant=p.tenant AND order_id=p.id)) as commission,
@@ -87,14 +89,14 @@ export function registry(
   const rows =
     view === 'orders'
       ? sql`SELECT * FROM (
- SELECT p.id,p.title,p.price::text,p.created_at,a.email,p.channel,
+ SELECT p.id,p.title,p.price::text,p.created_at,a.email,p.channel,c.order_id is not null as consigned,
  coalesce((select provider from checkout_payments where tenant=p.tenant and buyer=p.buyer and checkout_id=p.request_id and state='applied'),'balance') AS payment,
  CASE WHEN EXISTS(SELECT 1 FROM order_reversals WHERE tenant=p.tenant AND order_id=p.id) THEN 'revoked'
- WHEN p.state='reserved' AND EXISTS(SELECT 1 FROM group_sales WHERE tenant=p.tenant AND id=p.group_id AND state='open') THEN 'grouping'
+ WHEN p.state='reserved' AND c.order_id is not null THEN 'awaiting_agent_funding' WHEN p.state='reserved' AND EXISTS(SELECT 1 FROM group_sales WHERE tenant=p.tenant AND id=p.group_id AND state='open') THEN 'grouping'
  WHEN p.state='reserved' THEN 'paid' WHEN p.state='claimed' THEN 'delivered' ELSE p.state END AS status,
  CASE WHEN p.state='claimed' AND NOT EXISTS(SELECT 1 FROM order_reversals WHERE tenant=p.tenant AND order_id=p.id)
  THEN (select coalesce(sum(cents),0)::text from commission_plan where tenant=p.tenant AND purchase=p.id) ELSE '0' END AS commission
- FROM purchases p JOIN accounts a USING(tenant,buyer) WHERE p.tenant=${tenant}
+ FROM purchases p JOIN accounts a USING(tenant,buyer) left join consignment_orders c on c.tenant=p.tenant and c.order_id=p.id WHERE p.tenant=${tenant}
  AND (strpos(lower(p.title),lower(${q}))>0 OR strpos(a.email,lower(${q}))>0 OR strpos(p.id::text,lower(${q}))>0)
  ) o WHERE (${status}='all' OR status=${status})`
       : sql`SELECT a.buyer as id,a.email,a.display_name,a.registered_at AS created_at,a.suspended,count(p.id)::integer AS orders,

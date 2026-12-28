@@ -3,6 +3,7 @@ import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
 import { change } from '../store/catalog.ts';
 import { type Actor, Conflict } from '../store/index.ts';
+import { failedOrders } from '../store/rescue.ts';
 import { lockBudget } from './budget.ts';
 import { overview, routeState, type ruleInput, sources } from './index.ts';
 import { funds, identifier, permitted, products, remoteProduct, sourceId } from './protocol.ts';
@@ -25,12 +26,66 @@ export function configured(tenant: string, id: string) {
   if (!source) throw new Conflict('NOT_FOUND');
   return source;
 }
+export async function registered(db: Db, tenant: string, id: string) {
+  const state = await routeState(db, tenant);
+  if (state.settings.some((s) => s.source === id && s.archived)) throw new Conflict('NOT_FOUND');
+  return configured(tenant, id);
+}
+export const registration = z.discriminatedUnion('action', [
+  preference.extend({ action: z.literal('create'), creationKey: z.uuid() }),
+  preference.pick({ source: true, version: true }).extend({ action: z.literal('archive') }),
+]);
+export async function register(db: Db, actor: Actor, input: z.infer<typeof registration>) {
+  const { tenant, buyer } = actor;
+  const { source, version } = input;
+  configured(tenant, source);
+  return db.transaction(async (tx) => {
+    await lockBudget(tx, tenant);
+    const state = await routeState(tx, tenant);
+    const prior = state.settings.find((s) => s.source === source) ?? {
+      version: 0,
+      name: source,
+      archived: false,
+      threshold: '0',
+    };
+    if (input.action === 'create') {
+      const [existing] = await tx.execute(
+        sql`SELECT source,version,name,enabled,threshold::text AS threshold FROM upstream_source_settings WHERE tenant=${tenant} AND creation_key=${input.creationKey}`
+      );
+      if (existing) {
+        if (
+          existing.source !== source ||
+          existing.name !== input.name ||
+          existing.enabled !== input.enabled ||
+          existing.threshold !== input.threshold
+        )
+          throw new Conflict('REQUEST_CHANGED');
+        if (existing.version !== prior.version) throw new Conflict('STALE');
+        return { ok: true, version: prior.version };
+      }
+    }
+    if (prior.version !== version || prior.archived !== (input.action === 'create'))
+      throw new Conflict('STALE');
+    if (input.action === 'archive') {
+      if (state.rules.some((r) => r.choices.some((c) => c.source === source))) throw new Conflict('CONFLICT');
+      const [open] = await tx.execute(
+        sql`SELECT 1 FROM upstream_orders WHERE tenant=${tenant} AND source=${source} AND state in ('unknown','review') LIMIT 1`
+      );
+      if (open) throw new Conflict('CONFLICT');
+    }
+    const next = input.action === 'create' ? input : { ...prior, enabled: false, creationKey: null };
+    await tx.execute(sql`INSERT INTO upstream_source_settings(tenant,actor,source,name,enabled,threshold,version,archived,creation_key)
+ VALUES(${tenant},${buyer},${source},${next.name},${next.enabled},${next.threshold},${version + 1},${input.action === 'archive'},${next.creationKey})`);
+    return { ok: true, version: version + 1 };
+  });
+}
 export function settings(db: Db, actor: Actor, input: z.infer<typeof preference>) {
   const { tenant, buyer } = actor;
   configured(tenant, input.source);
   return db.transaction(async (tx) => {
     await lockBudget(tx, tenant);
     const state = await routeState(tx, tenant);
+    if (state.settings.some((s) => s.source === input.source && s.archived)) throw new Conflict('NOT_FOUND');
     if ((state.settings.find((s) => s.source === input.source)?.version ?? 0) !== input.version)
       throw new Conflict('STALE');
     await tx.execute(sql`INSERT INTO upstream_source_settings(tenant,actor,source,name,enabled,threshold,version)
@@ -44,7 +99,10 @@ export function saveRule(db: Db, actor: Actor, input: z.infer<typeof ruleInput>)
   const { sku, version, choices } = input;
   return db.transaction(async (tx) => {
     await lockBudget(tx, tenant);
-    const previous = (await routeState(tx, tenant)).rules.find((r) => r.sku === sku);
+    const state = await routeState(tx, tenant);
+    if (choices.some((c) => state.settings.some((s) => s.source === c.source && s.archived)))
+      throw new Conflict('NOT_FOUND');
+    const previous = state.rules.find((r) => r.sku === sku);
     if ((previous?.version ?? 0) !== version) throw new Conflict('STALE');
     const [local] = await tx.execute<{ cost: string }>(
       sql`SELECT cost::text FROM offers WHERE tenant=${tenant} AND sku=${sku} AND kind='card'`
@@ -76,14 +134,21 @@ export function consoleState(db: Db, actor: Actor) {
       const ignored = await tx.execute(
         sql`SELECT source,remote_sku AS "remoteSku" FROM upstream_item_settings WHERE tenant=${tenant} AND ignored`
       );
-      return { ...state, ...(await overview(tx, tenant)), providers, logs, ignored };
+      return {
+        ...state,
+        ...(await overview(tx, tenant)),
+        providers,
+        logs,
+        ignored,
+        exceptions: await failedOrders(tx, tenant),
+      };
     },
     { isolationLevel: 'repeatable read', accessMode: 'read only' }
   );
 }
 export async function synchronize(db: Db, actor: Actor, id: string) {
   const { tenant, buyer } = actor;
-  const source = configured(tenant, id);
+  const source = await registered(db, tenant, id);
   const started = Date.now();
   const items = await products(source);
   const balance = await funds(source);
@@ -96,7 +161,7 @@ export async function synchronize(db: Db, actor: Actor, id: string) {
 }
 export async function updateItem(db: Db, actor: Actor, input: z.infer<typeof itemAction>) {
   const { tenant, buyer } = actor;
-  const source = configured(tenant, input.source);
+  const source = await registered(db, tenant, input.source);
   const remote = remoteProduct(source.protocol, input.remoteSku);
   const product =
     input.action === 'collect'
@@ -104,6 +169,7 @@ export async function updateItem(db: Db, actor: Actor, input: z.infer<typeof ite
       : null;
   return db.transaction(async (tx) => {
     await lockBudget(tx, tenant);
+    await registered(tx, tenant, input.source);
     let sku: string | undefined;
     if (input.action === 'collect') {
       if (product?.kind !== 'card' || !permitted(source, remote, product.price))

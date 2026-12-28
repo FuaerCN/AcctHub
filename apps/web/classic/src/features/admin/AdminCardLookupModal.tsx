@@ -84,7 +84,7 @@ export function AdminCardLookupModal({
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (query.trim().length < 3 || loading || busyRef.current) return;
+    if (!query.trim() || loading || busyRef.current) return;
     const reqSeq = ++reqSeqRef.current;
     busyRef.current = true;
     try {
@@ -139,7 +139,7 @@ export function AdminCardLookupModal({
             />
             <button
               type="submit"
-              disabled={loading || query.trim().length < 3}
+              disabled={loading || !query.trim()}
               className="px-4 py-2 rounded-xl font-semibold cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
               style={{ backgroundColor: 'var(--accent)', color: '#FAF9F5' }}
             >

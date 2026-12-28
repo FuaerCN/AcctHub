@@ -95,9 +95,7 @@ export function AdminOrderDetailDrawer({
 
   const order = detailQuery.data?.order;
   const intent = detailQuery.data?.payment_intent;
-  const canManualConfirm =
-    order &&
-    ['pending_payment', 'expired', 'paid', 'fulfillment_failed', 'risk_review'].includes(order.status);
+  const canManualConfirm = order && order.status === 'paid';
 
   const handleBanIp = async (ip: string) => {
     if (busy || busyRef.current) return;

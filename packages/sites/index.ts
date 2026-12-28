@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
@@ -7,7 +8,16 @@ type Db = PostgresJsDatabase;
 type Actor = { tenant: string; buyer: string };
 export const slugSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/);
 
+const activeHost = new AsyncLocalStorage<{ hostname: string; slug: string }>();
+export function onDomain<T>(hostname: string, slug: string, run: () => T) {
+  return activeHost.run({ hostname, slug }, run);
+}
 export function hosts() {
+  const active = activeHost.getStore();
+  if (active) return { [active.hostname]: active.slug, ...configuredHosts() };
+  return configuredHosts();
+}
+function configuredHosts() {
   try {
     return z
       .record(
@@ -36,7 +46,7 @@ export function agentOrigin(slug: string) {
 
 export async function storefront(db: Db, slug: string) {
   const [row] = await db.execute(sql`
- SELECT (select sections from shop_navigation where tenant=t.tenant) as sections,slug,brand,announcement,theme,seo_title AS "seoTitle",seo_description AS "seoDescription",paused,
+ SELECT coalesce((SELECT presentation FROM storefront_preferences WHERE tenant=t.tenant),'{}'::jsonb) AS presentation,(select sections from shop_navigation where tenant=t.tenant) as sections,slug,brand,announcement,theme,seo_title AS "seoTitle",seo_description AS "seoDescription",paused,
  COALESCE((SELECT jsonb_agg(jsonb_build_object('sku',sku,'kind',kind,'title',title,'price',price::text,
  'available',available,'category',category,'tags',tags,'description',description,'translations',o.translations,
  'family',family,'variant',variant,'priority',priority,'featured',featured,'serviceDays',service_days) ORDER BY featured DESC,priority,title,sku)

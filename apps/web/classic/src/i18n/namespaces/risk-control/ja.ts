@@ -69,8 +69,9 @@ export const riskControlJa: RiskControlDict = {
   ordApproveRiskBtn: '審査承認して即時発券',
   ordApproveRiskToast: 'リスク注文を承認しました（状態：{status}）',
   ordManualConfirmTitle: '手動納品 / 決済漏れ補完',
-  ordManualConfirmHint: '空欄の場合はローカル在庫から自動発券、記入した場合はその内容で納品します。',
-  ordManualPayloadPlaceholder: '任意：手動納品するアカウント/コード（1行1件）',
+  ordManualConfirmHint:
+    '支払い済みで未受取の通常注文が対象です。空欄なら確保済みの在庫を使用し、新しいコードを入力すると元の在庫を戻します。',
+  ordManualPayloadPlaceholder: '新しいコードを1件入力（任意）',
   ordManualNotePlaceholder: '対応メモ（例：着金確認済み）',
   ordManualConfirmBtn: '納品・補完を実行',
   ordManualConfirmToast: '手動処理を完了しました（{status}）',
@@ -78,7 +79,7 @@ export const riskControlJa: RiskControlDict = {
 
   cardLookupOpenBtn: 'コード逆引き',
   cardLookupTitle: 'コード内容から帰属注文を逆引き検索',
-  cardLookupPlaceholder: 'コードの一部やアカウントを入力（3文字以上）...',
+  cardLookupPlaceholder: 'コード全体を入力してください。結果には ID のみ表示します。',
   cardLookupSearchBtn: '逆引き検索',
   cardLookupEmpty: '一致するコードが見つかりませんでした',
   cardExportTxtBtn: '未販売TXT出力',

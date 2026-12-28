@@ -5,7 +5,7 @@ import { parseCny } from '../money/index.ts';
 export const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
 export const sourceId = z.string().regex(/^[a-z0-9_-]{1,48}$/);
 const origin = z.url().refine((v) => v.startsWith('https://') && new URL(v).origin === v);
-const common = { tenant: z.uuid(), id: sourceId, origin };
+const common = { standby: z.boolean().optional(), tenant: z.uuid(), id: sourceId, origin };
 const path = z
   .string()
   .max(180)

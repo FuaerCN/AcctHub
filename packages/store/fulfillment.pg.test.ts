@@ -9,6 +9,7 @@ import { installIdentity } from '../../apps/api/identity.ts';
 import { issueSession } from '../identity/index.ts';
 import { balance, post } from '../ledger/index.ts';
 import { accessList, issueKey, place, withAgent } from '../reseller/index.ts';
+import { checkSource } from './controls.ts';
 import { fulfillment } from './fulfillment.ts';
 import { type Actor, buy, finish } from './index.ts';
 import { history } from './promotions.ts';
@@ -49,7 +50,7 @@ async function fixture() {
   const command = () => ({ sku, requestId: randomUUID(), expectedCents: '100' });
   const reseller = (input: ReturnType<typeof command>) =>
     withAgent(db, key, (tx, user) => place(tx, user, input));
-  return { actor, request, command, reseller, agent, staff, key };
+  return { actor, request, command, reseller, agent, staff, key, admin };
 }
 it('跨渠道并发领取共用额度，重放不再计件，超额不扣款且允许退款', async () => {
   const { actor, request, command, reseller, agent } = await fixture();
@@ -68,7 +69,16 @@ it('跨渠道并发领取共用额度，重放不再计件，超额不扣款且�
   expect(outcomes.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
   const failed = outcomes.find((r) => r.status === 'rejected');
   expect(failed?.reason.message).toBe('FULFILLMENT_LIMIT');
-  expect(await (await request()).json()).toEqual({ ...limit, version: 1, used: 1 });
+  expect(await (await request()).json()).toEqual({
+    ...limit,
+    version: 1,
+    used: 1,
+    alerts: '',
+    hourly: 0,
+    perBuyer: 0,
+    perIp: 0,
+    units: 0,
+  });
   await expect(buy(db, actor, command())).rejects.toThrow('FULFILLMENT_LIMIT');
   expect((await buy(db, actor, input)).id).toBe(order.id);
   if (outcomes[0].status === 'fulfilled') {
@@ -155,4 +165,70 @@ it('分销地址限制校验 IPv4 和 IPv6，未知来源拒绝，清空后恢�
   expect(await allowed('2001:db8::1')).toBe(true);
   await accessList(db, actor, []);
   expect(await allowed()).toBe(true);
+});
+
+it('网段拦截按租户生效且仅管理员可解除', async () => {
+  const { actor, admin, agent } = await fixture();
+  const send = (token: string, id?: number) =>
+    app.request(`/api/manage/controls/blocks${id ? `/${id}` : ''}`, {
+      method: id ? 'DELETE' : 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: id ? undefined : JSON.stringify({ ip_pattern: '192.0.2.9/24', reason: '测试' }),
+    });
+  expect((await send(agent)).status).toBe(403);
+  const response = await send(admin);
+  expect(response.status).toBe(200);
+  const { item } = await response.json();
+  expect(item.ip_pattern).toBe('192.0.2.0/24');
+  await expect(checkSource(db, actor.tenant, '192.0.2.30')).rejects.toThrow('FORBIDDEN');
+  await checkSource(db, randomUUID(), '192.0.2.30');
+  await checkSource(db, actor.tenant, '192.0.3.30');
+  expect((await send(agent, item.id)).status).toBe(403);
+  expect((await send(admin, item.id)).status).toBe(200);
+  await checkSource(db, actor.tenant, '192.0.2.30');
+});
+
+it('风控与采购预算原子更新，密码重置仅店主可操作且立即注销旧会话', async () => {
+  const { admin, agent, actor, request, command, staff } = await fixture();
+  const send = (path: string, data: unknown, token = admin) =>
+    app.request(`/api/manage/${path}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+  const limits = {
+    rule: {
+      version: 0,
+      minutes: 5,
+      capacity: 10,
+      hourly: 20,
+      perIp: 4,
+      perBuyer: 1,
+      units: 1,
+      alerts: 'ops@example.org',
+      reviewCents: '0',
+    },
+    budget: { version: 0, cents: '300' },
+  };
+  expect((await send('controls/rules', limits)).status).toBe(200);
+  expect(await (await request()).json()).toEqual({ ...limits.rule, version: 1, used: 0 });
+  await db.execute(
+    sql`insert into integration_settings(tenant,buyer,kind,settings) values(${actor.tenant},${staff},'mail','{"enabled":true}'::jsonb)`
+  );
+  const purchase = await buy(db, actor, command());
+  expect(purchase).toMatchObject({ reviewPending: true });
+  expect(
+    await db.execute(
+      sql`select scene,reference,recipient from integration_deliveries where tenant=${actor.tenant}`
+    )
+  ).toMatchObject([{ scene: 'risk.review', reference: purchase.id, recipient: 'ops@example.org' }]);
+  const overview = await app.request('/api/manage/controls', {
+    headers: { Authorization: `Bearer ${admin}` },
+  });
+  expect(await overview.json()).toMatchObject({ events: [{ order_no: purchase.id, mail_alert_count: 0 }] });
+  const password = { buyer: actor.buyer, version: 0, password: randomUUID() };
+  expect((await send('members/password', password, agent)).status).toBe(403);
+  expect((await send('members/password', password)).status).toBe(200);
+  expect((await send('members/password', password)).status).toBe(409);
+  expect((await request(undefined, agent)).status).toBe(401);
 });

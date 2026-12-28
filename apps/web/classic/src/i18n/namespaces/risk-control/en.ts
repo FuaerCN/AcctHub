@@ -70,9 +70,9 @@ export const riskControlEn: RiskControlDict = {
   ordApproveRiskBtn: 'Approve Risk & Deliver Now',
   ordApproveRiskToast: 'Risk order approved (status: {status})',
   ordManualConfirmTitle: 'Manual Delivery / Missing-Callback Recovery',
-  ordManualConfirmHint: 'Leave payload empty to auto-claim local stock, or enter custom credentials below.',
-  ordManualPayloadPlaceholder:
-    'Optional: custom delivery lines (one per line); leave empty for auto-delivery',
+  ordManualConfirmHint:
+    'Only paid, unclaimed individual orders qualify. Leave blank to use the reserved item. A new code returns the original to stock.',
+  ordManualPayloadPlaceholder: 'Optional new code (one only)',
   ordManualNotePlaceholder: 'Operator note (e.g. verified bank/gateway receipt)',
   ordManualConfirmBtn: 'Confirm & Deliver',
   ordManualConfirmToast: 'Order manually confirmed ({status})',
@@ -80,7 +80,7 @@ export const riskControlEn: RiskControlDict = {
 
   cardLookupOpenBtn: 'Card Lookup',
   cardLookupTitle: 'Reverse-Lookup Order by Card Content',
-  cardLookupPlaceholder: 'Paste card snippet, account or email (min 3 chars)...',
+  cardLookupPlaceholder: 'Enter the complete code. Results show only its ID.',
   cardLookupSearchBtn: 'Lookup',
   cardLookupEmpty: 'No matching cards found',
   cardExportTxtBtn: 'Export Unsold TXT',

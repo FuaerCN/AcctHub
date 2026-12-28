@@ -36,7 +36,7 @@ interface AdminPaymentsTabProps {
 
 export function AdminPaymentsTab({
   plugins,
-  fxSnapshot,
+  fxSnapshot: initialFx,
   onStorefrontUpdated,
   showToast,
 }: AdminPaymentsTabProps) {
@@ -47,6 +47,7 @@ export function AdminPaymentsTab({
   const updatePluginMutation = useUpdateAdminPaymentPluginMutation();
   const [pluginDrafts, setPluginDrafts] = useState<Record<string, Record<string, string>>>({});
   const syncingFx = syncFxMutation.isPending;
+  const fxSnapshot = syncFxMutation.data?.snapshot ?? initialFx;
   const [busyPluginId, setBusyPluginId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -94,10 +95,10 @@ export function AdminPaymentsTab({
           <div className="text-xs font-semibold">{ac.payFxTitle}</div>
           <div className="text-[11.5px] font-mono-num" style={{ color: 'var(--ink-muted)' }}>
             {fmt(ac.payFxSummary, {
-              usd: fxSnapshot?.usd_cny ?? 6.7,
-              usdt: fxSnapshot?.usdt_cny ?? 6.72,
+              usd: fxSnapshot?.usd_cny ?? '—',
+              usdt: fxSnapshot?.usdt_cny ?? '—',
             })}
-            {fxSnapshot?.source || 'default'}
+            {fxSnapshot?.source || '—'}
             {fxSnapshot?.updated_at
               ? fmt(ac.payFxUpdatedAt, { time: fxSnapshot.updated_at })
               : ac.payFxPendingRefresh}

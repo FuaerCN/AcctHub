@@ -30,7 +30,7 @@ async function status(tx: Db, { tenant, buyer }: Actor, role: string) {
   const [row] = await tx.execute<{
     level: number;
     discount: number;
-  }>(sql`SELECT greatest(${role === 'agent' ? 1 : 0}::int,max(level)) AS level,
+  }>(sql`SELECT greatest(${role === 'agent' ? 1 : 0}::int,max(level),(select level from branch_controls where tenant=${tenant} and buyer=${buyer})) AS level,
  effective_discount(${tenant},${buyer}) AS discount FROM tier_upgrades WHERE tenant=${tenant} AND buyer=${buyer}`);
   return row;
 }

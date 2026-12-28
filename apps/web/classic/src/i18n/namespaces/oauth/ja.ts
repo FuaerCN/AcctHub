@@ -1,6 +1,8 @@
 import type { OAuthDict } from './zh-CN';
 
 export const oauthJa: OAuthDict = {
+  oidcPolicy:
+    '信頼する認証サービスと資格情報は運用者が OIDC_PROVIDERS で設定します。この店舗のログインのみ切り替えます。無効にしても連携は保持されます。',
   tabLabel: 'SNS ログイン',
   panelTitleAdmin: 'メインサイト OAuth SNS ログイン設定',
   panelTitleAgent: '分店独自 OAuth SNS ログイン設定',

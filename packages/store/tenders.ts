@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { holdRefund } from '../finance/refund-routing.ts';
 import { balance, post } from '../ledger/index.ts';
 import { cancelCheckout, lockRequest } from './checkout.ts';
+import { fund } from './consignment.ts';
 import { type Actor, buy, Conflict } from './index.ts';
 
 export const tender = z
@@ -89,6 +90,7 @@ export async function receive(
         tx,
         { tenant, buyer },
         {
+          confirmedTender: true,
           requestId: link.checkout_id,
           sku: held.sku,
           instant: held.instant,
@@ -113,6 +115,27 @@ export async function receive(
   }
   await tx.execute(sql`update checkout_payments set state=${applied ? 'applied' : 'unallocated'},receipt_id=${id},received_at=clock_timestamp()
     where request_id=${row.request_id} and tenant=${tenant} and buyer=${buyer}`);
+  if (applied) {
+    const [pending] = await tx.execute<{ id: string }>(
+      sql`select p.id from purchases p join consignment_orders c on c.tenant=p.tenant and c.order_id=p.id where p.tenant=${tenant} and p.buyer=${buyer} and p.request_id=${link.checkout_id}`
+    );
+    if (pending) {
+      try {
+        await fund(tx, pending.id, { tenant, buyer }, true);
+      } catch (error) {
+        const cause = error instanceof Error ? error.cause : null;
+        if (
+          !(error instanceof Conflict) &&
+          !(
+            cause instanceof Error &&
+            'constraint_name' in cause &&
+            ['ledger_wallet_nonnegative', 'trading_paused'].includes(String(cause.constraint_name))
+          )
+        )
+          throw error;
+      }
+    }
+  }
   if (!applied) {
     if (held) await cancelCheckout(tx, { tenant, buyer }, link.checkout_id);
     await holdRefund(tx, tenant, { payment: row.request_id });

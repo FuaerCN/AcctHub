@@ -64,6 +64,7 @@ export function provider(url: string) {
 }
 type Provider = NonNullable<ReturnType<typeof provider>>;
 export async function begin(db: Db, p: Provider, slug: string, user?: SignedIn) {
+  if (!(await permitted(db, p.origin, slug))) return null;
   const cookie = oidc.randomState(),
     state = oidc.randomState(),
     nonce = oidc.randomNonce(),
@@ -83,6 +84,7 @@ export async function callback(db: Db, p: Provider, cookie: string, url: URL, bo
     await db.execute<Flow>(sql`DELETE FROM oidc_flows WHERE digest=${digest(cookie)} AND expires_at>now()
   AND state=${url.searchParams.get('state')} AND verifier IS NOT NULL AND issuer=${p.issuer} AND client_id=${p.id} RETURNING *`);
   if (!flow || (bound && flow.slug !== bound)) return null;
+  if (!(await permitted(db, p.origin, flow.slug))) return null;
   const subject = await p.verify(url, flow);
   if (!subject || subject.length > 255) return null;
   if (flow.session_id) {
@@ -112,7 +114,7 @@ export async function complete(db: Db, p: Provider, ticket: string, bound: strin
    JOIN accounts a ON a.tenant=l.tenant AND a.buyer=l.buyer
    WHERE not a.suspended AND f.digest=${digest(ticket)} AND f.expires_at>now() AND f.issuer=${p.issuer} AND f.client_id=${p.id}
    FOR UPDATE OF f,a`);
-    if (!user || (bound && bound !== user.slug)) return null;
+    if (!user || (bound && bound !== user.slug) || !(await permitted(tx, p.origin, user.slug))) return null;
     // 与解绑保持账号在前、绑定记录在后的锁顺序，等待期间可能已解绑或超时。
     const link = await tx.execute(sql`SELECT 1 FROM oidc_links l JOIN oidc_flows f
       ON l.issuer=f.issuer AND l.subject=f.subject
@@ -142,4 +144,41 @@ export async function unlink(db: Db, user: SignedIn) {
     await endOthers(tx, user);
     return true;
   });
+}
+
+export async function permitted(db: Db, origin: string, slug: string) {
+  const [row] = await db.execute(
+    sql`SELECT enabled FROM oidc_switches JOIN tenants USING(tenant) WHERE slug=${slug} AND origin=${origin}`
+  );
+  return row?.enabled !== false;
+}
+export async function configuration(db: Db, tenant: string, url: string) {
+  const p = provider(url);
+  if (!p) return { origin: new URL(url).origin, issuer: '', client_id: '', enabled: false, version: 0 };
+  const [row] = await db.execute<{ enabled: boolean; version: number }>(
+    sql`SELECT enabled,version FROM oidc_switches WHERE tenant=${tenant} AND origin=${p.origin}`
+  );
+  return {
+    origin: p.origin,
+    issuer: p.issuer,
+    client_id: p.id,
+    enabled: row?.enabled ?? true,
+    version: row?.version ?? 0,
+  };
+}
+export async function changeProvider(
+  db: Db,
+  a: { tenant: string; buyer: string },
+  url: string,
+  version: number,
+  enabled: boolean
+) {
+  const p = provider(url);
+  if (!p) return null;
+  const [saved] = await db.execute(sql`INSERT INTO oidc_switches(tenant,origin,actor,enabled,version)
+ SELECT ${a.tenant},${p.origin},${a.buyer},${enabled},${version + 1} WHERE ${version}::int=0 OR EXISTS(SELECT 1 FROM oidc_switches WHERE tenant=${a.tenant} AND origin=${p.origin} AND version=${version})
+ ON CONFLICT(tenant,origin) DO UPDATE SET actor=excluded.actor,enabled=excluded.enabled,version=excluded.version WHERE oidc_switches.version=${version} RETURNING version`);
+  return saved
+    ? { origin: p.origin, issuer: p.issuer, client_id: p.id, version: version + 1, enabled }
+    : null;
 }

@@ -52,6 +52,11 @@ export interface TicketOrderSnapshot {
 
 export interface PaymentIntentInfo {
   intent_no: string;
+  receiptId?: string;
+  chainState?: 'open' | 'review' | 'paid' | 'rejected';
+  contract?: string;
+  required?: number;
+  form?: { action: string; fields: Record<string, string> };
   biz_type?: PaymentBizType;
   biz_ref?: string;
   provider: AsyncPaymentProvider | string;

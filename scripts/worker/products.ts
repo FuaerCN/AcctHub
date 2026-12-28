@@ -50,6 +50,13 @@ const rows: [string, string, string, number, string[]][] = [
   ['Notion Plus · 协作空间', '流媒体与数字工具/Notion', '2590', 6, ['办公', '独立席位']],
   ['Studio', '热门 AI 订阅/设计 & 视频 AI', '1290', 6, ['设计', '独立席位']],
   ['Notes', '流媒体与数字工具/Notion', '890', 6, ['办公', '独立席位']],
+  [
+    'Netflix 4K 家庭组 2 人拼团合租 · 满员自动发车',
+    '流媒体与数字工具/Netflix · Spotify',
+    '2990',
+    6,
+    ['2人拼团', '满员发卡', '超时退款'],
+  ],
 ];
 const english = [
   'ChatGPT Plus · Dedicated account',
@@ -65,6 +72,7 @@ const english = [
   'Notion Plus',
   'Studio',
   'Notes',
+  'Netflix 4K · Two-person group',
 ];
 const families = [
   'ChatGPT · OpenAI',
@@ -80,6 +88,7 @@ const families = [
   'Notion',
   'Design',
   'Notion',
+  'Netflix · Spotify',
 ];
 const labels = {
   en: ['Frontier AI', 'Streaming & Digital', 'API & Compute', 'Test item · No real service is issued'],
@@ -100,7 +109,7 @@ export const products: Offer[] = rows.map(([title, category, price, available, t
       {
         title: english[priority],
         category: [
-          w[priority === 1 ? 2 : [2, 8, 9, 10, 12].includes(priority) ? 1 : 0],
+          w[priority === 1 ? 2 : [2, 8, 9, 10, 12, 13].includes(priority) ? 1 : 0],
           families[priority],
         ].join('/'),
         description: w[3],
@@ -110,5 +119,8 @@ export const products: Offer[] = rows.map(([title, category, price, available, t
   kind: 'license',
   featured: priority < 10 || title === 'Studio',
   sku: `c252e15e-849f-4d95-9015-${String(priority + 1).padStart(12, '0')}`,
-  description: [title.split(' ')[0], category, ...tags].join(' · '),
+  description:
+    priority === 13
+      ? '支持一键开团或加入拼团，2 人满团即刻交付，24 小时未满自动退款。团购价 ¥19.9/人，仅供演示。'
+      : [title.split(' ')[0], category, ...tags].join(' · '),
 }));

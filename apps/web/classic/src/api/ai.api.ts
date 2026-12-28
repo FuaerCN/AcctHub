@@ -2,8 +2,9 @@
  * 总控 AI 文案与商品优化引擎领域 API 客户端
  */
 
+import { z } from 'zod';
 import type { AiProvider } from '../../shared/constants/enums';
-import { apiRequest } from './http';
+import { aiConfig, aiResult, call, suggestion } from './connectors';
 
 export type AiProviderType = AiProvider;
 
@@ -31,7 +32,7 @@ export interface AiOptimizeSuggestion {
 }
 
 export const aiApi = {
-  getConfig: () => apiRequest<{ config: AiConfigResponse }>('/api/admin/ai/config', {}, { admin: true }),
+  getConfig: () => call(z.object({ config: aiConfig }), 'ai'),
 
   updateConfig: (payload: {
     provider?: AiProviderType;
@@ -41,20 +42,8 @@ export const aiApi = {
     model?: string;
     temperature?: number;
     system_prompt?: string;
-  }) =>
-    apiRequest<{ ok: boolean; config: AiConfigResponse }>(
-      '/api/admin/ai/config',
-      { method: 'PUT', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
-
-  testConnection: () =>
-    apiRequest<{ ok: boolean; provider: AiProviderType; model: string; duration_ms: number; reply: string }>(
-      '/api/admin/ai/test',
-      { method: 'POST' },
-      { admin: true }
-    ),
-
+  }) => call(z.object({ ok: z.boolean(), config: aiConfig }), 'ai/save', payload),
+  testConnection: () => call(aiResult.extend({ reply: z.string() }), 'ai/test', {}),
   optimizeProduct: (payload: {
     scope?: 'all' | 'titles' | 'detail' | 'faq';
     tone?: 'editorial' | 'conversion' | 'technical';
@@ -73,12 +62,5 @@ export const aiApi = {
       risk_notice?: string;
       faq?: Array<{ q: string; a: string }>;
     };
-  }) =>
-    apiRequest<{
-      ok: boolean;
-      provider: AiProviderType;
-      model: string;
-      duration_ms: number;
-      suggestion: AiOptimizeSuggestion;
-    }>('/api/admin/ai/optimize-product', { method: 'POST', body: JSON.stringify(payload) }, { admin: true }),
+  }) => call(aiResult.extend({ suggestion }), 'ai/optimize', payload),
 };

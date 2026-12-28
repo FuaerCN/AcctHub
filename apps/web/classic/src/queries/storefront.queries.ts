@@ -202,14 +202,11 @@ export function useAuthActions(scope: string) {
   };
 
   const logout = async () => {
+    if (getAuthScope() !== scope) return;
     const token = getAuthToken();
-    try {
-      if (token) await authApi.logout(token);
-    } catch {
-      // 原会话过期或接口异常时，仍确保清理本地凭据完成登出
-    } finally {
-      if (getAuthScope() === scope && getAuthToken() === token) clearSession();
-    }
+    // 先阻止页面刷新继续使用旧会话，远端注销完成后不再改动新登录状态。
+    clearSession();
+    if (token) await authApi.logout(token).catch(() => undefined);
   };
 
   const refreshMe = () => qc.invalidateQueries({ queryKey: queryKeys.me(getAuthScope()) });

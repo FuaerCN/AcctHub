@@ -115,7 +115,7 @@ export function AgentPortalPage({
   const meQuery = useAgentMeQuery(Boolean(user && !isSuperAdmin));
   const meData = meQuery.data;
   const directSubCount = meData?.direct_sub_count ?? 0;
-  const capabilities = bootstrap?.tenant?.capabilities;
+  const capabilities = __ACCTHUB_SANDBOX__ ? bootstrap?.tenant?.capabilities : meData?.capabilities;
   const [, refreshBranch] = useState(0);
   const canManage = __ACCTHUB_SANDBOX__ || Boolean(currentBranch());
   const agent = meQuery.data?.agent ?? null;
@@ -142,7 +142,7 @@ export function AgentPortalPage({
         dict: ag,
         saasDict: ss,
         rfDict: rf,
-        allowPrivateProducts: !__ACCTHUB_SANDBOX__ || Boolean(capabilities?.allow_private_products),
+        allowPrivateProducts: Boolean(capabilities?.allow_private_products),
       }),
     [ag, capabilities?.allow_private_products, directSubCount, rf, ss, unreadTicketsCount]
   );
@@ -413,14 +413,13 @@ export function AgentPortalPage({
                 <AgentPricingPanel tenantSlug={agent.slug} storeName={agent.brand_name} />
               )}
 
-              {activeTab === 'private_catalog' &&
-                (!__ACCTHUB_SANDBOX__ || capabilities?.allow_private_products) && (
-                  <AgentPrivateCatalogTab
-                    agentTiers={myDownlineTiers}
-                    onToast={showToast}
-                    onError={showError}
-                  />
-                )}
+              {activeTab === 'private_catalog' && capabilities?.allow_private_products && (
+                <AgentPrivateCatalogTab
+                  agentTiers={myDownlineTiers}
+                  onToast={showToast}
+                  onError={showError}
+                />
+              )}
 
               {activeTab === 'distribution' && (
                 <AgentDistributionTab

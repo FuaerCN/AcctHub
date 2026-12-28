@@ -70,7 +70,7 @@ export function useProductCheckout({
   const contactEmailRef = useRef(contactEmail);
   contactEmailRef.current = contactEmail;
   const [queryPassword, setQueryPassword] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<string>(__ACCTHUB_SANDBOX__ ? 'demo_instant' : '');
+  const [paymentMethod, setPaymentMethod] = useState<string>(__ACCTHUB_SANDBOX__ ? 'balance' : '');
   const [usePromoBalance, setUsePromoBalance] = useState(false);
   const [customInputs, setCustomInputs] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -373,7 +373,7 @@ export function useProductCheckout({
     if (!result.payment_intent || !['pending', 'paid'].includes(result.payment_intent.status)) {
       clearCheckout();
     }
-    onDelivered(result.order, result.balance);
+    if (!result.requires_payment) onDelivered(result.order, result.balance);
     if (result.payment_intent && ['pending', 'paid'].includes(result.payment_intent.status)) {
       onRequirePayment(result.payment_intent);
     } else {
@@ -449,6 +449,7 @@ export function useProductCheckout({
         throw new Error(sf.errOrderFailed);
       const res = await createOrderMutation.mutateAsync({
         product_id: product.id,
+        instant: product.delivery_type === 'auto',
         sku: product.slug,
         expectedCents: String(Math.round(pricing.totalAmount * 100)),
         saleId: groupId,

@@ -2,6 +2,7 @@ import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { changeTrading, trading } from '../../packages/sites/pause.ts';
+import { addBlock, block, blocked, checkSource, unblock } from '../../packages/store/controls.ts';
 import {
   approve,
   configureLimit,
@@ -10,12 +11,61 @@ import {
   holdDelivery,
   limitInput,
   reviews,
+  riskEvents,
 } from '../../packages/store/fulfillment.ts';
 import { type Actor, Conflict } from '../../packages/store/index.ts';
-import { budget } from '../../packages/upstream/budget.ts';
+import { budget, budgetInput, setBudget } from '../../packages/upstream/budget.ts';
+import { clientAddress } from './network.ts';
 
 export function installFulfillment(app: Hono<{ Variables: { actor: Actor } }>, db: Db) {
   const path = '/api/manage/fulfillment';
+  app.use('/api/*', async (c, next) => {
+    if (
+      c.req.method === 'POST' &&
+      /^\/api\/(orders|checkout|pricing\/checkout|groups(?:\/[^/]+\/join)?|bundles\/[^/]+\/buy|flash)$/.test(
+        c.req.path
+      ) &&
+      c.get('actor')?.role !== 'admin'
+    ) {
+      try {
+        await checkSource(db, c.get('actor').tenant, clientAddress(c.req.raw));
+      } catch (e) {
+        if (e instanceof Conflict) return c.json({ code: 'FORBIDDEN' }, 403);
+        throw e;
+      }
+    }
+    await next();
+  });
+  app.post('/api/manage/controls/blocks', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const data = block.safeParse(await c.req.json().catch(() => null));
+    if (!data.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await addBlock(db, actor, data.data));
+  });
+  app.delete('/api/manage/controls/blocks/:id', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const id = z.coerce.number().int().positive().max(2147483647).safeParse(c.req.param('id'));
+    if (!id.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await unblock(db, actor.tenant, id.data));
+  });
+  app.post('/api/manage/controls/rules', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const data = z
+      .strictObject({ rule: limitInput, budget: budgetInput })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!data.success) return c.json({ code: 'INVALID' }, 400);
+    await db.transaction(async (tx) => {
+      if (
+        !(await setBudget(tx, actor, data.data.budget)) ||
+        !(await configureLimit(tx, actor, data.data.rule))
+      )
+        throw new Conflict('STALE');
+    });
+    return c.json({ ok: true });
+  });
   app.get('/api/manage/controls', async (c) => {
     const a = c.get('actor');
     if (a.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
@@ -23,6 +73,8 @@ export function installFulfillment(app: Hono<{ Variables: { actor: Actor } }>, d
       await db.transaction(
         async (tx) => ({
           sales: await trading(tx, a.tenant),
+          blocks: await blocked(tx, a.tenant),
+          events: await riskEvents(tx, a.tenant),
           delivery: await deliveryStatus(tx, a.tenant),
           rule: await fulfillment(tx, a.tenant),
           budget: await budget(tx, a.tenant),

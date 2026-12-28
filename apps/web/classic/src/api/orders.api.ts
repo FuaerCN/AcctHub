@@ -1,14 +1,15 @@
 import { z } from 'zod';
 import { type Order, order } from '../../../../../packages/contracts/store';
 import { api } from '../../../shop';
+import { inspectPayment, resumeCheckout, startCheckout } from './direct-payment';
 import { getAuthToken } from './http';
 import { yuan } from './platform';
+import { buyChoice } from './selection';
 /**
  * 下单、查单与异步收银台支付（Orders & Payments）领域 API 客户端
  */
 
 import type { OrderRecord, PaymentIntentInfo } from '../types';
-import { apiRequest } from './http';
 
 export interface CheckoutResult {
   order: OrderRecord;
@@ -61,6 +62,7 @@ export const ordersApi = {
     saleId?: string;
     expectedCents: string;
     product_id: number;
+    instant?: boolean;
     spec_id?: string;
     quantity: number;
     contact_email: string;
@@ -77,11 +79,30 @@ export const ordersApi = {
     group_buy_code?: string;
     selected_card_id?: number;
   }): Promise<CheckoutResult> => {
+    if (payload.selected_card_id) {
+      if (
+        payload.quantity !== 1 ||
+        payload.payment_method !== 'balance' ||
+        payload.group_buy_mode ||
+        payload.coupon_code ||
+        payload.use_promo_balance ||
+        Object.keys(payload.custom_inputs ?? {}).length
+      )
+        throw new Error('INVALID');
+      const row = await buyChoice(
+        session(),
+        payload.sku,
+        payload.selected_card_id,
+        payload.expectedCents,
+        requestId(payload.idempotency_key)
+      );
+      return { order: record(row) };
+    }
+
     if (
       payload.quantity !== 1 ||
-      payload.payment_method !== 'balance' ||
+      (payload.payment_method !== 'balance' && !!payload.group_buy_mode) ||
       payload.spec_id ||
-      payload.selected_card_id ||
       (payload.coupon_code && payload.saleId) ||
       payload.use_promo_balance ||
       Object.keys(payload.custom_inputs ?? {}).length
@@ -103,10 +124,27 @@ export const ordersApi = {
       if (row.sku !== payload.sku) throw new Error('INVALID');
       return { order: record(row) };
     }
+    if (payload.payment_method !== 'balance') {
+      const pending = await startCheckout(
+        session(),
+        {
+          sku: payload.sku,
+          instant: payload.instant,
+          coupon: payload.coupon_code,
+          expectedCents: payload.expectedCents,
+          requestId: requestId(payload.idempotency_key),
+        },
+        payload.payment_method
+      );
+      if (__ACCTHUB_SANDBOX__ && payload.payment_method === 'demo_instant')
+        await ordersApi.simulateSandboxPay?.(pending.payment_intent.intent_no);
+      return pending;
+    }
     const result = await api(order, session(), '/orders', {
       method: 'POST',
       body: JSON.stringify({
         sku: payload.sku,
+        instant: payload.instant,
         coupon: payload.coupon_code,
         expectedCents: payload.expectedCents,
         requestId: requestId(payload.idempotency_key),
@@ -123,7 +161,9 @@ export const ordersApi = {
       session(),
       `/orders/request/${requestId(proof.idempotency_key)}`
     );
-    return data.order ? { found: true, order: record(data.order) } : { found: false };
+    if (data.order) return { found: true, order: record(data.order) };
+    const intent = await resumeCheckout(session(), requestId(proof.idempotency_key));
+    return intent ? { found: true, ...intent } : { found: false };
   },
   lookupOrders: async (payload: {
     q?: string;
@@ -139,33 +179,26 @@ export const ordersApi = {
     );
     return { orders: result.orders.map(record), next_cursor: result.more ? page + 1 : null };
   },
-  getPaymentIntent: async (intentNo: string, viewToken?: string) => {
-    const result = await apiRequest<
-      | { locked: true }
-      | { locked?: false; intent: PaymentIntentInfo; order?: OrderRecord | null; balance?: number }
-    >(
-      `/api/payments/intents/${encodeURIComponent(intentNo)}`,
-      viewToken ? { headers: { 'X-Intent-Token': viewToken } } : undefined
-    );
-    return result.locked ? null : result;
+  getPaymentIntent: async (
+    intentNo: string,
+    _viewToken?: string
+  ): Promise<{ intent: PaymentIntentInfo; locked?: false; order?: OrderRecord | null; balance?: number }> => {
+    const token = session();
+    const { intent, orderId } = await inspectPayment(token, intentNo);
+    return { intent, order: orderId ? record(await api(order, token, `/orders/${orderId}`)) : null };
   },
-
-  checkPaymentIntent: (intentNo: string, viewToken?: string) =>
-    apiRequest<{ ok: boolean; status: string; paid_at: string | null }>(
-      `/api/payments/intents/${encodeURIComponent(intentNo)}/check`,
-      { method: 'POST', headers: viewToken ? { 'X-Intent-Token': viewToken } : undefined }
-    ),
+  checkPaymentIntent: async (intentNo: string, receiptId?: string) => {
+    const { intent } = await inspectPayment(session(), intentNo, receiptId);
+    return { ok: true, status: intent.status, paid_at: intent.paid_at ?? null };
+  },
 
   ...(__ACCTHUB_SANDBOX__
     ? {
         simulateSandboxPay: (intentNo: string) =>
-          apiRequest<{ ok: boolean; bizType?: string; bizRef?: string }>(
-            '/api/payments/sandbox/simulate-pay',
-            {
-              method: 'POST',
-              body: JSON.stringify({ intent_no: intentNo }),
-            }
-          ),
+          api(z.object({ ok: z.literal(true) }), session(), `/demo/pay/${z.uuid().parse(intentNo)}`, {
+            method: 'POST',
+            body: '{}',
+          }),
       }
     : {}),
 };

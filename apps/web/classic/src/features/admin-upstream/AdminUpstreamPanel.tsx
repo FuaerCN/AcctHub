@@ -307,6 +307,7 @@ export function AdminUpstreamPanel({
       {editingSourceId !== null && (
         <Suspense fallback={null}>
           <LazyUpstreamSourceDrawer
+            standby={sourcesQuery.data?.standby ?? []}
             editingSourceId={editingSourceId}
             editingSourceMeta={editingSourceMeta}
             categories={categories}

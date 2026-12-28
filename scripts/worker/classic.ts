@@ -1,3 +1,6 @@
+import './risk';
+import './vault';
+import './integrations';
 import './agent';
 import { z } from 'zod';
 import type { AgentMeDto } from '../../apps/web/classic/shared/contracts/agent.contract';
@@ -11,6 +14,10 @@ import { Banner } from './site/Banner';
 supplyPreview({
   Banner,
   offers: products,
+  payments: [
+    { id: 'demo_instant', name: '模拟支付', description: '', enabled: 1 },
+    { id: 'alipay_demo', name: 'Alipay · Demo', description: '', enabled: 1 },
+  ],
   brand: new URLSearchParams(location.search).get('tenant') === 'studio' ? '星尘 AI 研选社' : 'AcctHub',
   capabilities: {
     allow_custom_domain: true,
@@ -64,27 +71,7 @@ installReadModel(async (path, token, signal) => {
     return { initialized: true, requires_setup: false, is_production: false, has_admin_secret: false };
   if (route === '/api/auth/oauth/providers') return { providers: [] };
   if (!token) return;
-  if (route === '/api/admin/saas-policy')
-    return {
-      main_hostnames: location.hostname,
-      saas_allow_private_products_global: true,
-      saas_allow_own_payment_global: true,
-      private_product_platform_fee_pct: 0,
-    };
-  if (route === '/api/admin/ai/config')
-    return {
-      config: {
-        provider: 'openai_compatible',
-        model: '',
-        base_url: '',
-        temperature: 0.5,
-        system_prompt: '',
-        has_api_key: false,
-        api_key_masked: '',
-      },
-    };
-  if (route === '/api/agent/orders' || route === '/api/agent/members')
-    return { items: [], total: 0, page: 1, limit: 20 };
+  if (route === '/api/agent/members') return { items: [], total: 0, page: 1, limit: 20 };
   if (route === '/api/agent/pricing') {
     const { items } = await loadDirectory();
     return {
@@ -123,7 +110,6 @@ installReadModel(async (path, token, signal) => {
   if (route === '/api/agent/site-settings')
     return { show_api_docs: true, inherit_platform_help: true, header_links_json: '[]' };
   if (route === '/api/auth/oauth/bindings') return { bindings: [] };
-  if (route === '/api/account/totp-vault') return { items: [] };
   if (route === '/api/agent/withdrawals') {
     const data = await api(finance, token, '/finance', { signal });
     return { balance: yuan(data.withdrawable), receivable_amount: yuan(data.debt), withdrawals: [] };

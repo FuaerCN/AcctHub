@@ -3,6 +3,8 @@ import { branchSession, cents } from './branch';
 import { notices, publishPopup, save } from './branch-content';
 import * as products from './branch-products';
 import * as settings from './branch-settings';
+import { mailApi } from './connectors';
+import { updateAgent } from './governance';
 import { yuan } from './platform';
 import { supportApi } from './support.api';
 /**
@@ -16,9 +18,7 @@ import type {
   AgentInfo,
   AgentTierInfo,
   Announcement,
-  EmailDeliveryLogRow,
   PaymentIntentInfo,
-  SiteMailConfigPublic,
   SupportTicketRecord,
   TicketMessageRecord,
 } from '../types';
@@ -205,29 +205,7 @@ export const agentApi = {
       ? publish('notice', {}, id, true, branchSession())
       : apiRequest<{ ok: boolean }>(`/api/agent/announcements/${id}`, { method: 'DELETE' }),
 
-  getMailConfig: () =>
-    apiRequest<{ config: SiteMailConfigPublic; logs: EmailDeliveryLogRow[] }>('/api/agent/mail-config'),
-
-  updateMailConfig: (payload: Record<string, unknown>) =>
-    apiRequest<{ ok: boolean; config: SiteMailConfigPublic }>('/api/agent/mail-config', {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
-
-  sendTestMail: (to_email: string) =>
-    apiRequest<{ ok: boolean; provider?: string }>('/api/agent/mail-test', {
-      method: 'POST',
-      body: JSON.stringify({ to_email }),
-    }),
-
-  resendOrderEmail: (orderNo: string) =>
-    apiRequest<{ ok: boolean; to: string; mail_status: 'pending' | 'sent' | 'disabled' | 'failed' }>(
-      `/api/agent/orders/${encodeURIComponent(orderNo)}/resend-email`,
-      {
-        method: 'POST',
-      }
-    ),
-
+  ...mailApi(branchSession),
   rotateKey: async () => {
     const token = session();
     const { active } = await api(
@@ -343,11 +321,7 @@ export const agentApi = {
   updateDirectDownline: (
     downlineId: number,
     payload: { tier_id?: number; status?: 'active' | 'suspended' }
-  ) =>
-    apiRequest<{ ok: boolean }>(`/api/agent/downlines/${downlineId}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
+  ) => updateAgent(downlineId, payload),
 
   listWithdrawals: () =>
     !__ACCTHUB_SANDBOX__ ? withdrawals() : apiRequest<AgentWithdrawalListDto>('/api/agent/withdrawals'),
@@ -388,11 +362,12 @@ export const agentApi = {
         }),
 
   escalateTicket: (id: number, note?: string) =>
-    apiRequest<{ ok: boolean; status: string }>(`/api/agent/tickets/${id}/escalate`, {
-      method: 'POST',
-      body: JSON.stringify({ note }),
-    }),
-
+    api(
+      z.object({ ok: z.boolean(), status: z.string() }),
+      session(),
+      '/branches/escalate',
+      post({ id, note })
+    ),
   async updateIpWhitelist(ip_whitelist: string) {
     const input = ip_whitelist.split(/\s+/).filter(Boolean);
     const { addresses } = await api(

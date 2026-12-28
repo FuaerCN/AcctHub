@@ -67,7 +67,7 @@ export function tickets(db: Db, actor: Actor, page: number, inbox: boolean, id?:
   const { tenant, buyer } = actor;
   if (inbox && !staff(actor)) throw new SupportError('FORBIDDEN');
   return db.execute(sql`
-  SELECT t.id,t.topic,t.subject,t.order_id AS "orderId",t.buyer=${buyer} AS own,
+  SELECT t.id,t.topic,t.subject,EXISTS(SELECT 1 FROM branch_escalations e WHERE e.tenant=t.tenant AND e.ticket=t.id) AS escalated,t.order_id AS "orderId",t.buyer=${buyer} AS own,
     a.email,t.created_at AS "createdAt",e.created_at AS "updatedAt",e.action,e.revision,e.staff,
     count(*) over()::int AS total,p.title,p.sku,p.price::text AS price,p.created_at AS "purchasedAt",p.channel,p.state,
     p.warranty_days AS days,p.finished_at AS "finishedAt",
@@ -86,4 +86,32 @@ export function tickets(db: Db, actor: Actor, page: number, inbox: boolean, id?:
   WHERE t.tenant=${tenant} AND (t.buyer=${buyer} OR ${staff(actor) && (inbox || !!id)})
     ${id ? sql`AND t.id=${id}` : sql``}
   ORDER BY e.created_at DESC,t.id DESC LIMIT 25 OFFSET ${page * 25}`);
+}
+
+export async function escalate(db: Db, a: Actor, id: number, note: string) {
+  if (a.role !== 'agent') throw new SupportError('FORBIDDEN');
+  return db.transaction(async (tx) => {
+    const [ticket] = await tx.execute<{ tenant: string }>(sql`
+ SELECT t.tenant FROM support_tickets t JOIN branches b ON b.branch=t.tenant
+ WHERE b.parent=${a.tenant} AND b.agent=${a.buyer} AND t.id=${id}
+ FOR UPDATE OF t`);
+    if (!ticket) throw new SupportError('NOT_FOUND');
+    const [prior] = await tx.execute(
+      sql`select parent_ticket from branch_escalations where tenant=${ticket.tenant} and ticket=${id}`
+    );
+    if (prior) return { ok: true, status: 'escalated' };
+    const [last] = await tx.execute(
+      sql`select action from support_tickets t join lateral (select action from (${conversation}) v order by revision desc limit 1) m on true where t.tenant=${ticket.tenant} and t.id=${id}`
+    );
+    if (last?.action !== 'message') throw new SupportError('CONFLICT');
+    const parentTicket = await openTicket(tx, a, {
+      topic: 'other',
+      subject: `分店工单 T${id}`,
+      body: note || `分店工单 T${id} 需要协助，请联系分店代理。`,
+    });
+    await tx.execute(
+      sql`insert into branch_escalations(tenant,ticket,parent,agent,parent_ticket) values(${ticket.tenant},${id},${a.tenant},${a.buyer},${parentTicket})`
+    );
+    return { ok: true, status: 'escalated' };
+  });
 }
