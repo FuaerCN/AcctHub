@@ -9,6 +9,8 @@ import {
   invitation,
   partnershipList,
   propose,
+  returnAction,
+  supplyReturn,
   terminate,
 } from '../../packages/store/partnerships.ts';
 
@@ -29,6 +31,12 @@ export function installPartnerships(app: Hono<{ Variables: { actor: Actor } }>, 
       v = acceptance.safeParse(await c.req.json().catch(() => null));
     if (!v.success || !id.success) return c.json({ code: 'INVALID' }, 400);
     return c.json(await accept(db, c.get('actor'), id.data, v.data));
+  });
+  app.post('/api/partnerships/:id/return', async (c) => {
+    const id = z.uuid().safeParse(c.req.param('id'));
+    const input = returnAction.safeParse(await c.req.json().catch(() => null));
+    if (!id.success || !input.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await supplyReturn(db, c.get('actor'), id.data, input.data));
   });
   app.post('/api/partnerships/:id/end', async (c) => {
     const id = z.uuid().safeParse(c.req.param('id')),

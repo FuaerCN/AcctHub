@@ -65,7 +65,14 @@ export async function partnershipList(db: Db, a: Actor) {
    join offers o on o.tenant=r.supplier and o.sku=r.source join stock k on k.id=r.id
    left join offers d on d.tenant=r.retailer and d.sku=r.sku and d.tenant=${a.tenant}
    order by r.proposed_at desc,r.id`);
-      return { shop, balance, products, contracts };
+      const orders = await tx.execute(sql`select s.id, a.version, o.title, t.slug as partner, s.cents::text,
+        s.retailer=${a.tenant} as incoming, s.requested_at is not null as requested, s.returned
+        from supply_steps s join supply_agreements a on s.agreement=a.id
+        join offers o on (o.tenant,o.sku)=(s.supplier,s.source)
+        join tenants t on t.tenant=case when s.retailer=${a.tenant} then s.supplier else s.retailer end
+        where s.state='earned' and (s.supplier=${a.tenant} or s.retailer=${a.tenant})
+        order by (s.requested_at is not null and s.returned is null) desc,s.requested_at desc nulls last,s.id`);
+      return { shop, balance, products, contracts, orders };
     },
     { isolationLevel: 'repeatable read', accessMode: 'read only' }
   );
@@ -197,6 +204,35 @@ export function terminate(db: Db, a: Actor, id: string, input: z.infer<typeof de
       if (!r.sku && ended?.sku)
         await tx.execute(
           sql`update offers set published=false,version=version+1 where tenant=${r.retailer} and sku=${ended.sku}`
+        );
+    }
+    return { ok: true };
+  });
+}
+
+export const returnAction = z.strictObject({ action: z.enum(['request', 'approve', 'reject']) });
+export function supplyReturn(db: Db, a: Actor, id: string, { action }: z.infer<typeof returnAction>) {
+  return db.transaction(async (tx) => {
+    await merchant(tx, a, true);
+    const request = action === 'request';
+    const [s] = await tx.execute<{
+      requested: boolean;
+      returned: boolean | null;
+    }>(sql`select requested_by is not null as requested,returned
+    from supply_steps where id=${id} and state='earned' and
+    (case when ${request}::boolean then retailer else supplier end)=${a.tenant} for update`);
+    if (!s) throw new Conflict('FORBIDDEN');
+    if (request) {
+      if (!s.requested)
+        await tx.execute(
+          sql`update supply_steps set requested_by=${a.buyer},requested_at=clock_timestamp() where id=${id} and retailer=${a.tenant}`
+        );
+    } else {
+      const approve = action === 'approve';
+      if (!s.requested || (s.returned !== null && s.returned !== approve)) throw new Conflict('STALE');
+      if (s.returned === null)
+        await tx.execute(
+          sql`update supply_steps set decided_by=${a.buyer},decided_at=clock_timestamp(),returned=${approve} where id=${id} and supplier=${a.tenant}`
         );
     }
     return { ok: true };

@@ -22,6 +22,18 @@ const view = z.object({
       available: z.int(),
     })
   ),
+  orders: z.array(
+    z.object({
+      id: z.uuid(),
+      version: z.int(),
+      title: z.string(),
+      partner: z.string(),
+      cents: amount,
+      incoming: z.boolean(),
+      requested: z.boolean(),
+      returned: z.boolean().nullable(),
+    })
+  ),
   contracts: z.array(
     z.object({
       ...product,
@@ -59,6 +71,8 @@ export function partnerships(branch: boolean) {
   const token = branch ? branchSession : session;
   return {
     read: (signal: AbortSignal) => api(view, token(), path, { signal }),
+    refund: (id: string, action: 'request' | 'approve' | 'reject') =>
+      api(ok, token(), `${path}/${id}/return`, post({ action })),
     invite: (input: Invitation) => api(ok, token(), path, post(input)),
     accept: (r: Contract, title: string, price: string) =>
       api(ok, token(), `${path}/${r.id}/accept`, post({ version: r.version, title, price })),

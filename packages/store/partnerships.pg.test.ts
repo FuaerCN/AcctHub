@@ -7,7 +7,7 @@ import { inspect } from '../finance/reconcile.ts';
 import { balance, post } from '../ledger/index.ts';
 import { cancelCheckout, openCheckout } from './checkout.ts';
 import { buy } from './index.ts';
-import { accept, invitation, partnershipList, propose, terminate } from './partnerships.ts';
+import { accept, invitation, partnershipList, propose, supplyReturn, terminate } from './partnerships.ts';
 
 async function setup() {
   if (!process.env.ACCT_TEST_URL) throw new Error('缺少隔离测试库');
@@ -126,6 +126,25 @@ it('同级签约与主站反向采购，50、65、90 逐层核算，撤权后继
       );
       expect(await inspect(db, tenant)).toMatchObject({ count: 0 });
     }
+    const [step] =
+      await client`select id from supply_steps where tenant=${root.tenant} and retailer=${b.tenant} and state='earned'`;
+    const request = () => supplyReturn(db, b, step.id, { action: 'request' });
+    const approve = () => supplyReturn(db, a, step.id, { action: 'approve' });
+    await expect(approve()).rejects.toThrow('STALE');
+    await expect(supplyReturn(db, root, step.id, { action: 'request' })).rejects.toThrow('FORBIDDEN');
+    await Promise.all([request(), request()]);
+    await expect(supplyReturn(db, b, step.id, { action: 'approve' })).rejects.toThrow('FORBIDDEN');
+    await Promise.all([approve(), approve()]);
+    await expect(supplyReturn(db, a, step.id, { action: 'reject' })).rejects.toThrow('STALE');
+    expect(await balance(db, root.tenant, `wallet:${b.agent}`)).toBe(5000n);
+    expect(await balance(db, root.tenant, `wallet:${root.buyer}`)).toBe(0n);
+    expect(await client`select state from purchases where id=${one.id}`).toMatchObject([
+      { state: 'claimed' },
+    ]);
+    expect(
+      await client`select available from offers where tenant=${a.tenant} and sku=${source}`
+    ).toMatchObject([{ available: 1 }]);
+    for (const shop of [root, a, b]) expect(await inspect(db, shop.tenant)).toMatchObject({ count: 0 });
   } finally {
     await close();
   }

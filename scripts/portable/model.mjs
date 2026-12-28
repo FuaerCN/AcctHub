@@ -59,7 +59,7 @@ export async function checkShop(tx, tenant) {
       where r.tenant=${tenant} and r.applied_at is null and u.state='imported'
     union all select 1 from group_sales where tenant=${tenant} and state='open'
     union all select 1 from shop_fees where (tenant=${tenant} or branch=${tenant}) and state='held'
-    union all select 1 from supply_steps where state='held' and ${tenant}::uuid in (tenant,retailer,supplier,payer)
+    union all select 1 from supply_steps where (state='held' or (requested_at is not null and returned is null)) and ${tenant}::uuid in (tenant,retailer,supplier,payer)
     union all select 1 from topups where tenant=${tenant} and state in ('unknown','pending')
     union all select 1 from alipay_topups where tenant=${tenant} and state in ('unknown','pending')
     union all select 1 from epay_topups where tenant=${tenant} and state='pending'

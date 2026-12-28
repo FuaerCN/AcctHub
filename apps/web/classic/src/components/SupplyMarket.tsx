@@ -17,7 +17,11 @@ const methods = ['markup', 'margin', 'fixed'] as const;
 const views = ['incoming', 'outgoing', 'propose'] as const;
 type View = (typeof views)[number];
 type Item = { row: Contract; title: string; price: string };
-type Action = { invite: Invitation; preview: string } | { end: Contract } | { items: Item[] };
+type Action =
+  | { order: Market['orders'][number]; refund: 'request' | 'approve' | 'reject' }
+  | { invite: Invitation; preview: string }
+  | { end: Contract }
+  | { items: Item[] };
 
 export function SupplyMarket({ branch = false }: { branch?: boolean }) {
   const t = useMarketText();
@@ -67,28 +71,47 @@ function MarketPanel({ branch }: { branch: boolean }) {
     setMessage('');
     let changed = 0;
     try {
-      const title = 'invite' in action ? t.propose : 'end' in action ? t.end : t.accept;
+      const title =
+        'order' in action
+          ? t[action.refund]
+          : 'invite' in action
+            ? t.propose
+            : 'end' in action
+              ? t.end
+              : t.accept;
       const description =
-        'invite' in action
-          ? action.preview
-          : 'end' in action
-            ? `${action.end.supplier} → ${action.end.retailer} · ${action.end.title} · v${action.end.version}`
-            : action.items.length === 1
-              ? `${action.items[0].row.supplier} · ${action.items[0].title} · ¥${decimal(action.items[0].row.cents)} → ¥${decimal(action.items[0].price)}`
-              : `${t.accept} × ${action.items.length}`;
-      const detail = 'invite' in action ? action.invite.terms : 'end' in action ? t.endHint : t.acceptHint;
+        'order' in action
+          ? `@${action.order.partner} · ${action.order.title} · ¥${decimal(action.order.cents)} · ${action.order.id}`
+          : 'invite' in action
+            ? action.preview
+            : 'end' in action
+              ? `${action.end.supplier} → ${action.end.retailer} · ${action.end.title} · v${action.end.version}`
+              : action.items.length === 1
+                ? `${action.items[0].row.supplier} · ${action.items[0].title} · ¥${decimal(action.items[0].row.cents)} → ¥${decimal(action.items[0].price)}`
+                : `${t.accept} × ${action.items.length}`;
+      const detail =
+        'order' in action
+          ? t.returnHint
+          : 'invite' in action
+            ? action.invite.terms
+            : 'end' in action
+              ? t.endHint
+              : t.acceptHint;
       if (
         !(await openConfirm({
           title,
           description,
           detail,
           confirmLabel: title,
-          tone: 'end' in action ? 'danger' : 'accent',
+          tone: 'order' in action || 'end' in action ? 'danger' : 'accent',
         })) ||
         !same()
       )
         return;
-      if ('invite' in action) {
+      if ('order' in action) {
+        await api.refund(action.order.id, action.refund);
+        changed++;
+      } else if ('invite' in action) {
         await api.invite(action.invite);
         changed++;
         if (same()) setTab('outgoing');
@@ -171,6 +194,52 @@ function MarketPanel({ branch }: { branch: boolean }) {
             @{data.shop} · {t.funds} <span className="font-mono-num">¥{decimal(data.balance)}</span>
           </p>
           <p style={dim}>{t.fundHint}</p>
+          {data.orders.length > 0 && (
+            <details className="rounded-xl border border-[var(--border-color)] p-4 space-y-3">
+              <summary className="font-semibold cursor-pointer">
+                {t.returns} · {data.orders.length}
+              </summary>
+              <p style={dim}>{t.returnHint}</p>
+              {data.orders.map((order) => (
+                <div
+                  key={order.id}
+                  className="flex flex-wrap gap-3 justify-between items-center border-t border-[var(--border-color)] pt-3"
+                >
+                  <div className="min-w-0 break-all">
+                    <strong>
+                      {order.incoming ? t.incoming : t.outgoing} · @{order.partner} · {order.title} · ¥
+                      {decimal(order.cents)}
+                    </strong>
+                    <p className="mt-1" style={dim}>
+                      v{order.version} · {order.id}
+                    </p>
+                  </div>
+                  {order.returned !== null ? (
+                    <span>{order.returned ? t.returned : t.declined}</span>
+                  ) : (
+                    <div className={buttons}>
+                      {order.requested && <span>{t.awaiting}</span>}
+                      {(order.requested && !order.incoming
+                        ? (['approve', 'reject'] as const)
+                        : !order.requested && order.incoming
+                          ? (['request'] as const)
+                          : []
+                      ).map((refund) => (
+                        <button
+                          key={refund}
+                          className="acct-btn-secondary"
+                          type="button"
+                          onClick={() => void submit({ order, refund })}
+                        >
+                          {t[refund]}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </details>
+          )}
           {tab === 'propose' ? (
             <OfferForm data={data} submit={submit} />
           ) : (
