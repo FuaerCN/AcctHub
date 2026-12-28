@@ -39,8 +39,8 @@ export function AccountRechargeTab({
   const invalidateAccount = useInvalidateAccount();
   const rechargeIntent = useAccountRechargeIntentMutation();
   const redeemCdkMutation = useRedeemCdkMutation();
-  const minTopup = __ACCTHUB_SANDBOX__ ? 20 : (bootstrap?.recharge?.min_topup ?? DEFAULT_MIN_TOPUP_AMOUNT);
-  const maxTopup = __ACCTHUB_SANDBOX__ ? 20 : (bootstrap?.recharge?.max_topup ?? MAX_TOPUP_AMOUNT);
+  const minTopup = bootstrap?.recharge?.min_topup ?? DEFAULT_MIN_TOPUP_AMOUNT;
+  const maxTopup = bootstrap?.recharge?.max_topup ?? MAX_TOPUP_AMOUNT;
   const rawCdkPurchaseUrl = bootstrap?.recharge?.cdk_purchase_url || '';
   const cdkPurchaseUrl = isSafeNavigateUrl(rawCdkPurchaseUrl) ? rawCdkPurchaseUrl.trim() : '';
   const cdkPurchaseLabel = bootstrap?.recharge?.cdk_purchase_label || acc.cdkBuyExternalDefaultBtn;
@@ -223,7 +223,7 @@ export function AccountRechargeTab({
               </div>
             )
           )}
-          {provider === 'Epay' && !__ACCTHUB_SANDBOX__ && (
+          {provider === 'Epay' && (
             <select
               aria-label="Epay"
               className="acct-input"

@@ -2,12 +2,6 @@ import type { AdminUpstreamDrawerDict } from './zh-CN';
 
 /** 上游货源连接器配置抽屉与适配器常量（繁體中文） */
 export const adminUpstreamDrawerZhTW: AdminUpstreamDrawerDict = {
-  adapterMockLabel: __ACCTHUB_SANDBOX__ ? '內建全鏈路仿真適配器 (Sandbox)' : '',
-  adapterMockShort: __ACCTHUB_SANDBOX__ ? '仿真沙盒' : '',
-  adapterMockDesc: __ACCTHUB_SANDBOX__
-    ? '零外部依賴即可測試多規格採集、即時出卡、餘額扣減、失敗切換、非同步回呼與逾時查單。'
-    : '',
-
   adapterAcgLabel: '異次元發卡 (AcgFaka) 標準協議',
   adapterAcgShort: '異次元協議',
   adapterAcgDesc: '內建 AppId + Secret 字典序 MD5 簽名，直連商品列表、餘額、建立訂單、查單與非同步回呼。',
@@ -35,7 +29,6 @@ export const adminUpstreamDrawerZhTW: AdminUpstreamDrawerDict = {
   authBodyLabel: '請求體攜帶 app_id / api_key / api_secret',
   authBodyHint: '適用於將鑑權憑證放入 POST Body 的供應商',
 
-  presetMockLabel: __ACCTHUB_SANDBOX__ ? '仿真源範本 (data.items)' : '',
   presetListLabel: '標準列表 (data.list)',
   presetRootLabel: '根陣列扁平結構',
 
@@ -78,11 +71,6 @@ export const adminUpstreamDrawerZhTW: AdminUpstreamDrawerDict = {
   connRelayUrlPh: 'https://relay.yourdomain.com/forward（留空直連）',
   connRelayTokenSavedPh: '已儲存中繼鑑權 Token（留空不改）',
   connRelayTokenEmptyPh: 'X-Relay-Token 鑑權金鑰（選填）',
-  connSandboxTitle: __ACCTHUB_SANDBOX__ ? '仿真沙盒模擬模式（用於全鏈路容災測試）' : '',
-  connSandboxNormal: __ACCTHUB_SANDBOX__ ? '正常模式：秒級同步出卡並扣減沙盒餘額' : '',
-  connSandboxFail: __ACCTHUB_SANDBOX__ ? '模擬故障：明確拒單/缺貨（測試自動切備源與退款/異常佇列）' : '',
-  connSandboxAsync: __ACCTHUB_SANDBOX__ ? '模擬非同步：下單回傳 pending（測試 Webhook 回呼與主動查單）' : '',
-  connSandboxTimeout: __ACCTHUB_SANDBOX__ ? '模擬逾時：閘道 504 結果未知（測試防重單鎖定與查單恢復）' : '',
 
   protoOrderUrlLabel: '即時下單 API URL（留空依協議自動推導）',
   protoQueryUrlLabel: '主動查單 API URL（用於逾時/非同步補發）',

@@ -2,12 +2,6 @@ import type { AdminUpstreamDrawerDict } from './zh-CN';
 
 /** 上游货源连接器配置抽屉与适配器常量（日本語） */
 export const adminUpstreamDrawerJa: AdminUpstreamDrawerDict = {
-  adapterMockLabel: __ACCTHUB_SANDBOX__ ? '内蔵フルフロー検証アダプター (Sandbox)' : '',
-  adapterMockShort: __ACCTHUB_SANDBOX__ ? '検証サンドボックス' : '',
-  adapterMockDesc: __ACCTHUB_SANDBOX__
-    ? '外部依存ゼロで複数規格取込、即時発券、残高減算、フェイルオーバー、非同期コールバック、タイムアウト照会をテスト可能。'
-    : '',
-
   adapterAcgLabel: 'AcgFaka (異次元発卡) 標準プロトコル',
   adapterAcgShort: 'AcgFaka',
   adapterAcgDesc:
@@ -37,7 +31,6 @@ export const adminUpstreamDrawerJa: AdminUpstreamDrawerDict = {
   authBodyLabel: 'POST Body に app_id / api_key / api_secret を格納',
   authBodyHint: 'POST Body 内に認証情報を要求する仕入先向け',
 
-  presetMockLabel: __ACCTHUB_SANDBOX__ ? '検証テンプレート (data.items)' : '',
   presetListLabel: '標準リスト (data.list)',
   presetRootLabel: 'ルート配列フラット構造',
 
@@ -80,13 +73,6 @@ export const adminUpstreamDrawerJa: AdminUpstreamDrawerDict = {
   connRelayUrlPh: 'https://relay.yourdomain.com/forward（空欄で直接通信）',
   connRelayTokenSavedPh: '中継認証 Token 保存済（空欄で維持）',
   connRelayTokenEmptyPh: 'X-Relay-Token 認証キー（任意）',
-  connSandboxTitle: __ACCTHUB_SANDBOX__ ? 'サンドボックス模擬モード（障害訓練用）' : '',
-  connSandboxNormal: __ACCTHUB_SANDBOX__ ? '通常モード：秒速同期発券＆サンドボックス残高減算' : '',
-  connSandboxFail: __ACCTHUB_SANDBOX__ ? '障害模擬：明示的拒否/在庫切れ（自動切替＆例外キュー検証）' : '',
-  connSandboxAsync: __ACCTHUB_SANDBOX__ ? '非同期模擬：発注時 pending 返却（Webhook ＆能動照会検証）' : '',
-  connSandboxTimeout: __ACCTHUB_SANDBOX__
-    ? 'タイムアウト模擬：504 結果不明（重複防止ロック＆照会復旧検証）'
-    : '',
 
   protoOrderUrlLabel: '即時発注 API URL（空欄で自動推定）',
   protoQueryUrlLabel: '注文照会 API URL（タイムアウト/非同期補完用）',

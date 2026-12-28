@@ -3,18 +3,12 @@ import { api } from '../../../shop';
 import { AI_PROVIDERS, BUSINESS_WEBHOOK_EVENTS, MAIL_PROVIDERS } from '../../shared/constants/enums';
 import { session } from './orders.api';
 
-type Call = (path: string, payload: unknown, branch: boolean) => unknown;
-let override: Call | undefined;
-export function setConnectorAdapter(adapter: Call) {
-  override = adapter;
-}
 export async function call<T>(
   schema: z.ZodType<T>,
   path: string,
   payload?: unknown,
   token: () => string = session
 ) {
-  if (__ACCTHUB_SANDBOX__ && override) return schema.parse(await override(path, payload, token !== session));
   return api(
     schema,
     token(),
@@ -153,7 +147,6 @@ const rates = z.object({
   guardMessage: z.string().optional(),
 });
 export async function syncFx() {
-  if (__ACCTHUB_SANDBOX__) return call(rates, 'fx', {});
   const data = await api(
     z.object({
       status: z.string(),

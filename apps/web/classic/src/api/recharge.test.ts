@@ -15,7 +15,6 @@ const create = (method: RechargeInput['method']): RechargeInput => ({
   channel: 'alipay',
 });
 const endpoint = (responses: unknown[]) => {
-  vi.stubGlobal('__ACCTHUB_SANDBOX__', false);
   const calls: string[] = [];
   vi.stubGlobal('fetch', async (url: string) => {
     calls.push(url);
@@ -92,15 +91,6 @@ it('链上同金额订单按本人、网络、请求标识绑定精确尾数', a
   ]);
   expect(await recharge(input)).toMatchObject({ id: own.id, chain: { units: own.units } });
   expect(calls).toEqual(['/api/usdt/quote', '/api/usdt']);
-});
-
-it('演示充值只能走模拟收银台且金额固定', async () => {
-  const calls = endpoint([{ paid: ['USDT'] }]);
-  vi.stubGlobal('__ACCTHUB_SANDBOX__', true);
-  const input = create('USDT');
-  await expect(recharge({ ...input, cents: '1000' })).rejects.toThrow('INVALID');
-  expect(await recharge(input)).toMatchObject({ state: 'paid' });
-  expect(calls).toEqual(['/api/demo/cashier']);
 });
 
 it('商品直接支付先锁价，核单后按支付分配结果区分履约与待退款', async () => {

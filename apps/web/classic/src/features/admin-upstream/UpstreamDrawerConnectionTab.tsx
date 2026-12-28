@@ -1,5 +1,5 @@
 /**
- * 上游配置抽屉 Tab 1：连接鉴权、签名算法、固定 IP 中继代理与沙盒模拟模式
+ * 上游配置抽屉 Tab 1：连接鉴权、签名算法、固定 IP 中继代理
  */
 
 import { KeyRound, Server } from 'lucide-react';
@@ -75,10 +75,7 @@ export function UpstreamDrawerConnectionTab({
           </select>
         </div>
         <div className="sm:col-span-2">
-          <div className="block font-semibold mb-1">
-            {d.connBaseUrlLabel}{' '}
-            {!__ACCTHUB_SANDBOX__ || sourceDraft.adapter_type !== 'mock_sandbox' ? '*' : ''}
-          </div>
+          <div className="block font-semibold mb-1">{d.connBaseUrlLabel} *</div>
           <input
             value={sourceDraft.base_url}
             onChange={(e) => setSourceDraft({ ...sourceDraft, base_url: e.target.value })}
@@ -174,28 +171,6 @@ export function UpstreamDrawerConnectionTab({
           />
         </div>
       </div>
-
-      {__ACCTHUB_SANDBOX__ && sourceDraft.adapter_type === 'mock_sandbox' && (
-        <div
-          className="p-3.5 rounded-xl border space-y-2"
-          style={{ borderColor: 'var(--warning)', backgroundColor: 'var(--warning-soft)' }}
-        >
-          <div className="block font-semibold" style={{ color: 'var(--warning)' }}>
-            {d.connSandboxTitle}
-          </div>
-          <select
-            aria-label={d.connSandboxTitle}
-            value={sourceDraft.sandbox_mode || 'normal'}
-            onChange={(e) => setSourceDraft({ ...sourceDraft, sandbox_mode: e.target.value })}
-            className="acct-input text-xs"
-          >
-            <option value="normal">{d.connSandboxNormal}</option>
-            <option value="always_fail">{d.connSandboxFail}</option>
-            <option value="always_async">{d.connSandboxAsync}</option>
-            <option value="always_timeout">{d.connSandboxTimeout}</option>
-          </select>
-        </div>
-      )}
     </div>
   );
 }

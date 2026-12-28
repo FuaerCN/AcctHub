@@ -2,7 +2,7 @@
  * 分站自营私有商品与自有加密卡密库存管理面板（复用统一商品创建/编辑器 ProductEditorDrawer）
  */
 
-import { KeyRound, Loader2, PackagePlus, Pencil, Plus, Repeat, Trash2, X } from 'lucide-react';
+import { KeyRound, Loader2, PackagePlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentPrivateProductItem } from '../../api/tenant-agent.api';
 import { BrandBadge } from '../../components/BrandIcon';
@@ -120,7 +120,7 @@ export function AgentPrivateCatalogTab({
   const [cardsSpecId, setCardsSpecId] = useState('default');
   const [cardsDraft, setCardsDraft] = useState('');
   const [cardsDedupe, setCardsDedupe] = useState(true);
-  const [cardsLoop, setCardsLoop] = useState(false);
+
   const [deletingProductId, setDeletingProductId] = useState<number | null>(null);
   const [deletingCardId, setDeletingCardId] = useState<number | null>(null);
   const importBusyRef = useRef(false);
@@ -191,7 +191,7 @@ export function AgentPrivateCatalogTab({
         lines: cardsDraft,
         specId: cardsSpecId || 'default',
         options: {
-          is_loop: cardsLoop,
+          is_loop: false,
           dedupe: cardsDedupe,
         },
       });
@@ -395,13 +395,6 @@ export function AgentPrivateCatalogTab({
               />
               <span>{rf.cardDedupeLabel}</span>
             </label>
-            {__ACCTHUB_SANDBOX__ && (
-              <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                <input type="checkbox" checked={cardsLoop} onChange={(e) => setCardsLoop(e.target.checked)} />
-                <Repeat className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} aria-hidden="true" />
-                <span>{rf.cardLoopLabel}</span>
-              </label>
-            )}
           </div>
           <textarea
             rows={4}

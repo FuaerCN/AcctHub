@@ -29,7 +29,6 @@ export function OAuthCallbackPage({ onSuccess }: { onSuccess: (user: UserProfile
     const previous = getAuthToken();
     const key = 'accthub.oidc.return';
     async function finish() {
-      if (__ACCTHUB_SANDBOX__) throw new Error('UNAVAILABLE');
       if (result === 'linked') {
         const { bindings } = await oauthApi.listMyBindings();
         if (cancelled) return;

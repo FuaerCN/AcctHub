@@ -42,7 +42,6 @@ export const adminUpstreamZhTW: AdminUpstreamDict = {
   lowBalChip: '餘額預警 <¥{threshold}',
   syncCron: '每 {mins}m',
   syncManual: '僅手動',
-  sandboxModeTag: __ACCTHUB_SANDBOX__ ? '沙盒模式: {mode}' : '',
   webhookCopiedToast: '已複製非同步發貨 Webhook 回呼網址',
   copyWebhookBtn: '複製回呼 URL',
   neverSynced: '尚未同步',
@@ -212,7 +211,6 @@ export const adminUpstreamZhTW: AdminUpstreamDict = {
   copiedBtn: '已複製',
   copyJsonBtn: '複製 JSON',
 
-  adapterMockShort: __ACCTHUB_SANDBOX__ ? '仿真沙盒' : '',
   adapterAcgShort: '異次元協議',
   adapterDujiaokaShort: '獨角/彩虹協議',
   adapterAccthubShort: 'AcctHub 互聯',

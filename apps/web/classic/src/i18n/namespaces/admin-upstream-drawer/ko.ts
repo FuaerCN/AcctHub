@@ -2,12 +2,6 @@ import type { AdminUpstreamDrawerDict } from './zh-CN';
 
 /** 上游货源连接器配置抽屉与适配器常量（한국어） */
 export const adminUpstreamDrawerKo: AdminUpstreamDrawerDict = {
-  adapterMockLabel: __ACCTHUB_SANDBOX__ ? '내장 풀플로우 시뮬레이션 어댑터 (Sandbox)' : '',
-  adapterMockShort: __ACCTHUB_SANDBOX__ ? '샌드박스' : '',
-  adapterMockDesc: __ACCTHUB_SANDBOX__
-    ? '외부 의존성 없이 다중 옵션 수집, 즉시 발송, 잔액 차감, 장애 전환, 비동기 콜백, 타임아웃 조회를 테스트합니다.'
-    : '',
-
   adapterAcgLabel: 'AcgFaka 표준 프로토콜',
   adapterAcgShort: 'AcgFaka',
   adapterAcgDesc:
@@ -39,7 +33,6 @@ export const adminUpstreamDrawerKo: AdminUpstreamDrawerDict = {
   authBodyLabel: 'POST Body에 app_id / api_key / api_secret 포함',
   authBodyHint: 'POST 본문에 인증 정보를 요구하는 공급처에 적합',
 
-  presetMockLabel: __ACCTHUB_SANDBOX__ ? '샌드박스 템플릿 (data.items)' : '',
   presetListLabel: '표준 목록 (data.list)',
   presetRootLabel: '루트 배열 평면 구조',
 
@@ -82,13 +75,6 @@ export const adminUpstreamDrawerKo: AdminUpstreamDrawerDict = {
   connRelayUrlPh: 'https://relay.yourdomain.com/forward (비우면 직접 연결)',
   connRelayTokenSavedPh: '릴레이 인증 Token 저장됨 (비우면 유지)',
   connRelayTokenEmptyPh: 'X-Relay-Token 인증 키 (선택)',
-  connSandboxTitle: __ACCTHUB_SANDBOX__ ? '샌드박스 시뮬레이션 모드 (장애 복구 테스트용)' : '',
-  connSandboxNormal: __ACCTHUB_SANDBOX__ ? '정상 모드: 즉시 동기화 출고 및 샌드박스 잔액 차감' : '',
-  connSandboxFail: __ACCTHUB_SANDBOX__ ? '장애 모의: 주문 거절/품절 (자동 전환 및 예외 대기열 테스트)' : '',
-  connSandboxAsync: __ACCTHUB_SANDBOX__ ? '비동기 모의: 주문 시 pending 반환 (웹훅 및 능동 조회 테스트)' : '',
-  connSandboxTimeout: __ACCTHUB_SANDBOX__
-    ? '타임아웃 모의: 게이트웨이 504 (중복 방지 잠금 및 복구 테스트)'
-    : '',
 
   protoOrderUrlLabel: '실시간 주문 API URL (비우면 프로토콜 자동 추론)',
   protoQueryUrlLabel: '주문 조회 API URL (타임아웃/비동기 보완용)',

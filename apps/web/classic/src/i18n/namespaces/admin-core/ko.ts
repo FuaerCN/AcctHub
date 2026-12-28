@@ -187,7 +187,6 @@ export const adminCoreKo: AdminCoreDict = {
   payActionEnable: '채널 활성',
   payFieldMinTopup: '최소 충전 금액 (CNY)',
   payFieldMode: '실행 모드',
-  payFieldChannels: '데모 결제 채널 목록',
   payFieldApiUrl: 'EPay 게이트웨이 URL',
   payFieldPid: '가맹점 ID (PID)',
   payFieldPayType: '기본 결제 수단 코드 (alipay/wxpay)',

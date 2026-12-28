@@ -14,7 +14,6 @@ import type {
   UpstreamOutOfStockAction,
   UpstreamPricingRules,
   UpstreamResponseMapping,
-  UpstreamSandboxMode,
   UpstreamSourceInput,
   UpstreamSourceStatus,
 } from '../../shared/index';
@@ -62,7 +61,6 @@ export interface UpstreamSourceRecord {
   cached_balance: number | null;
   low_balance_threshold: number;
   balance_updated_at: string | null;
-  sandbox_mode: UpstreamSandboxMode | string;
   status: UpstreamSourceStatus | string;
   last_sync_at: string | null;
   last_sync_status: string | null;

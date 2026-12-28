@@ -157,7 +157,6 @@ export function AgentOverviewTab({
       )}
 
       <AgentWithdrawalSection
-        balance={balance}
         receivableAmount={receivableAmount}
         withdrawalFeePct={withdrawalFeePct}
         withdrawals={withdrawals}

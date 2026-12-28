@@ -35,8 +35,7 @@ async function quote(id: number | undefined, code: string, signal?: AbortSignal)
 export const storefrontApi = {
   bootstrap: async (_bypassCache = false) => {
     const { bootstrap } = await loadDirectory();
-    if (!__ACCTHUB_SANDBOX__ || getAuthToken())
-      bootstrap.announcements.unshift(...(await content()).announcements);
+    bootstrap.announcements.unshift(...(await content()).announcements);
     return bootstrap;
   },
   listProducts: async ({ category, q, tag }: { category?: string; q?: string; tag?: string }) => {
@@ -116,7 +115,7 @@ export const storefrontApi = {
     return { prompt, reasoning: '', items: items.filter((_, index) => matches(offers[index])) };
   },
   getHelp: async (): Promise<{ articles: HelpArticle[] }> => ({
-    articles: __ACCTHUB_SANDBOX__ && !getAuthToken() ? [] : (await content()).help_articles,
+    articles: (await content()).help_articles,
   }),
 
   validateCoupon: async (

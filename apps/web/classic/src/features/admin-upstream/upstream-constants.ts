@@ -10,17 +10,7 @@ export function buildAdapterOptions(d: AdminUpstreamDrawerDict): Array<{
   defaultAuth: string;
 }> {
   return [
-    ...(__ACCTHUB_SANDBOX__
-      ? [
-          {
-            key: 'mock_sandbox',
-            label: d.adapterMockLabel,
-            short: d.adapterMockShort,
-            desc: d.adapterMockDesc,
-            defaultAuth: 'header_bearer',
-          },
-        ]
-      : []),
+    ...[],
     {
       key: 'acgfaka',
       label: d.adapterAcgLabel,
@@ -83,7 +73,7 @@ export function buildFieldMappingPresets(
   d: AdminUpstreamDrawerDict
 ): Array<{ label: string; mapping: UpstreamFieldMapping }> {
   return [
-    ...(__ACCTHUB_SANDBOX__ ? [{ label: d.presetMockLabel, mapping: { ...DEFAULT_FIELD_MAPPING } }] : []),
+    ...[],
     {
       label: d.presetListLabel,
       mapping: {
@@ -176,7 +166,6 @@ export function emptySourceDraft(defaultCategoryId: number): SourceEditorDraft {
     sync_interval_minutes: 15,
     auto_sync_enabled: true,
     low_balance_threshold: 100,
-    sandbox_mode: 'normal',
     status: 'active',
     body_template_text: '',
   };

@@ -352,6 +352,6 @@ function PaymentMethodIcon({ id }: { id: string }) {
   if (id === 'balance') return <Wallet className="w-3.5 h-3.5" />;
   if (id === 'alipay_f2f') return <QrCode className="w-3.5 h-3.5" />;
   if (id.startsWith('usdt_')) return <Coins className="w-3.5 h-3.5" />;
-  if (id === 'epay' || (__ACCTHUB_SANDBOX__ && id === 'demo_instant')) return <Zap className="w-3.5 h-3.5" />;
+  if (id === 'epay' || false) return <Zap className="w-3.5 h-3.5" />;
   return <CreditCard className="w-3.5 h-3.5" />;
 }

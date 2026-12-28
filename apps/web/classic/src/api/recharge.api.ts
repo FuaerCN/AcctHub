@@ -59,14 +59,7 @@ export async function rechargeHistory(signal?: AbortSignal) {
   const methods: Method[] = [];
   const items: Receipt[] = [];
   const unavailable: string[] = [];
-  if (__ACCTHUB_SANDBOX__) {
-    const { paid } = await api(z.object({ paid: z.array(z.string()) }), token, '/demo/cashier', { signal });
-    for (const method of providers) {
-      if (!paid.includes(method)) methods.push(method);
-      else items.push({ id: method, method, cents: '2000', state: 'paid' });
-    }
-    return { methods, items, unavailable };
-  }
+
   for (const method of fiat.options) {
     const result = await api(history, token, gateway[method], { signal }).catch(() => null);
     if (!result) {
@@ -90,17 +83,7 @@ export async function recharge(input: RechargeInput): Promise<Receipt> {
   const token = session();
   const { method, requestId, cents, channel } = input;
   const command = { cents, requestId };
-  if (__ACCTHUB_SANDBOX__) {
-    if (cents !== '2000') throw new Error('INVALID');
-    const data = await api(
-      z.object({ paid: z.array(z.string()) }),
-      token,
-      '/demo/cashier',
-      post({ provider: method })
-    );
-    if (!data.paid.includes(method)) throw new Error('CONFLICT');
-    return { id: method, method, cents, state: 'paid' };
-  }
+
   if (method === 'Stripe') {
     const created = await api(z.object({ id: z.uuid(), url: stripeUrl }), token, '/topups', post(command));
     return { ...created, method, cents, state: 'pending' };
@@ -124,7 +107,7 @@ export async function recharge(input: RechargeInput): Promise<Receipt> {
 
 export async function currentReceipt(item: Receipt, manual = false, signal?: AbortSignal): Promise<Receipt> {
   const token = session();
-  if (__ACCTHUB_SANDBOX__) return item;
+
   if (item.chain) {
     const result = await api(chains, token, '/usdt', { signal });
     const row = result.items.find(

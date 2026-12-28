@@ -43,8 +43,6 @@ export const storefrontZhCN = {
   queryPasswordPlaceholder: '可留空。口令仅用于网页查单',
   paymentMethodTitle: '选择支付方式',
   loginToUse: '点击登录使用',
-  demoInstantDesc:
-    typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__ ? '即付即发（模拟）' : '',
   extGatewayDesc: '已启用扩展网关',
   couponLabel: '优惠券 / 满减码（选填）',
   couponPlaceholder: '例如：WELCOME10',
@@ -144,8 +142,6 @@ export const storefrontZhCN = {
   bulkUpsellUnit: '/件',
   bulkUpsellSuffix: ' 阶梯结算',
   usePromoCheckbox: '使用推广消费金抵扣（可用 {avail}）',
-  payDemoInstantName: '在线极速收银台',
-  payDemoInstantDesc: '即付即发（模拟）',
   payBalanceName: '站内钱包余额支付',
   payBalanceDesc: '余额秒付',
   errCouponInvalid: '优惠券不可用',

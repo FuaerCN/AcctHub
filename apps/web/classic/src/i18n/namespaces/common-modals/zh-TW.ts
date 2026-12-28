@@ -10,9 +10,8 @@ export const commonModalsZhTW: CommonModalsDict = {
   appDefaultFooter: '極速自動交付 · 透明質保售後 · 支援通路合作分站',
   appPage404Title: '404 · 頁面不存在',
   appPage404Desc: '請返回首頁瀏覽商品與服務。',
-  appDefaultPopupTitle: '歡迎來到 AcctHub · 邊緣與補貨播報',
-  appDefaultPopupContent:
-    '<div class="acct-callout acct-callout-tip"><p><strong>本週補貨：</strong>Claude Pro 官方直儲、ChatGPT Plus 獨享成品號與多模型聚合 API 池已全面補貨，付款後自動秒發憑證。</p></div><ul><li><strong>免登極速體驗</strong>：所有商品皆支援訪客填信箱直接下單，也可登入體驗餘額秒付。</li><li><strong>內建離線 2FA 工具</strong>：頂部導覽點擊「2FA產生」即可於本機解析 6 位動態驗證碼。</li><li><strong>代理獨立分站</strong>：點擊「開通代理」即可建立獨立品牌分站與 B2B 批採 API。</li></ul>',
+  appDefaultPopupTitle: '商城公告',
+  appDefaultPopupContent: '歡迎光臨，請在購買前確認商品規格與交付說明。',
 
   hdrPreviewMode: '本機預覽模式：{brand}（@{slug}）',
   hdrTool2faShort: '2FA工具',
@@ -38,18 +37,7 @@ export const commonModalsZhTW: CommonModalsDict = {
   authLoginSub: '登入後可使用站內餘額、查看訂單憑證與管理個人中心',
   authRegisterSub: '本站點帳號獨立隔離',
   authCloseAria: '關閉彈窗',
-  ...(typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__
-    ? {
-        // 沙盒体验金注册提示语
-        authRegisterTrialSub: '本站點帳號獨立隔離，沙箱環境新註冊贈送 ¥{amount} 體驗餘額',
-        authPreviewShortcuts: '本機預覽快速填入：',
-        authDemoShortcuts: '快速填入內建體驗帳號：',
-        authOwnerBtn: '本店站長帳號 (demo@accthub.dev)',
-        authMemberBtn: '一般會員 (member@accthub.dev)',
-        authAgentBtn: '認證代理 (demo@accthub.dev)',
-        authAdminBtn: '總管理員 (admin@accthub.dev)',
-      }
-    : {}),
+
   authDisplayNameLabel: '顯示暱稱',
   authDisplayNameHint: '將展示於導覽列與代理名片中',
   authDisplayNamePlaceholder: '例如：林知行',
@@ -118,13 +106,8 @@ export const commonModalsZhTW: CommonModalsDict = {
   cshCopyAmt: '複製精確金額 {amount} USDT',
   cshGoPayBtn: '前往官方收銀台完成支付',
   cshCheckBtn: '我已付款 · 立即核單',
-  ...(typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__
-    ? { cshSandboxBtn: '沙盒模擬付款回調' }
-    : {}),
+
   cshCheckErr: '查單失敗',
-  ...(typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__
-    ? { cshSandboxErr: '模擬支付失敗' }
-    : {}),
 
   supDefaultLabel: '線上客服',
   supDefaultNote: '每日 09:00–23:30 人工在線，質保期內異常極速處理。',
@@ -145,7 +128,7 @@ export const commonModalsZhTW: CommonModalsDict = {
   stpGoAdmin: '前往營運總控後台',
   stpGoHome: '返回商城首頁',
   stpTitle: 'AcctHub 生產冷啟動安裝精靈',
-  stpDesc: '偵測到目前資料庫為空（零示範資料）。請校驗部署口令並建立首位超級管理員，完成後精靈將永久鎖死。',
+  stpDesc: '偵測到目前資料庫為空。請校驗部署口令並建立首位超級管理員，完成後精靈將永久鎖死。',
   stpSecretLabel: '部署初始化口令 (STORE_SETUP_SECRET)',
   stpSecretPlaceholder: 'STORE_SETUP_SECRET',
   stpEmailLabel: '超級管理員信箱',
@@ -174,21 +157,7 @@ export const commonModalsZhTW: CommonModalsDict = {
   ntcPopupBtn: '播報彈窗',
   ntcAllBtn: '全部公告',
   toastCloseAria: '關閉提示',
-  ...(typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__
-    ? {
-        demoCashierBadge: 'SANDBOX CASHIER · 示範收銀台',
-        demoCashierTitle: '請掃碼確認示範付款',
-        demoCashierHint:
-          '目前處於本地開發/示範環境，可切換下方示範渠道 QR Code 並點擊確認付款；正式生產需於後台啟用支付寶當面付、易支付、Stripe 或 USDT 外掛。',
-        demoCashierChannelAlipay: '支付寶（示範）',
-        demoCashierChannelWechat: '微信支付（示範）',
-        demoCashierQrHint: '示範收款碼（不會真實扣款）',
-        demoCashierEmailLabel: '收貨信箱',
-        demoCashierCancelBtn: '取消付款',
-        demoCashierConfirmBtn: '我已掃碼 · 確認付款',
-        demoCashierPayingBtn: '正在校驗付款並簽發憑證...',
-      }
-    : {}),
+
   hdrMyOrders: '我的訂單',
   ntcDownlineBadge: '下級通知',
   valRequired: '請填寫此項內容。',

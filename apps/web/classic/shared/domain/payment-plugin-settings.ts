@@ -20,7 +20,7 @@ export function parseMinTopupAmount(configJson?: string | null): number {
   }
 }
 
-/** 安全解析支付通道买家附加费率（0 ~ 30%，默认 0%；余额/演示通道恒为 0） */
+/** 安全解析支付通道买家附加费率（0 ~ 30%，默认 0%；余额通道恒为 0） */
 export function parsePaymentFeeRatePct(configJson?: string | null): number {
   if (!configJson) return 0;
   try {
@@ -56,7 +56,6 @@ export function parseCdkPurchaseConfig(configJson?: string | null): { url: strin
 }
 
 export const paymentPluginPublicFields: Record<string, readonly string[]> = {
-  demo_instant: ['mode', 'channels'],
   balance: ['min_topup', 'cdk_purchase_url', 'cdk_purchase_label'],
   epay: ['api_url', 'pid', 'pay_type', 'fee_rate_pct'],
   stripe: ['publishable_key', 'currency', 'usd_cny_rate', 'hkd_cny_rate', 'auto_fx', 'fee_rate_pct'],

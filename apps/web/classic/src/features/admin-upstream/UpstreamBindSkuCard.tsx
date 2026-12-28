@@ -147,7 +147,7 @@ export function UpstreamBindSkuCard({
           {item.raw_specs && item.raw_specs.length > 0 ? (
             <select
               aria-label={au.bindUpstreamSpec}
-              disabled={!__ACCTHUB_SANDBOX__}
+              disabled={!false}
               value={upstreamSpecId}
               onChange={(e) => setUpstreamSpecId(e.target.value)}
               className="acct-input text-xs"
@@ -172,7 +172,7 @@ export function UpstreamBindSkuCard({
           <div className="block text-[11px] font-semibold mb-1">{au.bindModeLabel}</div>
           <select
             aria-label={au.bindModeLabel}
-            disabled={!__ACCTHUB_SANDBOX__}
+            disabled={!false}
             value={mode}
             onChange={(e) => setMode(e.target.value as 'local_first' | 'upstream_only')}
             className="acct-input text-xs"
@@ -185,7 +185,7 @@ export function UpstreamBindSkuCard({
           <div className="block text-[11px] font-semibold mb-1">{au.bindStrategyLabel}</div>
           <select
             aria-label={au.bindStrategyLabel}
-            disabled={!__ACCTHUB_SANDBOX__}
+            disabled={!false}
             value={strategy}
             onChange={(e) => setStrategy(e.target.value as 'priority' | 'lowest_cost')}
             className="acct-input text-xs"

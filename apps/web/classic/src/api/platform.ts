@@ -5,25 +5,7 @@ import { api } from '../../../shop';
 import type { BootstrapPayload, Product, UserProfile } from '../types';
 import { directMethods } from './direct-payment';
 import { ApiRequestError, getAuthToken } from './http';
-import { currentPresentation } from './presentation';
 
-type Role = 'admin' | 'member' | 'agent';
-export interface Preview {
-  Banner: React.ComponentType<{ lang: string; session: string; exit: () => void }>;
-  offers: Offer[];
-  payments?: BootstrapPayload['payment_methods'];
-  brand: string;
-  announcement: string;
-  capabilities: BootstrapPayload['tenant']['capabilities'];
-  enter(role: Role): Promise<string>;
-}
-let preview: Preview | undefined;
-export function previewBanner() {
-  return preview?.Banner;
-}
-export function supplyPreview(value: Preview) {
-  preview = value;
-}
 const requested = new URLSearchParams(location.search).get('shop') ?? 'main';
 export async function shop() {
   const { slug } = await api(z.object({ slug: z.string().nullable() }), '', '/site');
@@ -67,34 +49,23 @@ export async function identify(token: string, signal?: AbortSignal): Promise<Use
     balance: yuan(wallet.balance),
   };
 }
-export async function enter(
-  input:
-    | { role: Role }
-    | {
-        action: 'register' | 'login';
-        email: string;
-        password: string;
-        code?: string;
-        invite?: string;
-        displayName?: string;
-      }
-) {
-  let token: string;
-  if ('role' in input) {
-    if (!preview) throw new Error('FORBIDDEN');
-    token = await preview.enter(input.role);
-  } else {
-    if (preview) throw new Error('FORBIDDEN');
-    const { action, ...fields } = input;
-    const res = await api(
-      z.union([z.object({ token: z.string() }), z.object({ factorRequired: z.literal(true) })]),
-      '',
-      `/auth/${action}`,
-      { method: 'POST', body: JSON.stringify({ ...fields, slug: await shop() }) }
-    );
-    if (!('token' in res)) throw new ApiRequestError('TOTP', 401, 'TOTP_REQUIRED');
-    token = res.token;
-  }
+export async function enter(input: {
+  action: 'register' | 'login';
+  email: string;
+  password: string;
+  code?: string;
+  invite?: string;
+  displayName?: string;
+}) {
+  const { action, ...fields } = input;
+  const res = await api(
+    z.union([z.object({ token: z.string() }), z.object({ factorRequired: z.literal(true) })]),
+    '',
+    `/auth/${action}`,
+    { method: 'POST', body: JSON.stringify({ ...fields, slug: await shop() }) }
+  );
+  if (!('token' in res)) throw new ApiRequestError('TOTP', 401, 'TOTP_REQUIRED');
+  const token = res.token;
   try {
     return { token, user: await identify(token) };
   } catch (error) {
@@ -110,7 +81,7 @@ export function directory(
   brand: string,
   notice: string,
   sections: Navigation = [],
-  presentation: Record<string, string> = currentPresentation()
+  presentation: Record<string, string> = {}
 ) {
   const ordered = (a: { sort_order: number }, b: { sort_order: number }) => a.sort_order - b.sort_order;
   const groups: BootstrapPayload['groups'] = sections
@@ -210,7 +181,6 @@ export function directory(
       agentId: null,
       slug: null,
       brandName: presentation.brand_name || brand,
-      capabilities: preview?.capabilities,
       brandTagline: presentation.brand_tagline || null,
       markupPercent: 0,
       commissionRate: 0,
@@ -232,10 +202,7 @@ export function directory(
           },
         ]
       : [],
-    payment_methods: [
-      { id: 'balance', name: 'CNY', enabled: 1, description: '' },
-      ...(preview?.payments ?? []),
-    ],
+    payment_methods: [{ id: 'balance', name: 'CNY', enabled: 1, description: '' }],
   };
   const tree: Navigation = groups.map((g) => ({
     id: g.id,
@@ -263,7 +230,6 @@ export async function loadDirectory() {
   const session = getAuthToken();
   if (session) {
     const store = await api(catalog, session, '/store');
-    if (preview) return directory(store.offers, preview.brand, preview.announcement);
     const { pickRules } = await import('./selection');
     const pick = await pickRules(session);
     const { slug } = await api(person, session, '/auth/me');
@@ -297,7 +263,6 @@ export async function loadDirectory() {
     result.bootstrap.payment_methods.push(...(await directMethods(session).catch(() => [])));
     return result;
   }
-  if (preview) return directory(preview.offers, preview.brand, preview.announcement);
   const data = await api(
     z.object({
       offers: catalog.shape.offers,

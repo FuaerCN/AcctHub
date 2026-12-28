@@ -4,7 +4,7 @@
 
 ## 自托管交付包
 
-单一主分支维护交易逻辑，演示和正式环境使用独立入口。发布前在已通过 CI 的干净提交执行 `pnpm run release:pack`，Windows 需要 tar，Linux 需要 zip。脚本重建正式前端，仅复制运行代码和固定部署文件，离线裁剪锁文件并扫描演示标识。产物位于 `release/<提交号>/`。
+主分支提供独立可部署的完整源码。发布前在已通过 CI 的干净提交执行 `pnpm run release:pack`，Windows 需要 tar，Linux 需要 zip。脚本重建正式前端，仅复制运行代码和固定部署文件，离线裁剪锁文件并扫描演示标识。产物位于 `release/<提交号>/`。
 
 将 ZIP 解压到独立空目录，使用随机项目名、端口和空数据卷按包内 README 安装。确认初始化拒绝覆盖密钥，创建管理员后重启，验证正式登录和管理入口。已登录请求访问模拟登录及收银台必须返回 404。验收完成再上传原 ZIP 和 SHA256SUMS，下载复核摘要。GitHub 自动生成的源码归档用于开发。
 
@@ -29,7 +29,7 @@
 
 ## 发布核对
 
-- 以待发布提交的完整 SHA 核对 [CI](https://github.com/GXSZone/AcctHub/actions/workflows/ci.yml)。主分支推送触发验证。通过后仅向[演示站](worker-demo.md)发布对应提交，不部署自托管站点。独立的[归档演练](https://github.com/GXSZone/AcctHub/actions/workflows/archive.yml)按周或手动运行。创建 GitHub Release 由维护者单独执行。
+- 以待发布提交的完整 SHA 核对 [CI](https://github.com/GXSZone/AcctHub/actions/workflows/ci.yml)。主分支推送触发验证。通过后由各站点自行选择升级时间。独立的[归档演练](https://github.com/GXSZone/AcctHub/actions/workflows/archive.yml)按周或手动运行。创建 GitHub Release 由维护者单独执行。
 - 在干净环境按文档安装，验证迁移重放、存量副本升级、切换和回退。记录适用版本、兼容范围、验证日期和未覆盖的外部依赖。
 - 核对包版本、发布标签和变更记录。将模拟支付、软设备、单机故障演练与真实商户、硬件和多机房验证分开说明。
 - 首次公开试用新架构可先发布候选版。正式版应明确承诺维护的接口、迁移路径和支持范围，并处理候选期内影响交易或恢复的问题。

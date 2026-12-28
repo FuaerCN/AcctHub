@@ -17,6 +17,17 @@ for (const path of [
 ]) {
   if (!files.has(path)) errors.push(`缺少必要的跟踪文件 ${path}`);
 }
+for (const file of files) {
+  if (/^(scripts\/worker\/|scripts\/(store-demo|demo-)|wrangler\.)/.test(file))
+    errors.push(`自部署仓库包含体验站文件 ${file}`);
+  if (
+    /^apps\/.*\.[jt]sx?$/.test(file) &&
+    /__ACCTHUB_SANDBOX__|AuthDemoShortcuts|DemoCashierModal|demo_instant|mock_sandbox|accthub\.demo\.seed/.test(
+      readFileSync(file, 'utf8')
+    )
+  )
+    errors.push(`应用入口引用体验站代码 ${file}`);
+}
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
 if (
   readFileSync('.node-version', 'utf8').trim() !== pkg.engines.node ||

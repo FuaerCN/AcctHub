@@ -273,7 +273,7 @@ export const UpstreamItemsTable = memo(function UpstreamItemsTable({
                       <td className="py-2.5 pr-3 whitespace-nowrap">
                         <button
                           type="button"
-                          disabled={!__ACCTHUB_SANDBOX__ || busyItemId === item.id}
+                          disabled={true}
                           onClick={() =>
                             void handleItemUpdate(
                               item,

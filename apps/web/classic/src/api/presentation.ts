@@ -39,14 +39,6 @@ export function displaySettings(input: Record<string, string | boolean | number>
       .map(([name, value]) => [name, String(value)])
   );
 }
-type Preview = (values?: Record<string, string>) => Record<string, string>;
-let preview: Preview | undefined;
-export function setPreviewSettings(adapter: Preview) {
-  preview = adapter;
-}
-export function currentPresentation() {
-  return __ACCTHUB_SANDBOX__ ? (preview?.() ?? {}) : {};
-}
 type Version = { version: number; brand: string; announcement: string };
 let view: { auth: number; revision: number; site: Version } | undefined;
 export function rememberPresentation(site: Version, revision: number) {
@@ -63,14 +55,7 @@ export async function savePresentation(token: string, input: Record<string, stri
   const settings = displaySettings(raw);
   if (Object.keys(raw).some((k) => !fields.has(k) && !k.startsWith('downline_popup_')))
     throw new Error('INVALID');
-  if (__ACCTHUB_SANDBOX__ && preview) {
-    preview({
-      ...settings,
-      ...(brand_name !== undefined ? { brand_name } : {}),
-      ...(announcement_banner !== undefined ? { announcement_banner } : {}),
-    });
-    return { ok: true };
-  }
+
   const command = {
     type: 'brand',
     version: snapshot.site.version,

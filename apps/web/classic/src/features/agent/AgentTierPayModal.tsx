@@ -2,7 +2,7 @@
  * 代理开通 / 补差升级收银弹窗（首次开通在支付前自选店铺名与二级域名前缀并实时查重，付款后锁定）
  */
 
-import { AlertTriangle, CheckCircle2, CreditCard, Loader2, Lock, ShieldCheck, Wallet, X } from 'lucide-react';
+import { CreditCard, Loader2, ShieldCheck, Wallet, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ASYNC_PAYMENT_PROVIDERS } from '../../../shared/constants/enums';
 import { discountDisplay } from '../../../shared/domain/money';
@@ -26,7 +26,6 @@ interface AgentTierPayModalProps {
   neutralBaseDomain?: string;
   paymentMethods: PaymentMethod[];
   submitting: boolean;
-  onCheckSlug?: (slug: string) => Promise<{ available: boolean; reason?: string; suggestions?: string[] }>;
   onClose: () => void;
   onConfirmPay: (payload: TierPayConfirmPayload) => void;
 }
@@ -37,8 +36,6 @@ type SlugStatus = {
   reason: string;
   suggestions: string[];
 };
-
-const IDLE_SLUG_STATUS: SlugStatus = { state: 'idle', checkedSlug: '', reason: '', suggestions: [] };
 
 export function isAgentTierSlugReady(
   isUpgrade: boolean,
@@ -71,10 +68,8 @@ export function AgentTierPayModal({
   isUpgrade,
   amountDue,
   userBalance,
-  neutralBaseDomain = '',
   paymentMethods,
   submitting,
-  onCheckSlug,
   onClose,
   onConfirmPay,
 }: AgentTierPayModalProps) {
@@ -83,7 +78,6 @@ export function AgentTierPayModal({
 
   const [desiredBrand, setDesiredBrand] = useState('');
   const [desiredSlug, setDesiredSlug] = useState('');
-  const [slugCheck, setSlugCheck] = useState<SlugStatus>(IDLE_SLUG_STATUS);
 
   const options = useMemo(() => {
     const asyncList = paymentMethods.filter(
@@ -117,12 +111,10 @@ export function AgentTierPayModal({
     if (!open || tierId === null) {
       setDesiredBrand('');
       setDesiredSlug('');
-      setSlugCheck(IDLE_SLUG_STATUS);
       return;
     }
     setDesiredBrand('');
     setDesiredSlug('');
-    setSlugCheck(IDLE_SLUG_STATUS);
   }, [open, tierId]);
 
   useEffect(() => {
@@ -134,76 +126,6 @@ export function AgentTierPayModal({
       return options[0]?.id || '';
     });
   }, [open, options]);
-
-  const onCheckSlugRef = useRef(onCheckSlug);
-  onCheckSlugRef.current = onCheckSlug;
-
-  // 首次开通时对用户输入的二级域名前缀做防抖实时查重
-  useEffect(() => {
-    if (!__ACCTHUB_SANDBOX__ || !open || isUpgrade) return;
-    const checkResult = validateCandidateAgentSlug(desiredSlug, {
-      minErr: ag.bdSlugMinErr,
-      formatErr: ag.payModalSlugRequiredErr,
-    });
-    if (checkResult.state === 'empty') {
-      setSlugCheck(IDLE_SLUG_STATUS);
-      return;
-    }
-    if (checkResult.state === 'invalid') {
-      setSlugCheck({
-        state: 'conflict',
-        checkedSlug: desiredSlug.trim().toLowerCase(),
-        reason: checkResult.reason,
-        suggestions: [],
-      });
-      return;
-    }
-    const cleaned = checkResult.slug;
-    const checkSlug = onCheckSlugRef.current;
-    if (!checkSlug) {
-      setSlugCheck(IDLE_SLUG_STATUS);
-      return;
-    }
-    setSlugCheck({ state: 'checking', checkedSlug: cleaned, reason: '', suggestions: [] });
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      try {
-        const res = await checkSlug(cleaned);
-        if (cancelled) return;
-        if (res.available) {
-          setSlugCheck({ state: 'available', checkedSlug: cleaned, reason: '', suggestions: [] });
-        } else {
-          setSlugCheck({
-            state: 'conflict',
-            checkedSlug: cleaned,
-            reason: res.reason || ag.bdSlugTakenErr,
-            suggestions: res.suggestions || [],
-          });
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setSlugCheck({
-            state: 'conflict',
-            checkedSlug: cleaned,
-            reason: err instanceof Error && err.message ? err.message : ag.tierActionFailErr,
-            suggestions: [],
-          });
-        }
-      }
-    }, 320);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [
-    ag.bdSlugMinErr,
-    ag.bdSlugTakenErr,
-    ag.payModalSlugRequiredErr,
-    ag.tierActionFailErr,
-    desiredSlug,
-    isUpgrade,
-    open,
-  ]);
 
   const mountedRef = useRef(true);
   const closeSeqRef = useRef(0);
@@ -254,10 +176,7 @@ export function AgentTierPayModal({
 
   const selectedOption = options.find((o) => o.id === selected);
   const balanceInsufficient = Boolean(selectedOption?.isBalance && userBalance < amountDue);
-  const slugReady = !__ACCTHUB_SANDBOX__ || isAgentTierSlugReady(isUpgrade, desiredSlug, slugCheck);
-
-  const portSuffix = typeof window !== 'undefined' && window.location.port ? `:${window.location.port}` : '';
-  const suffixDomain = neutralBaseDomain ? `.${neutralBaseDomain}` : `.localhost${portSuffix}`;
+  const slugReady = true;
 
   return (
     <dialog
@@ -312,125 +231,6 @@ export function AgentTierPayModal({
               })}
             </p>
           </div>
-
-          {__ACCTHUB_SANDBOX__ && !isUpgrade && (
-            <div className="space-y-3">
-              <div>
-                <div className="text-xs font-semibold mb-1">{ag.payModalBrandLabel}</div>
-                <input
-                  type="text"
-                  maxLength={64}
-                  disabled={submitting}
-                  aria-label={ag.payModalBrandLabel}
-                  value={desiredBrand}
-                  onChange={(e) => setDesiredBrand(e.target.value)}
-                  placeholder={ag.payModalBrandPlaceholder}
-                  className="acct-input text-xs disabled:opacity-60"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-                  <span className="inline-flex items-center gap-1">
-                    {ag.payModalSlugLabel}
-                    <Lock className="w-3 h-3 opacity-60" aria-hidden="true" />
-                  </span>
-                </div>
-                <div
-                  className="flex items-center rounded-xl border overflow-hidden"
-                  style={{
-                    borderColor:
-                      slugCheck.state === 'conflict'
-                        ? 'var(--danger)'
-                        : slugCheck.state === 'available'
-                          ? 'var(--success)'
-                          : 'var(--border-strong)',
-                    backgroundColor: 'var(--bg-canvas)',
-                  }}
-                >
-                  <input
-                    type="text"
-                    disabled={submitting}
-                    aria-label={ag.payModalSlugLabel}
-                    value={desiredSlug}
-                    onChange={(e) =>
-                      setDesiredSlug(
-                        e.target.value
-                          .toLowerCase()
-                          .replace(/[^a-z0-9-]/g, '')
-                          .slice(0, 24)
-                      )
-                    }
-                    placeholder={ag.domSlugPlaceholder}
-                    className="flex-1 min-w-0 px-3 py-2 text-xs font-mono-num bg-transparent outline-none disabled:opacity-60"
-                    style={{ color: 'var(--ink-primary)' }}
-                  />
-                  <span
-                    className="px-2.5 py-2 text-[11px] font-mono-num shrink-0 select-none"
-                    style={{ color: 'var(--ink-muted)', backgroundColor: 'var(--bg-subtle)' }}
-                  >
-                    {suffixDomain}
-                  </span>
-                </div>
-
-                {slugCheck.state === 'checking' && (
-                  <div
-                    className="inline-flex items-center gap-1.5 text-[11px]"
-                    style={{ color: 'var(--ink-muted)' }}
-                  >
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                    {ag.domCheckingSlug}
-                  </div>
-                )}
-                {slugCheck.state === 'available' &&
-                  slugCheck.checkedSlug === desiredSlug.trim().toLowerCase() && (
-                    <div
-                      className="inline-flex items-center gap-1 text-[11px] font-medium"
-                      style={{ color: 'var(--success)' }}
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      {slugCheck.checkedSlug}
-                      {suffixDomain}
-                    </div>
-                  )}
-                {slugCheck.state === 'conflict' && (
-                  <div className="space-y-1">
-                    <div
-                      className="inline-flex items-center gap-1 text-[11px] font-medium"
-                      style={{ color: 'var(--danger)' }}
-                    >
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                      {slugCheck.reason}
-                    </div>
-                    {slugCheck.suggestions.length > 0 && (
-                      <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
-                        <span style={{ color: 'var(--ink-muted)' }}>{ag.domAvailableSuggestions}</span>
-                        {slugCheck.suggestions.map((sug) => (
-                          <button
-                            key={sug}
-                            type="button"
-                            disabled={submitting}
-                            onClick={() => setDesiredSlug(sug)}
-                            className="px-2 py-0.5 rounded-md border font-mono-num cursor-pointer disabled:opacity-50"
-                            style={{
-                              borderColor: 'var(--accent)',
-                              backgroundColor: 'var(--accent-soft)',
-                              color: 'var(--accent)',
-                            }}
-                          >
-                            {sug}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
-                  {ag.payModalSlugHint}
-                </p>
-              </div>
-            </div>
-          )}
 
           <div className="space-y-2">
             <div className="text-xs font-semibold">{ag.payModalMethodLabel}</div>

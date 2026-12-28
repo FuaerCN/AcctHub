@@ -45,8 +45,6 @@ export const storefrontZhTW: StorefrontDict = {
   queryPasswordPlaceholder: '可留空。口令僅用於網頁查單',
   paymentMethodTitle: '選擇付款方式',
   loginToUse: '點擊登入使用',
-  demoInstantDesc:
-    typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__ ? '即付即發（模擬）' : '',
   extGatewayDesc: '已啟用擴充閘道',
   couponLabel: '優惠券 / 滿減碼（選填）',
   couponPlaceholder: '例如：WELCOME10',
@@ -146,8 +144,6 @@ export const storefrontZhTW: StorefrontDict = {
   bulkUpsellUnit: '/件',
   bulkUpsellSuffix: ' 階梯結算',
   usePromoCheckbox: '使用推廣消費金折抵（可用 {avail}）',
-  payDemoInstantName: '線上極速收銀台',
-  payDemoInstantDesc: '即付即發（模擬）',
   payBalanceName: '站內錢包餘額支付',
   payBalanceDesc: '餘額秒付',
   errCouponInvalid: '優惠券不可用',

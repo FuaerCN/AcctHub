@@ -70,7 +70,7 @@ export function useProductCheckout({
   const contactEmailRef = useRef(contactEmail);
   contactEmailRef.current = contactEmail;
   const [queryPassword, setQueryPassword] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<string>(__ACCTHUB_SANDBOX__ ? 'balance' : '');
+  const [paymentMethod, setPaymentMethod] = useState<string>('');
   const [usePromoBalance, setUsePromoBalance] = useState(false);
   const [customInputs, setCustomInputs] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -329,9 +329,7 @@ export function useProductCheckout({
       return;
     }
     const preferred =
-      pricing.availablePayments.find(
-        (p) => p.id !== 'balance' && (!__ACCTHUB_SANDBOX__ || p.id !== 'demo_instant')
-      ) ||
+      pricing.availablePayments.find((p) => p.id !== 'balance' && true) ||
       pricing.availablePayments.find((p) => p.id !== 'balance') ||
       pricing.availablePayments[0];
     if (!hasResolvedInitialPaymentRef.current) {

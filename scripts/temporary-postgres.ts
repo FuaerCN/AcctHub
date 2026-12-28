@@ -8,7 +8,6 @@ import { isAbsolute, join } from 'node:path';
 
 import { setTimeout as wait } from 'node:timers/promises';
 
-import postgres from 'postgres';
 // Windows 上本地构建、数据库和浏览器共用宿主内存。只在扩容前等待，清理路径不等待。
 export async function waitForMemory(stage: string) {
   if (process.platform !== 'win32') return;
@@ -21,7 +20,7 @@ export async function waitForMemory(stage: string) {
   }
   throw new Error(`宿主机可用内存不足，未启动${stage}`);
 }
-export async function temporaryDatabase(demo = false) {
+export async function temporaryDatabase() {
   await waitForMemory('临时数据库');
   const password = randomBytes(24).toString('hex');
   const run = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
@@ -87,7 +86,6 @@ export async function temporaryDatabase(demo = false) {
       '--rm',
       '--memory=512m',
       '--cpus=2',
-      ...(demo ? ['--pull=never'] : []),
       '-d',
       '--tmpfs',
       '/var/lib/postgresql/data',
@@ -96,7 +94,6 @@ export async function temporaryDatabase(demo = false) {
       '-e',
       `POSTGRES_PASSWORD=${password}`,
 
-      ...(demo ? ['-e', 'POSTGRES_DB=accthub_demo'] : []),
       'postgres:16-alpine'
     );
     const port = run('port', id, '5432/tcp').split(':').at(-1);
@@ -126,14 +123,6 @@ export async function temporaryDatabase(demo = false) {
   try {
     const port = bin ? await localPort() : await dockerPort();
     if (!port) throw new Error('未分配测试端口');
-    if (bin && demo) {
-      const client = postgres(`postgres://postgres:${password}@127.0.0.1:${port}/postgres`, { max: 1 });
-      try {
-        await client`create database accthub_demo`;
-      } finally {
-        await client.end();
-      }
-    }
     async function restart() {
       if (!dir) throw new Error('需要本机临时集群');
       native('pg_ctl', '-D', join(dir, folder), '-m', 'immediate', '-w', 'stop');

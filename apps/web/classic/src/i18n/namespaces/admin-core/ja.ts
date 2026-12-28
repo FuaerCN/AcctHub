@@ -187,7 +187,6 @@ export const adminCoreJa: AdminCoreDict = {
   payActionEnable: 'チャネル有効化',
   payFieldMinTopup: '最低チャージ額 (CNY)',
   payFieldMode: '動作モード',
-  payFieldChannels: 'デモチャネル一覧',
   payFieldApiUrl: 'EPay ゲートウェイ URL',
   payFieldPid: 'マーチャント ID (PID)',
   payFieldPayType: '初期決済種別 (alipay/wxpay)',

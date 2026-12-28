@@ -64,7 +64,7 @@ export function SocialLoginButtons({ providers = [], referralCode, onError }: So
   const startOAuthMutation = useStartOAuthMutation();
   const [starting, setStarting] = useState<OAuthProvider | null>(null);
 
-  const available = usePublicOAuthProvidersQuery(!__ACCTHUB_SANDBOX__);
+  const available = usePublicOAuthProvidersQuery(!false);
   const rawProviders: OAuthProvider[] = (available.data?.providers ?? providers)
     .filter((p) => p.enabled)
     .map((p) => p.provider);

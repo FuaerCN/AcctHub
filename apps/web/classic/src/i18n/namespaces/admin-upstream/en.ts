@@ -43,7 +43,6 @@ export const adminUpstreamEn: AdminUpstreamDict = {
   lowBalChip: 'Low Bal <¥{threshold}',
   syncCron: 'Every {mins}m',
   syncManual: 'Manual Only',
-  sandboxModeTag: __ACCTHUB_SANDBOX__ ? 'Sandbox: {mode}' : '',
   webhookCopiedToast: 'Copied async webhook callback URL',
   copyWebhookBtn: 'Copy Webhook URL',
   neverSynced: 'Never synced',
@@ -215,7 +214,6 @@ export const adminUpstreamEn: AdminUpstreamDict = {
   copiedBtn: 'Copied',
   copyJsonBtn: 'Copy JSON',
 
-  adapterMockShort: __ACCTHUB_SANDBOX__ ? 'Sandbox' : '',
   adapterAcgShort: 'AcgFaka',
   adapterDujiaokaShort: 'Dujiaoka',
   adapterAccthubShort: 'AcctHub B2B',

@@ -6,7 +6,7 @@
 
 ## 首次开店
 
-通过密钥管理工具分别注入 STORE_PASSWORD、STORE_RUNTIME_PASSWORD、STORE_CARD_KEYS、STORE_MFA_KEYS。启用邮件密钥环时另配 STORE_MAIL_KEYS。数据密钥环均为版本号到十六进制密钥的 JSON 对象，首次安装必须包含版本 1。[轮换说明](keys.md)介绍文件方式。每个版本、密码及验证器密钥分别使用不同的 32 字节随机数编码成 64 位十六进制。保管卡密与验证器密钥及数据库备份，重建容器时不要重新生成。另将首位管理员密码注入 ACCT_ADMIN_PASSWORD，长度 12 至 128 字符。不要将密钥写进仓库。
+首次部署可按[源码快速安装](../README.md#从源码自部署)生成本地配置。已有密钥管理工具时可分别注入 STORE_PASSWORD、STORE_RUNTIME_PASSWORD、STORE_CARD_KEYS、STORE_MFA_KEYS。启用邮件密钥环时另配 STORE_MAIL_KEYS。数据密钥环均为版本号到十六进制密钥的 JSON 对象，首次安装必须包含版本 1。[轮换说明](keys.md)介绍文件方式。每个版本、密码及验证器密钥分别使用不同的 32 字节随机数编码成 64 位十六进制。保管卡密与验证器密钥及数据库备份，重建容器时不要重新生成。另将首位管理员密码注入 ACCT_ADMIN_PASSWORD，长度 12 至 128 字符。不要将密钥写进仓库。
 
 ```powershell
 docker compose -f compose.postgres.yaml up -d --build
@@ -16,7 +16,7 @@ Remove-Item Env:ACCT_ADMIN_PASSWORD
 
 把示例邮箱替换为管理员邮箱。访问 [主店](http://127.0.0.1:3100/?shop=main) 登录。管理页先建商品草稿、补库存再上架。用独立会员账号兑换测试码验收购买、未领取退款和领取后的售后。严禁在真实账套中发放测试余额。关闭服务用 `docker compose -f compose.postgres.yaml down`，保留数据库卷。
 
-迁移器在单事务内持锁核对有序 SQL 和摘要，阻止迁移缺失、降级、改写。只有迁移器使用数据库管理账号。运行角色禁止直接修改账本余额投影。升级前先备份，在独立集群演练还原和对账。旧演示卷不适用于此入口。
+迁移器在单事务内持锁核对有序 SQL 和摘要，阻止迁移缺失、降级、改写。只有迁移器使用数据库管理账号。运行角色禁止直接修改账本余额投影。升级前先备份，在独立集群演练还原和对账。旧版数据卷不适用于此入口。
 
 ## 可选集成
 

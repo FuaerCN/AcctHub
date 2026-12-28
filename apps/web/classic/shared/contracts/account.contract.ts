@@ -12,15 +12,6 @@ export const accountRechargeIntentSchema = z.object({
   }),
 });
 
-/** 会员沙盒直充入参（仅非生产环境启用） */
-export const accountSandboxRechargeSchema = z.object({
-  amount: z.coerce
-    .number()
-    .min(0.01, '单次余额充值金额需大于 ¥0.01 且不超过 ¥50,000')
-    .max(50000, '单次余额充值金额不能超过 ¥50,000'),
-  payment_method: z.string().trim().min(1).max(48).optional().default('demo_instant'),
-});
-
 /** 充值卡密 (CDK) 兑换入参 */
 export const redeemCdkInputSchema = z.object({
   code: z.string().trim().min(1, '请输入充值卡密 (CDK)').max(64),
@@ -62,16 +53,6 @@ export const batchTotpVaultInputSchema = z.object({
     .default([]),
 });
 
-/** 本地沙盒模拟支付回调入参 */
-export const simulatePayInputSchema = z.object({
-  intent_no: z.string().trim().min(1, '缺少支付单号 intent_no').max(64),
-});
-
-export const sandboxGatewayQuerySchema = z.object({
-  intent: z.string().regex(/^PAY[0-9]{14}$/, '无效的沙盒支付单号'),
-  provider: z.enum(['epay', 'stripe', 'alipay_f2f']).default('epay'),
-});
-
 /** 查单凭据仅通过请求体提交。 */
 export const lookupOrdersInputSchema = z.object({
   q: z.string().trim().max(120).optional().default(''),
@@ -97,12 +78,10 @@ export const accountAffiliateQuerySchema = z.object({
 
 export type AccountAffiliateQuery = z.infer<typeof accountAffiliateQuerySchema>;
 export type AccountRechargeIntentInput = z.infer<typeof accountRechargeIntentSchema>;
-export type AccountSandboxRechargeInput = z.infer<typeof accountSandboxRechargeSchema>;
 export type RedeemCdkInput = z.infer<typeof redeemCdkInputSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileInputSchema>;
 export type CreateTotpVaultInput = z.infer<typeof createTotpVaultInputSchema>;
 export type BatchTotpVaultInput = z.infer<typeof batchTotpVaultInputSchema>;
-export type SimulatePayInput = z.infer<typeof simulatePayInputSchema>;
 export type LookupOrdersInput = z.infer<typeof lookupOrdersInputSchema>;
 
 /** 会员站内钱包流水只读 DTO */

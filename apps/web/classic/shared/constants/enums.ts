@@ -60,13 +60,7 @@ export type FulfillmentMode = (typeof FULFILLMENT_MODES)[number];
 export const ROUTING_STRATEGIES = ['priority', 'lowest_cost'] as const;
 export type RoutingStrategy = (typeof ROUTING_STRATEGIES)[number];
 
-export const UPSTREAM_ADAPTER_TYPES = [
-  'accthub_v1',
-  'acgfaka',
-  'dujiaoka_like',
-  'generic_json',
-  'mock_sandbox',
-] as const;
+export const UPSTREAM_ADAPTER_TYPES = ['accthub_v1', 'acgfaka', 'dujiaoka_like', 'generic_json'] as const;
 export type UpstreamAdapterType = (typeof UPSTREAM_ADAPTER_TYPES)[number];
 
 // 上游鉴权模式枚举（与前后端实际支持的鉴权协议严格一致）
@@ -83,18 +77,6 @@ export type UpstreamAuthMode = (typeof UPSTREAM_AUTH_MODES)[number];
 // 上游缺货处理策略枚举
 export const UPSTREAM_OUT_OF_STOCK_ACTIONS = ['mark_sold_out', 'auto_unpublish', 'unpublish'] as const;
 export type UpstreamOutOfStockAction = (typeof UPSTREAM_OUT_OF_STOCK_ACTIONS)[number];
-
-// 上游沙盒仿真模式枚举
-export const UPSTREAM_SANDBOX_MODES = [
-  'normal',
-  'always_fail',
-  'always_async',
-  'always_timeout',
-  'out_of_stock',
-  'async_pending',
-  'timeout_error',
-] as const;
-export type UpstreamSandboxMode = (typeof UPSTREAM_SANDBOX_MODES)[number];
 
 export const UPSTREAM_ORDER_STATUSES = [
   'none',

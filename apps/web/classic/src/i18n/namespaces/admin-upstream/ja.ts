@@ -43,7 +43,6 @@ export const adminUpstreamJa: AdminUpstreamDict = {
   lowBalChip: '残高警告 <¥{threshold}',
   syncCron: '{mins}分毎',
   syncManual: '手動のみ',
-  sandboxModeTag: __ACCTHUB_SANDBOX__ ? 'サンドボックス: {mode}' : '',
   webhookCopiedToast: '非同期納品 Webhook コールバック URL をコピーしました',
   copyWebhookBtn: 'コールバック URL コピー',
   neverSynced: '未同期',
@@ -215,7 +214,6 @@ export const adminUpstreamJa: AdminUpstreamDict = {
   copiedBtn: 'コピー済',
   copyJsonBtn: 'JSON コピー',
 
-  adapterMockShort: __ACCTHUB_SANDBOX__ ? '検証サンドボックス' : '',
   adapterAcgShort: 'AcgFaka',
   adapterDujiaokaShort: '独角/彩虹',
   adapterAccthubShort: 'AcctHub 連携',

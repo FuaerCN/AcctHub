@@ -189,7 +189,6 @@ export const adminCoreEn: AdminCoreDict = {
   payActionEnable: 'Enable',
   payFieldMinTopup: 'Minimum Top-Up Amount (CNY)',
   payFieldMode: 'Mode',
-  payFieldChannels: 'Demo Channels',
   payFieldApiUrl: 'EPay Gateway URL',
   payFieldPid: 'Merchant PID',
   payFieldPayType: 'Default Pay Type (alipay/wxpay)',

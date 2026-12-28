@@ -10,9 +10,8 @@ export const commonModalsEn: CommonModalsDict = {
   appDefaultFooter: 'Instant Edge Delivery · Transparent Warranty · White-Label Resellers',
   appPage404Title: '404 · Page Not Found',
   appPage404Desc: 'Please return to the catalog to browse available items.',
-  appDefaultPopupTitle: 'Welcome to AcctHub · Restock & Edge Notices',
-  appDefaultPopupContent:
-    '<div class="acct-callout acct-callout-tip"><p><strong>This Week:</strong> Claude Pro direct top-ups, private ChatGPT Plus accounts, and multi-model API pools are freshly restocked with instant delivery.</p></div><ul><li><strong>Guest Express Checkout</strong>: Order directly by email, or sign in to use instant wallet balance.</li><li><strong>Offline 2FA Tool</strong>: Open "2FA Tool" in the header to compute 6-digit codes locally.</li><li><strong>White-Label Stores</strong>: Launch your own storefront and B2B reseller API anytime.</li></ul>',
+  appDefaultPopupTitle: 'Store announcement',
+  appDefaultPopupContent: 'Please review the product options and delivery details before ordering.',
 
   hdrPreviewMode: 'Preview Mode: {brand} (@{slug})',
   hdrTool2faShort: '2FA Tool',
@@ -38,18 +37,7 @@ export const commonModalsEn: CommonModalsDict = {
   authLoginSub: 'Use wallet balance, access credential vault, and manage your reseller store',
   authRegisterSub: 'Accounts are isolated per site',
   authCloseAria: 'Close dialog',
-  ...(typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__
-    ? {
-        authRegisterTrialSub:
-          'Accounts are isolated per site · New signups get ¥{amount} sandbox trial credit',
-        authPreviewShortcuts: 'Preview quick fill:',
-        authDemoShortcuts: 'Quick fill demo accounts:',
-        authOwnerBtn: 'Store Owner (demo@accthub.dev)',
-        authMemberBtn: 'Member (member@accthub.dev)',
-        authAgentBtn: 'Partner Agent (demo@accthub.dev)',
-        authAdminBtn: 'Super Admin (admin@accthub.dev)',
-      }
-    : {}),
+
   authDisplayNameLabel: 'Display Name',
   authDisplayNameHint: 'Shown in navigation bar and partner profile',
   authDisplayNamePlaceholder: 'e.g. Alex Lin',
@@ -118,13 +106,8 @@ export const commonModalsEn: CommonModalsDict = {
   cshCopyAmt: 'Copy Exact {amount} USDT',
   cshGoPayBtn: 'Proceed to Payment Gateway',
   cshCheckBtn: 'I Have Paid · Verify Now',
-  ...(typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__
-    ? { cshSandboxBtn: 'Simulate Sandbox Callback' }
-    : {}),
+
   cshCheckErr: 'Check failed',
-  ...(typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__
-    ? { cshSandboxErr: 'Simulation failed' }
-    : {}),
 
   supDefaultLabel: 'Live Support',
   supDefaultNote: 'Online daily 09:00–23:30 · Fast after-sales resolution within warranty.',
@@ -176,21 +159,7 @@ export const commonModalsEn: CommonModalsDict = {
   ntcPopupBtn: 'Notice Popup',
   ntcAllBtn: 'All Notices',
   toastCloseAria: 'Dismiss notification',
-  ...(typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__
-    ? {
-        demoCashierBadge: 'SANDBOX CASHIER · DEMO',
-        demoCashierTitle: 'Scan QR to Confirm Demo Payment',
-        demoCashierHint:
-          'Running in local development/sandbox mode. Switch the demo QR channel below and confirm payment; enable Alipay F2F, Epay, Stripe, or USDT in Admin for live payments.',
-        demoCashierChannelAlipay: 'Alipay (Demo)',
-        demoCashierChannelWechat: 'WeChat Pay (Demo)',
-        demoCashierQrHint: 'Demo QR code (no real charge)',
-        demoCashierEmailLabel: 'Delivery Email',
-        demoCashierCancelBtn: 'Cancel',
-        demoCashierConfirmBtn: 'I Have Scanned · Confirm Payment',
-        demoCashierPayingBtn: 'Confirming payment & issuing...',
-      }
-    : {}),
+
   hdrMyOrders: 'My Orders',
   ntcDownlineBadge: 'Partner Notice',
   valRequired: 'Please fill out this field.',

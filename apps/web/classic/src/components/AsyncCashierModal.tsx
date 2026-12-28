@@ -1,15 +1,5 @@
 import { useMutation } from '@tanstack/react-query';
-import {
-  Check,
-  CheckCircle2,
-  Clock,
-  Copy,
-  ExternalLink,
-  Loader2,
-  RefreshCw,
-  ShieldCheck,
-  X,
-} from 'lucide-react';
+import { Check, CheckCircle2, Clock, Copy, ExternalLink, Loader2, RefreshCw, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { chainProof } from '../api/recharge.api';
 import { fmt, useI18n } from '../i18n';
@@ -21,7 +11,7 @@ import {
   isSafeNavigateUrl,
   openDialogModal,
 } from '../lib/uiHelpers';
-import { useCheckPaymentIntentMutation, useSimulateSandboxPayMutation } from '../queries/orders.queries';
+import { useCheckPaymentIntentMutation } from '../queries/orders.queries';
 import {
   hasTerminalOrderFailure,
   isOrderAwaitingDelivery,
@@ -89,7 +79,7 @@ export function resolveMatchedCashierQueryData<
 }
 
 /**
- * 统一异步支付收银台弹窗（支持 易支付 / Stripe / USDT TRC20 扫码、跳转、自动轮询与沙盒联调模拟）
+ * 统一异步支付收银台弹窗（支持 易支付 / Stripe / USDT TRC20 扫码、跳转、自动轮询）
  */
 export function AsyncCashierModal({ intent, onClose, onTerminalClose, onPaid }: AsyncCashierModalProps) {
   const m = useCommonModalsI18n();
@@ -100,7 +90,6 @@ export function AsyncCashierModal({ intent, onClose, onTerminalClose, onPaid }: 
   const closingRef = useRef(false);
   const query = usePaymentIntentQuery(intent);
   const checkPaymentMutation = useCheckPaymentIntentMutation();
-  const simulateSandboxMutation = useSimulateSandboxPayMutation();
   const matchedQueryData = resolveMatchedCashierQueryData(intent, query.data);
   const { locale } = useI18n();
   const words = {
@@ -130,14 +119,11 @@ export function AsyncCashierModal({ intent, onClose, onTerminalClose, onPaid }: 
   const notifiedIntent = useRef<string | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copiedField, setCopiedField] = useState<string | null>(null);
-  const [activeAction, setActiveAction] = useState<'check' | 'simulate' | null>(null);
+  const [activeAction, setActiveAction] = useState<'check' | null>(null);
   const checkResetRef = useRef(checkPaymentMutation.reset);
   checkResetRef.current = checkPaymentMutation.reset;
-  const simulateResetRef = useRef(simulateSandboxMutation.reset);
-  simulateResetRef.current = simulateSandboxMutation.reset;
   const checking = checkPaymentMutation.isPending || activeAction === 'check';
-  const simulating = simulateSandboxMutation.isPending || activeAction === 'simulate';
-  const actionBusy = checking || simulating;
+  const actionBusy = checking;
   const shouldRetireRef = useRef(false);
   shouldRetireRef.current = shouldRetireCheckoutProofOnCashierClose(liveIntent, matchedQueryData?.order);
 
@@ -184,7 +170,6 @@ export function AsyncCashierModal({ intent, onClose, onTerminalClose, onPaid }: 
     closingRef.current = false;
     setActiveAction(null);
     checkResetRef.current();
-    simulateResetRef.current();
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
@@ -230,7 +215,6 @@ export function AsyncCashierModal({ intent, onClose, onTerminalClose, onPaid }: 
     actionBusyRef.current = false;
     setActiveAction(null);
     checkResetRef.current();
-    simulateResetRef.current();
     const closeIntentNo = latestIntentNoRef.current;
     const closeSeq = actionSeqRef.current;
     const retireOnClose = shouldRetireRef.current;
@@ -313,30 +297,6 @@ export function AsyncCashierModal({ intent, onClose, onTerminalClose, onPaid }: 
       }
     }
   };
-
-  const handleSimulatePay = __ACCTHUB_SANDBOX__
-    ? async () => {
-        if (actionBusyRef.current || closingRef.current) return;
-        const targetIntentNo = liveIntent.intent_no;
-        const reqSeq = ++actionSeqRef.current;
-        actionBusyRef.current = true;
-        setActiveAction('simulate');
-        toast.clearErrors();
-        try {
-          await simulateSandboxMutation.mutateAsync(targetIntentNo);
-          if (latestIntentNoRef.current !== targetIntentNo || actionSeqRef.current !== reqSeq) return;
-          await query.refetch({ throwOnError: true });
-        } catch (e) {
-          if (latestIntentNoRef.current !== targetIntentNo || actionSeqRef.current !== reqSeq) return;
-          toast.error(e instanceof Error ? e.message : (m.cshSandboxErr ?? ''), { alertRole: false });
-        } finally {
-          if (actionSeqRef.current === reqSeq) {
-            actionBusyRef.current = false;
-            setActiveAction(null);
-          }
-        }
-      }
-    : undefined;
 
   return (
     <dialog
@@ -593,23 +553,6 @@ export function AsyncCashierModal({ intent, onClose, onTerminalClose, onPaid }: 
                 )}
                 {m.cshCheckBtn}
               </button>
-
-              {__ACCTHUB_SANDBOX__ && liveIntent.sandbox_simulated && handleSimulatePay && (
-                <button
-                  type="button"
-                  disabled={actionBusy}
-                  onClick={() => void handleSimulatePay()}
-                  className="flex-1 py-2 rounded-xl text-xs font-medium cursor-pointer inline-flex items-center justify-center gap-1.5"
-                  style={{ backgroundColor: 'var(--success)', color: '#FAF9F5' }}
-                >
-                  {simulating ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                  )}
-                  {m.cshSandboxBtn}
-                </button>
-              )}
             </div>
           </div>
         )}

@@ -329,9 +329,7 @@ export function useCheckoutPricingPreview(params: {
 
   const selectedPaymentObj = availablePayments.find((p) => p.id === paymentMethod) ?? null;
   const paymentFeeRatePct =
-    paymentMethod === 'balance' || (__ACCTHUB_SANDBOX__ && paymentMethod === 'demo_instant')
-      ? 0
-      : Number(selectedPaymentObj?.fee_rate_pct || 0);
+    paymentMethod === 'balance' || false ? 0 : Number(selectedPaymentObj?.fee_rate_pct || 0);
   const paymentFeeAmount = computePaymentFee(totalAmount, paymentFeeRatePct);
   const payableWithFee = roundCurrency(totalAmount + paymentFeeAmount);
   const balanceInsufficient =

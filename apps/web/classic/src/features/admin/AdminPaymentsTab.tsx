@@ -261,7 +261,6 @@ function getPaymentFieldLabel(key: string, ac: ReturnType<typeof useAdminCoreI18
     cdk_purchase_url: ac.payFieldCdkPurchaseUrl,
     cdk_purchase_label: ac.payFieldCdkPurchaseLabel,
     mode: ac.payFieldMode,
-    channels: ac.payFieldChannels,
     api_url: ac.payFieldApiUrl,
     pid: ac.payFieldPid,
     pay_type: ac.payFieldPayType,

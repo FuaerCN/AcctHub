@@ -62,20 +62,3 @@ export function useCheckPaymentIntentMutation() {
     },
   });
 }
-
-export function useSimulateSandboxPayMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (intentNo: string) => {
-      if (!ordersApi.simulateSandboxPay) {
-        return Promise.reject(new Error('UNAVAILABLE'));
-      }
-      return ordersApi.simulateSandboxPay(intentNo);
-    },
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['payment'] });
-      void qc.invalidateQueries({ queryKey: ['account'] });
-      void invalidateOuterStorefrontQueries({ me: true, catalog: true, bootstrap: false });
-    },
-  });
-}

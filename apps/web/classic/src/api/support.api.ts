@@ -218,12 +218,7 @@ export const supportApi = {
   async adminDetail(id: number) {
     const data = await get(id);
     const order = data.ticket.order_info;
-    if (
-      !__ACCTHUB_SANDBOX__ &&
-      order &&
-      data.ticket.category === 'after_sale' &&
-      order.status === 'delivered'
-    ) {
+    if (order && data.ticket.category === 'after_sale' && order.status === 'delivered') {
       const { info, mailStatus } = await api(
         z.object({
           mailStatus: z.string().nullable(),

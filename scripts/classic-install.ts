@@ -74,6 +74,18 @@ try {
       .click();
     await expect(page.locator('dialog[open]')).toBeVisible();
     await expect(page.locator('#demo-member,#demo-admin,#demo-agent,.demo-banner')).toHaveCount(0);
+    for (const width of [1440, 1280, 1024, 768, 640, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      const fits = await page.evaluate(() => {
+        const root = document.documentElement;
+        const nav = document.querySelector('.classic-mast > nav');
+        return (
+          root.scrollWidth <= root.clientWidth + 1 &&
+          (!nav?.clientWidth || nav.scrollWidth <= nav.clientWidth + 1)
+        );
+      });
+      assert.ok(fits, `登录界面溢出 ${width}px`);
+    }
     assert.deepEqual(errors, []);
     console.log('正式版空库安装、管理员工作台、重复初始化拒绝、品牌和登录入口验证通过');
   } finally {

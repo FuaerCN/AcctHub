@@ -7,7 +7,7 @@ import { discountDisplay } from '../../../shared/domain/money';
 import { fmt } from '../../i18n';
 import { useAgentI18n } from '../../i18n/namespaces/agent';
 import { toast } from '../../lib/toast';
-import { useAgentRechargeMutation, useCheckAgentSlugMutation } from '../../queries/agent.queries';
+import { useAgentRechargeMutation } from '../../queries/agent.queries';
 import type { AgentInfo, AgentTierInfo, PaymentIntentInfo, PaymentMethod, UserProfile } from '../../types';
 import type { TierPayConfirmPayload } from './AgentTierPayModal';
 
@@ -50,7 +50,6 @@ export function useAgentTierPay(opts: {
   } = opts;
   const ag = useAgentI18n();
   const rechargeMutation = useAgentRechargeMutation();
-  const checkSlugMutation = useCheckAgentSlugMutation();
   const recharging = rechargeMutation.isPending;
   const mountedRef = useRef(true);
   const confirmBusyRef = useRef(false);
@@ -170,7 +169,6 @@ export function useAgentTierPay(opts: {
             neutralBaseDomain={neutralBaseDomain}
             paymentMethods={paymentMethods}
             submitting={recharging}
-            onCheckSlug={(slug) => checkSlugMutation.mutateAsync(slug)}
             onClose={() => setPayModalTier(null)}
             onConfirmPay={(payload) => void handleConfirmTierPay(payload)}
           />

@@ -48,8 +48,6 @@ export const storefrontEn: StorefrontDict = {
   queryPasswordPlaceholder: 'Optional · Used only for online order lookup',
   paymentMethodTitle: 'Payment Method',
   loginToUse: 'Sign in to use',
-  demoInstantDesc:
-    typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__ ? 'Instant Demo Pay' : '',
   extGatewayDesc: 'Active Gateway',
   couponLabel: 'Coupon / Promo Code (Optional)',
   couponPlaceholder: 'e.g. WELCOME10',
@@ -149,8 +147,6 @@ export const storefrontEn: StorefrontDict = {
   bulkUpsellUnit: '/pc',
   bulkUpsellSuffix: ' tier pricing',
   usePromoCheckbox: 'Apply referral credit (Available {avail})',
-  payDemoInstantName: 'Express Online Cashier',
-  payDemoInstantDesc: 'Instant Demo Pay',
   payBalanceName: 'Wallet Balance',
   payBalanceDesc: 'Instant Settlement',
   errCouponInvalid: 'Coupon unavailable',

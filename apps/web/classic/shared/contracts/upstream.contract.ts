@@ -5,7 +5,6 @@ import {
   UPSTREAM_ADAPTER_TYPES,
   UPSTREAM_AUTH_MODES,
   UPSTREAM_OUT_OF_STOCK_ACTIONS,
-  UPSTREAM_SANDBOX_MODES,
 } from '../constants/enums';
 
 export const UPSTREAM_SOURCE_STATUSES = ['active', 'paused'] as const;
@@ -38,7 +37,6 @@ const upstreamSourceFields = z.object({
   sync_interval_minutes: z.number().int().min(1).max(1440).optional(),
   auto_sync_enabled: z.union([z.boolean(), z.number().int().min(0).max(1)]).optional(),
   low_balance_threshold: z.number().nonnegative().optional(),
-  sandbox_mode: z.enum(UPSTREAM_SANDBOX_MODES).optional(),
   status: z.enum(UPSTREAM_SOURCE_STATUSES).optional(),
   cached_balance: z.number().nonnegative().nullable().optional(),
 });
@@ -114,7 +112,7 @@ export interface UpstreamResponseMapping {
 
 export interface UpstreamSourceInput {
   name: string;
-  adapter_type: 'mock_sandbox' | 'accthub_v1' | 'acgfaka' | 'dujiaoka_like' | 'generic_json' | string;
+  adapter_type: 'accthub_v1' | 'acgfaka' | 'dujiaoka_like' | 'generic_json' | string;
   auth_mode?: 'header_bearer' | 'query_key' | 'acgfaka_sign' | 'hmac_sha256' | 'custom_body' | string;
   app_id?: string;
   base_url: string;
@@ -139,6 +137,5 @@ export interface UpstreamSourceInput {
   sync_interval_minutes: number;
   auto_sync_enabled: boolean;
   low_balance_threshold?: number;
-  sandbox_mode?: 'normal' | 'always_fail' | 'always_async' | 'always_timeout' | string;
   status?: UpstreamSourceStatus;
 }

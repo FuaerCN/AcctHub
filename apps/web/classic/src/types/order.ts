@@ -69,7 +69,6 @@ export interface PaymentIntentInfo {
   fulfill_status?: 'pending' | 'processing' | 'done' | 'failed' | 'none';
   expires_at: string;
   paid_at?: string | null;
-  sandbox_simulated?: boolean;
   view_token?: string;
 }
 

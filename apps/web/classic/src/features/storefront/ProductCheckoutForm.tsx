@@ -3,7 +3,7 @@
  */
 
 import { Minus, Plus } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { PublicGroupBuySessionDto } from '../../../shared/contracts/commerce.contract';
 import { resolveLocalizedField } from '../../../shared/domain/i18n';
 import { discountDisplay, formatYuanPrice } from '../../../shared/domain/money';
@@ -37,9 +37,6 @@ const LazyCardSelectionPicker = lazy(() =>
 const LazyTurnstileWidget = lazy(() =>
   import('../../components/TurnstileWidget').then((m) => ({ default: m.TurnstileWidget }))
 );
-const LazyDemoCashierModal = __ACCTHUB_SANDBOX__
-  ? lazy(() => import('../../components/DemoCashierModal').then((m) => ({ default: m.DemoCashierModal })))
-  : null;
 
 interface ProductCheckoutFormProps {
   product: Product;
@@ -88,7 +85,6 @@ export function ProductCheckoutForm({
     onDelivered,
     onRequirePayment,
   });
-  const [demoCashierOpen, setDemoCashierOpen] = useState(false);
   const productRequiresLogin = !user && (Boolean(product.require_login) || c.groupBuyMode !== 'regular');
   const guestRequiresLogin = !user && (bootstrap?.mail_delivery_enabled === false || productRequiresLogin);
 
@@ -172,16 +168,7 @@ export function ProductCheckoutForm({
       onOpenAuth();
       return;
     }
-    if (
-      __ACCTHUB_SANDBOX__ &&
-      c.paymentMethod === 'demo_instant' &&
-      c.totalAmount > 0 &&
-      c.activeSpecStock >= c.quantity
-    ) {
-      e.preventDefault();
-      setDemoCashierOpen(true);
-      return;
-    }
+
     void c.handleCheckout(e);
   };
 
@@ -508,28 +495,6 @@ export function ProductCheckoutForm({
           </Suspense>
         )}
       </form>
-      {LazyDemoCashierModal && demoCashierOpen && (
-        <Suspense fallback={null}>
-          <LazyDemoCashierModal
-            open={demoCashierOpen}
-            amount={c.totalAmount}
-            productTitle={product.title}
-            specName={c.activeSpec?.name || ''}
-            quantity={c.quantity}
-            contactEmail={c.contactEmail}
-            submitting={c.submitting}
-            onCancel={() => {
-              if (!c.submitting) setDemoCashierOpen(false);
-            }}
-            onConfirmPay={() => {
-              if (c.submitting) return;
-              void c.handleCheckout().then((outcome) => {
-                if (outcome !== 'busy') setDemoCashierOpen(false);
-              });
-            }}
-          />
-        </Suspense>
-      )}
     </aside>
   );
 }

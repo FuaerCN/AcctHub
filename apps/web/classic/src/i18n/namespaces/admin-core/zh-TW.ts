@@ -186,7 +186,6 @@ export const adminCoreZhTW: AdminCoreDict = {
   payActionEnable: '啟用通道',
   payFieldMinTopup: '最低儲值金額 (CNY)',
   payFieldMode: '執行模式',
-  payFieldChannels: '示範收銀渠道清單',
   payFieldApiUrl: '易支付閘道網址',
   payFieldPid: '商戶 ID (PID)',
   payFieldPayType: '預設支付方式代碼 (alipay/wxpay)',

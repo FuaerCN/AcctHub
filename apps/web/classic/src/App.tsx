@@ -25,8 +25,6 @@ import {
   TwoFactorPage,
   WelcomePopupModal,
 } from './AppLazyViews';
-import { getAuthToken } from './api/http';
-import { previewBanner } from './api/platform';
 import { PrivateSession } from './app/PrivateSession';
 import { TenantProvider } from './app/TenantContext';
 import { useAppSession } from './app/use-app-session';
@@ -44,7 +42,6 @@ import { useBootstrapQuery } from './queries/storefront.queries';
 import type { Announcement } from './types';
 
 function AppShell() {
-  const Banner = __ACCTHUB_SANDBOX__ ? previewBanner() : undefined;
   const { locale, messages: t } = useI18n();
   const m = useCommonModalsI18n();
   const navigate = useNavigate();
@@ -228,16 +225,6 @@ function AppShell() {
               <RouteLoadingFallback />
             ) : (
               <PrivateSession key={privateScope} scope={privateScope} client={privateClient}>
-                {Banner && user && (
-                  <Banner
-                    lang={locale}
-                    session={getAuthToken() ?? ''}
-                    exit={() => {
-                      actions.clearSession();
-                      navigate('/');
-                    }}
-                  />
-                )}
                 <Routes>
                   <Route
                     path="/"

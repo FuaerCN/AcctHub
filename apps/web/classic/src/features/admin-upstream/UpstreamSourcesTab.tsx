@@ -2,19 +2,7 @@
  * 上游货源池卡片网格、余额监控与契约测试预览视图
  */
 
-import {
-  Check,
-  CheckCircle2,
-  Clock,
-  Copy,
-  Loader2,
-  Pencil,
-  Play,
-  RefreshCw,
-  Trash2,
-  Wallet,
-  X,
-} from 'lucide-react';
+import { CheckCircle2, Clock, Loader2, Pencil, Play, RefreshCw, Trash2, Wallet, X } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { UpstreamNormalizedPreview, UpstreamSourceRecord } from '../../api/upstream.api';
 import { openConfirm } from '../../components/ConfirmDialog';
@@ -49,24 +37,16 @@ export const UpstreamSourcesTab = memo(function UpstreamSourcesTab({
   const deleteSourceMutation = useDeleteUpstreamSourceMutation();
   const adapterShortMap = useMemo<Record<string, string>>(
     () => ({
-      ...(__ACCTHUB_SANDBOX__ ? { mock_sandbox: au.adapterMockShort } : {}),
       acgfaka: au.adapterAcgShort,
       dujiaoka_like: au.adapterDujiaokaShort,
       accthub_v1: au.adapterAccthubShort,
       generic_json: au.adapterGenericShort,
     }),
-    [
-      au.adapterAccthubShort,
-      au.adapterAcgShort,
-      au.adapterDujiaokaShort,
-      au.adapterGenericShort,
-      au.adapterMockShort,
-    ]
+    [au.adapterAccthubShort, au.adapterAcgShort, au.adapterDujiaokaShort, au.adapterGenericShort]
   );
   const [testingId, setTestingId] = useState<number | null>(null);
   const [checkingBalId, setCheckingBalId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
-  const [copiedWebhookId, setCopiedWebhookId] = useState<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const [testPreview, setTestPreview] = useState<{
     sourceName: string;
@@ -80,8 +60,6 @@ export const UpstreamSourcesTab = memo(function UpstreamSourcesTab({
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     };
   }, []);
-
-  const webhookBaseOrigin = typeof window !== 'undefined' ? window.location.origin : '';
 
   const handleTestSource = async (src: UpstreamSourceRecord) => {
     setTestingId(src.id);
@@ -138,7 +116,6 @@ export const UpstreamSourcesTab = memo(function UpstreamSourcesTab({
             src.cached_balance !== undefined &&
             src.low_balance_threshold > 0 &&
             src.cached_balance < src.low_balance_threshold;
-          const webhookUrl = `${webhookBaseOrigin}/api/webhooks/upstream/${src.id}`;
 
           return (
             <div
@@ -173,8 +150,7 @@ export const UpstreamSourcesTab = memo(function UpstreamSourcesTab({
                     className="text-[11px] font-mono-num mt-1 truncate"
                     style={{ color: 'var(--ink-muted)' }}
                   >
-                    {adapterShort} ({src.auth_mode || 'header_bearer'}) ·{' '}
-                    {src.base_url || (__ACCTHUB_SANDBOX__ ? 'sandbox://builtin' : '—')}
+                    {adapterShort} ({src.auth_mode || 'header_bearer'}) · {src.base_url || '—'}
                   </div>
                 </div>
 
@@ -296,42 +272,6 @@ export const UpstreamSourcesTab = memo(function UpstreamSourcesTab({
                     ? fmt(au.syncCron, { mins: src.sync_interval_minutes })
                     : au.syncManual}
                 </span>
-                {__ACCTHUB_SANDBOX__ &&
-                  src.adapter_type === 'mock_sandbox' &&
-                  src.sandbox_mode !== 'normal' && (
-                    <span
-                      className="px-2 py-0.5 rounded-md font-mono-num"
-                      style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}
-                    >
-                      {fmt(au.sandboxModeTag, { mode: src.sandbox_mode })}
-                    </span>
-                  )}
-                {__ACCTHUB_SANDBOX__ && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(webhookUrl);
-                        setCopiedWebhookId(src.id);
-                        showToast(au.webhookCopiedToast);
-                        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-                        copyTimerRef.current = window.setTimeout(() => setCopiedWebhookId(null), 1500);
-                      } catch (err) {
-                        showToast(err instanceof Error ? err.message : au.opFailedFallback);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md cursor-pointer"
-                    style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--ink-secondary)' }}
-                    title={webhookUrl}
-                  >
-                    {copiedWebhookId === src.id ? (
-                      <Check className="w-3 h-3" style={{ color: 'var(--success)' }} />
-                    ) : (
-                      <Copy className="w-3 h-3" />
-                    )}
-                    {au.copyWebhookBtn}
-                  </button>
-                )}
               </div>
 
               <div

@@ -107,23 +107,12 @@ export function setAuthToken(token: string | null): void {
   if (getAuthToken() !== previous) announceAuthChange();
 }
 
-type ReadModel = (path: string, token: string, signal?: AbortSignal) => Promise<unknown>;
-let readModel: ReadModel | undefined;
-export function installReadModel(read: ReadModel) {
-  readModel = read;
-}
 /** 发起强类型 JSON API 请求 */
 export async function apiRequest<T>(
   path: string,
   init: RequestInit = {},
   _opts?: { admin?: boolean }
 ): Promise<T> {
-  const current = getAuthToken();
-  if (readModel && (!init.method || init.method === 'GET')) {
-    const result = await readModel(path, current ?? '', init.signal ?? undefined);
-    if (getAuthToken() !== current) throw new ApiRequestError('STALE', 409);
-    if (result !== undefined) return result as T;
-  }
   const headers = new Headers(init.headers || {});
   if (!headers.has('Content-Type') && init.body) {
     headers.set('Content-Type', 'application/json');

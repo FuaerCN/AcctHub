@@ -136,8 +136,7 @@ export const ordersApi = {
         },
         payload.payment_method
       );
-      if (__ACCTHUB_SANDBOX__ && payload.payment_method === 'demo_instant')
-        await ordersApi.simulateSandboxPay?.(pending.payment_intent.intent_no);
+
       return pending;
     }
     const result = await api(order, session(), '/orders', {
@@ -191,14 +190,4 @@ export const ordersApi = {
     const { intent } = await inspectPayment(session(), intentNo, receiptId);
     return { ok: true, status: intent.status, paid_at: intent.paid_at ?? null };
   },
-
-  ...(__ACCTHUB_SANDBOX__
-    ? {
-        simulateSandboxPay: (intentNo: string) =>
-          api(z.object({ ok: z.literal(true) }), session(), `/demo/pay/${z.uuid().parse(intentNo)}`, {
-            method: 'POST',
-            body: '{}',
-          }),
-      }
-    : {}),
 };

@@ -13,17 +13,8 @@ import { supportApi } from './support.api';
 
 import { z } from 'zod';
 import { api } from '../../../shop';
-import type { AgentWithdrawalListDto } from '../../shared/contracts/agent.contract';
-import type {
-  AgentInfo,
-  AgentTierInfo,
-  Announcement,
-  PaymentIntentInfo,
-  SupportTicketRecord,
-  TicketMessageRecord,
-} from '../types';
+import type { AgentInfo, AgentTierInfo, PaymentIntentInfo } from '../types';
 import { getTiers, me, post, upgrade, type Workbench, withdraw, withdrawals } from './branch';
-import { apiRequest } from './http';
 import { session } from './orders.api';
 
 export interface AgentPricingSpecRow {
@@ -59,14 +50,9 @@ export interface AgentPricingProductRow {
 export type AgentMeResponse = Workbench;
 
 export const agentApi = {
-  getTiers: () =>
-    !__ACCTHUB_SANDBOX__
-      ? getTiers()
-      : apiRequest<{ owner_agent_id: number; site_brand: string | null; tiers: AgentTierInfo[] }>(
-          '/api/agent/tiers'
-        ),
+  getTiers: () => getTiers(),
 
-  getMe: () => (!__ACCTHUB_SANDBOX__ ? me() : apiRequest<AgentMeResponse>('/api/agent/me')),
+  getMe: () => me(),
 
   recharge: async (payload: {
     target_tier_id?: number;
@@ -85,36 +71,15 @@ export const agentApi = {
     requires_payment?: boolean;
     payment_intent?: PaymentIntentInfo;
   }> =>
-    !__ACCTHUB_SANDBOX__
-      ? upgrade(payload).then((result) => ({
-          ...result,
-          auto_created_agent: payload.target_tier_id === 1,
-          requires_payment: false,
-          payment_intent: undefined,
-          unlocked_tier: undefined,
-        }))
-      : apiRequest<{
-          ok: boolean;
-          added?: number;
-          balance?: number;
-          total_recharged?: number;
-          unlocked_tier?: AgentTierInfo | null;
-          auto_created_agent?: boolean;
-          agent?: AgentInfo | null;
-          requires_payment?: boolean;
-          payment_intent?: PaymentIntentInfo;
-        }>('/api/agent/recharge', { method: 'POST', body: JSON.stringify(payload) }),
+    upgrade(payload).then((result) => ({
+      ...result,
+      auto_created_agent: payload.target_tier_id === 1,
+      requires_payment: false,
+      payment_intent: undefined,
+      unlocked_tier: undefined,
+    })),
 
-  checkSlug: async (slug: string) =>
-    !__ACCTHUB_SANDBOX__
-      ? settings.availability(slug)
-      : apiRequest<{
-          available: boolean;
-          unchanged?: boolean;
-          normalized: string;
-          reason: string;
-          suggestions: string[];
-        }>(`/api/agent/check-slug?slug=${encodeURIComponent(slug)}`),
+  checkSlug: async (slug: string) => settings.availability(slug),
 
   updateBrand: async (payload: {
     slug?: string;
@@ -133,40 +98,14 @@ export const agentApi = {
     seo_title?: string;
     seo_description?: string;
     footer_text?: string;
-  }) =>
-    !__ACCTHUB_SANDBOX__
-      ? settings.brand(payload)
-      : apiRequest<{ ok: boolean; agent: AgentInfo; domain_message?: string }>('/api/agent/brand', {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        }),
+  }) => settings.brand(payload),
 
-  getNotices: async () =>
-    !__ACCTHUB_SANDBOX__
-      ? notices()
-      : apiRequest<{
-          settings: Record<string, string>;
-          announcements: Announcement[];
-          upstream_notices: Announcement[];
-          upstream_popup: {
-            enabled: boolean;
-            title: string;
-            content: string;
-            frequency: string;
-            version: string;
-            source_name: string;
-          };
-        }>('/api/agent/notices'),
+  getNotices: async () => notices(),
 
   updateNoticeSettings: async (payload: Record<string, string>) =>
-    !__ACCTHUB_SANDBOX__
-      ? payload.downline_popup_version && Object.keys(payload).every((k) => k.startsWith('downline_popup_'))
-        ? publishPopup(branchSession(), payload)
-        : save(payload).then(() => ({ ok: true }))
-      : apiRequest<{ ok: boolean }>('/api/agent/notices/settings', {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        }),
+    payload.downline_popup_version && Object.keys(payload).every((k) => k.startsWith('downline_popup_'))
+      ? publishPopup(branchSession(), payload)
+      : save(payload).then(() => ({ ok: true })),
 
   deleteDownlinePopupHistory: (historyId: string) => publishPopup(branchSession(), {}, historyId),
   createAnnouncement: async (payload: {
@@ -175,13 +114,7 @@ export const agentApi = {
     level: string;
     audience?: 'storefront' | 'direct_downlines';
     is_pinned: boolean;
-  }) =>
-    !__ACCTHUB_SANDBOX__
-      ? publish('notice', payload, undefined, false, branchSession())
-      : apiRequest<{ id: number; ok: boolean }>('/api/agent/announcements', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        }),
+  }) => publish('notice', payload, undefined, false, branchSession()),
 
   updateAnnouncement: async (
     id: number,
@@ -192,18 +125,9 @@ export const agentApi = {
       audience?: 'storefront' | 'direct_downlines';
       is_pinned?: boolean;
     }
-  ) =>
-    !__ACCTHUB_SANDBOX__
-      ? publish('notice', payload, id, false, branchSession())
-      : apiRequest<{ ok: boolean }>(`/api/agent/announcements/${id}`, {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        }),
+  ) => publish('notice', payload, id, false, branchSession()),
 
-  deleteAnnouncement: async (id: number) =>
-    !__ACCTHUB_SANDBOX__
-      ? publish('notice', {}, id, true, branchSession())
-      : apiRequest<{ ok: boolean }>(`/api/agent/announcements/${id}`, { method: 'DELETE' }),
+  deleteAnnouncement: async (id: number) => publish('notice', {}, id, true, branchSession()),
 
   ...mailApi(branchSession),
   rotateKey: async () => {
@@ -222,26 +146,13 @@ export const agentApi = {
     return { api_key: result.key };
   },
 
-  getPricing: async () =>
-    !__ACCTHUB_SANDBOX__
-      ? products.pricing()
-      : apiRequest<{
-          tier_name: string;
-          discount_rate: number;
-          default_markup_percent: number;
-          items: AgentPricingProductRow[];
-        }>('/api/agent/pricing'),
+  getPricing: async () => products.pricing(),
 
   setCustomPrice: async (payload: { product_id: number; spec_id: string; custom_price: number | null }) =>
-    !__ACCTHUB_SANDBOX__
-      ? products.batch(
-          { mode: payload.custom_price === null ? 'reset_all' : 'markup_main_pct', targets: [payload] },
-          payload.custom_price ?? undefined
-        )
-      : apiRequest<{ ok: boolean; custom_price?: number; cleared?: boolean }>('/api/agent/pricing', {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        }),
+    products.batch(
+      { mode: payload.custom_price === null ? 'reset_all' : 'markup_main_pct', targets: [payload] },
+      payload.custom_price ?? undefined
+    ),
 
   batchSetPricing: async (payload: {
     mode: 'markup_cost_pct' | 'markup_main_pct' | 'markup_cost_fixed' | 'reset_all';
@@ -249,13 +160,7 @@ export const agentApi = {
     rounding?: 'none' | 'integer' | 'point9';
     scope?: 'all';
     targets?: Array<{ product_id: number; spec_id: string }>;
-  }) =>
-    !__ACCTHUB_SANDBOX__
-      ? products.batch(payload)
-      : apiRequest<{ ok: boolean; updated_count: number; cleared?: boolean }>('/api/agent/pricing/batch', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        }),
+  }) => products.batch(payload),
 
   updateProductOverride: async (
     productId: number,
@@ -266,18 +171,9 @@ export const agentApi = {
       custom_detail_markdown?: string | null;
       custom_risk_notice?: string | null;
     }
-  ) =>
-    !__ACCTHUB_SANDBOX__
-      ? products.override(productId, payload)
-      : apiRequest<{ ok: boolean; is_listed: boolean }>(`/api/agent/products/${productId}/override`, {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        }),
+  ) => products.override(productId, payload),
 
-  resetProductOverride: async (productId: number) =>
-    !__ACCTHUB_SANDBOX__
-      ? products.override(productId)
-      : apiRequest<{ ok: boolean }>(`/api/agent/products/${productId}/override`, { method: 'DELETE' }),
+  resetProductOverride: async (productId: number) => products.override(productId),
 
   createDownlineTier: async (payload: {
     code?: string;
@@ -287,13 +183,7 @@ export const agentApi = {
     discount_rate: number;
     badge_color?: string;
     perks?: string[];
-  }) =>
-    !__ACCTHUB_SANDBOX__
-      ? settings.saveTier(payload)
-      : apiRequest<{ ok: boolean; id: number }>('/api/agent/my-tiers', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        }),
+  }) => settings.saveTier(payload),
 
   updateDownlineTier: async (
     id: number,
@@ -305,26 +195,16 @@ export const agentApi = {
       badge_color?: string;
       perks?: string[];
     }
-  ) =>
-    !__ACCTHUB_SANDBOX__
-      ? settings.saveTier(payload, id)
-      : apiRequest<{ ok: boolean }>(`/api/agent/my-tiers/${id}`, {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        }),
+  ) => settings.saveTier(payload, id),
 
-  deleteDownlineTier: async (id: number) =>
-    !__ACCTHUB_SANDBOX__
-      ? settings.saveTier({}, id, true)
-      : apiRequest<{ ok: boolean }>(`/api/agent/my-tiers/${id}`, { method: 'DELETE' }),
+  deleteDownlineTier: async (id: number) => settings.saveTier({}, id, true),
 
   updateDirectDownline: (
     downlineId: number,
     payload: { tier_id?: number; status?: 'active' | 'suspended' }
   ) => updateAgent(downlineId, payload),
 
-  listWithdrawals: () =>
-    !__ACCTHUB_SANDBOX__ ? withdrawals() : apiRequest<AgentWithdrawalListDto>('/api/agent/withdrawals'),
+  listWithdrawals: () => withdrawals(),
 
   createWithdrawal: (payload: {
     amount: number;
@@ -332,34 +212,15 @@ export const agentApi = {
     channel: 'alipay' | 'wechat' | 'usdt_trc20';
     account_info: string;
     account_name?: string;
-  }) =>
-    __ACCTHUB_SANDBOX__
-      ? apiRequest<{ ok: boolean; offset_amount?: number }>('/api/agent/withdrawals', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        })
-      : withdraw(payload.amount, payload.requestId).then((r) => ({ ...r, offset_amount: 0 })),
-  listTickets: async () =>
-    !__ACCTHUB_SANDBOX__
-      ? supportApi.list(1, true, branchSession())
-      : apiRequest<{ tickets: SupportTicketRecord[] }>('/api/agent/tickets'),
+  }) => withdraw(payload.amount, payload.requestId).then((r) => ({ ...r, offset_amount: 0 })),
+  listTickets: async () => supportApi.list(1, true, branchSession()),
 
-  getTicket: async (id: number) =>
-    !__ACCTHUB_SANDBOX__
-      ? supportApi.get(id, branchSession())
-      : apiRequest<{ ticket: SupportTicketRecord; messages: TicketMessageRecord[] }>(
-          `/api/agent/tickets/${id}`
-        ),
+  getTicket: async (id: number) => supportApi.get(id, branchSession()),
 
   replyTicket: async (id: number, content: string, mark_resolved = false, revision: number) =>
-    !__ACCTHUB_SANDBOX__
-      ? supportApi
-          .branchReply(id, revision, content, mark_resolved, branchSession())
-          .then((r) => ({ ...r, status: mark_resolved ? 'closed' : 'admin_replied' }))
-      : apiRequest<{ ok: boolean; status: string }>(`/api/agent/tickets/${id}/reply`, {
-          method: 'POST',
-          body: JSON.stringify({ content, mark_resolved }),
-        }),
+    supportApi
+      .branchReply(id, revision, content, mark_resolved, branchSession())
+      .then((r) => ({ ...r, status: mark_resolved ? 'closed' : 'admin_replied' })),
 
   escalateTicket: (id: number, note?: string) =>
     api(

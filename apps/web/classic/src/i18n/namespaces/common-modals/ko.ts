@@ -10,9 +10,8 @@ export const commonModalsKo: CommonModalsDict = {
   appDefaultFooter: '엣지 즉시 발급 · 투명한 보증 A/S · 화이트라벨 파트너 지원',
   appPage404Title: '404 · 페이지를 찾을 수 없습니다',
   appPage404Desc: '홈으로 돌아가 판매 중인 상품을 확인해 주세요.',
-  appDefaultPopupTitle: 'AcctHub 오신 것을 환영합니다 · 재입고 및 공지',
-  appDefaultPopupContent:
-    '<div class="acct-callout acct-callout-tip"><p><strong>금주 재입고:</strong> Claude Pro 공식 충전, ChatGPT Plus 전용 계정 및 멀티 모델 API 풀이 재입고되어 결제 즉시 자동 발급됩니다.</p></div><ul><li><strong>비회원 즉시 구매</strong>: 이메일만으로 간편 주문 가능하며, 로그인 후 지갑 잔액 결제도 지원합니다.</li><li><strong>오프라인 2FA 도구</strong>: 상단 "2FA 도구" 메뉴에서 기기 내 안전하게 인증 코드를 생성하세요.</li><li><strong>독립 파트너 스토어</strong>: 개설 즉시 나만의 브랜드 스토어와 B2B API를 운영할 수 있습니다.</li></ul>',
+  appDefaultPopupTitle: '스토어 공지',
+  appDefaultPopupContent: '구매 전에 상품 옵션과 배송 안내를 확인해 주세요.',
 
   hdrPreviewMode: '로컬 미리보기: {brand} (@{slug})',
   hdrTool2faShort: '2FA 도구',
@@ -38,18 +37,7 @@ export const commonModalsKo: CommonModalsDict = {
   authLoginSub: '로그인하여 지갑 잔액 결제, 발급 내역 및 파트너 스토어를 관리하세요',
   authRegisterSub: '계정은 사이트별로 독립적으로 관리됩니다',
   authCloseAria: '팝업 닫기',
-  ...(typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__
-    ? {
-        authRegisterTrialSub:
-          '계정은 사이트별로 독립적으로 관리됩니다. 샌드박스에서 신규 가입 시 ¥{amount}의 체험 잔액이 지급됩니다.',
-        authPreviewShortcuts: '미리보기 빠른 입력:',
-        authDemoShortcuts: '데모 계정 빠른 입력:',
-        authOwnerBtn: '점주 계정 (demo@accthub.dev)',
-        authMemberBtn: '일반 회원 (member@accthub.dev)',
-        authAgentBtn: '인증 파트너 (demo@accthub.dev)',
-        authAdminBtn: '최고 관리자 (admin@accthub.dev)',
-      }
-    : {}),
+
   authDisplayNameLabel: '표시 닉네임',
   authDisplayNameHint: '내비게이션 및 파트너 프로필에 표시됩니다',
   authDisplayNamePlaceholder: '예: 김민수',
@@ -119,13 +107,8 @@ export const commonModalsKo: CommonModalsDict = {
   cshCopyAmt: '정확한 금액 {amount} USDT 복사',
   cshGoPayBtn: '공식 결제 페이지로 이동',
   cshCheckBtn: '결제 완료 · 즉시 확인',
-  ...(typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__
-    ? { cshSandboxBtn: '샌드박스 결제 콜백 테스트' }
-    : {}),
+
   cshCheckErr: '결제 확인 실패',
-  ...(typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__
-    ? { cshSandboxErr: '시뮬레이션 실패' }
-    : {}),
 
   supDefaultLabel: '고객 지원',
   supDefaultNote: '매일 09:00–23:30 상담 운영 · 보증 기간 내 이상 시 신속 교체 처리.',
@@ -177,21 +160,7 @@ export const commonModalsKo: CommonModalsDict = {
   ntcPopupBtn: '공지 팝업',
   ntcAllBtn: '전체 공지',
   toastCloseAria: '알림 닫기',
-  ...(typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__
-    ? {
-        demoCashierBadge: 'SANDBOX CASHIER · 데모 결제창',
-        demoCashierTitle: 'QR 스캔 후 데모 결제 확인',
-        demoCashierHint:
-          '현재 로컬 개발/데모 환경입니다. 아래 데모 QR 채널을 전환한 뒤 결제를 확인하세요. 실제 운영 시 관리자에서 Alipay, Epay, Stripe 또는 USDT를 활성화해야 합니다.',
-        demoCashierChannelAlipay: 'Alipay (데모)',
-        demoCashierChannelWechat: 'WeChat Pay (데모)',
-        demoCashierQrHint: '데모용 QR 코드 (실제 청구 없음)',
-        demoCashierEmailLabel: '수신 이메일',
-        demoCashierCancelBtn: '결제 취소',
-        demoCashierConfirmBtn: '스캔 완료 · 결제 확인',
-        demoCashierPayingBtn: '결제 확인 및 발급 중...',
-      }
-    : {}),
+
   hdrMyOrders: '내 주문',
   ntcDownlineBadge: '파트너 공지',
   valRequired: '이 항목을 입력해 주세요.',

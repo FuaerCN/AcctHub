@@ -3,7 +3,6 @@ import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { authApi } from '../api/auth.api';
 import { ApiRequestError, getAuthScope, getAuthToken, setAuthToken } from '../api/http';
-import { enter } from '../api/platform';
 import { invitation } from '../app/invitation';
 import { SocialLoginButtons } from '../features/oauth/SocialLoginButtons';
 import { fmt } from '../i18n';
@@ -19,7 +18,6 @@ import {
   useResetPasswordMutation,
 } from '../queries/storefront.queries';
 import type { BootstrapPayload, UserProfile } from '../types';
-import { AuthDemoShortcuts } from './AuthDemoShortcuts';
 import { TurnstileWidget } from './TurnstileWidget';
 
 interface AuthModalProps {
@@ -241,34 +239,8 @@ export function AuthModal({ open, bootstrap, onClose, onSuccess }: AuthModalProp
     }
   };
 
-  const quickFillDemo = async (role: 'member' | 'agent' | 'admin') => {
-    if (submitBusyRef.current) return;
-    submitBusyRef.current = true;
-    setLoading(true);
-    setError('');
-    const scope = getAuthScope();
-    const seq = ++authSeqRef.current;
-    try {
-      const result = await enter({ role });
-      if (!mountedRef.current || seq !== authSeqRef.current || getAuthScope() !== scope) {
-        await authApi.logout(result.token);
-        return;
-      }
-      setAuthToken(result.token);
-      onSuccess(result.user);
-      handleClose();
-    } catch {
-      if (mountedRef.current) setError(m.authOpFailed);
-    } finally {
-      submitBusyRef.current = false;
-      if (mountedRef.current) setLoading(false);
-    }
-  };
   const brandName = bootstrap?.settings?.brand_name || 'AcctHub';
-  const welcomeCredit = __ACCTHUB_SANDBOX__ ? (bootstrap?.registration?.welcome_credit ?? 0) : 0;
-  const isSubAgentSite = Boolean(bootstrap?.tenant?.isSubAgent);
   const affiliateEnabled = bootstrap?.settings?.affiliate_enabled !== '0';
-  const isRealSubDomain = Boolean(isSubAgentSite && bootstrap?.tenant?.resolvedVia !== 'local_subdomain');
 
   return (
     <dialog
@@ -288,13 +260,7 @@ export function AuthModal({ open, bootstrap, onClose, onSuccess }: AuthModalProp
                   : fmt(m.authRegisterTitle, { brand: brandName })}
             </h2>
             <p className="text-xs mt-1" style={{ color: 'var(--ink-secondary)' }}>
-              {mode === 'forgot'
-                ? rf.authForgotSub
-                : mode === 'login'
-                  ? m.authLoginSub
-                  : __ACCTHUB_SANDBOX__ && welcomeCredit > 0
-                    ? fmt(m.authRegisterTrialSub ?? m.authRegisterSub, { amount: welcomeCredit })
-                    : m.authRegisterSub}
+              {mode === 'forgot' ? rf.authForgotSub : mode === 'login' ? m.authLoginSub : m.authRegisterSub}
             </p>
           </div>
           <button
@@ -308,16 +274,6 @@ export function AuthModal({ open, bootstrap, onClose, onSuccess }: AuthModalProp
             <X className="w-4 h-4" />
           </button>
         </div>
-
-        {/* 演示账号快捷填充：在真实白标分站域名下不展示 */}
-        {__ACCTHUB_SANDBOX__ && !isRealSubDomain && (
-          <AuthDemoShortcuts
-            isSubAgentSite={isSubAgentSite}
-            tenantSlug={bootstrap?.tenant?.slug}
-            dict={m}
-            onQuickFill={quickFillDemo}
-          />
-        )}
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           {mode === 'register' && (

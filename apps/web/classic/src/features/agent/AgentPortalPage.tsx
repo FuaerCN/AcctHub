@@ -115,9 +115,9 @@ export function AgentPortalPage({
   const meQuery = useAgentMeQuery(Boolean(user && !isSuperAdmin));
   const meData = meQuery.data;
   const directSubCount = meData?.direct_sub_count ?? 0;
-  const capabilities = __ACCTHUB_SANDBOX__ ? bootstrap?.tenant?.capabilities : meData?.capabilities;
+  const capabilities = meData?.capabilities;
   const [, refreshBranch] = useState(0);
-  const canManage = __ACCTHUB_SANDBOX__ || Boolean(currentBranch());
+  const canManage = Boolean(currentBranch());
   const agent = meQuery.data?.agent ?? null;
   const isOnOwnStoreDomain = Boolean(
     (bootstrap?.tenant?.isSubAgent && agent?.id && bootstrap.tenant.agentId === agent.id) ||
@@ -272,16 +272,15 @@ export function AgentPortalPage({
   };
   const myDiscountFloor = currentTier?.discount_rate ?? 0.9;
   const primaryHostname = bootstrap?.tenant?.primaryHostname;
-  const storefrontPublicUrl =
-    !__ACCTHUB_SANDBOX__ && meData?.branch
-      ? meData.branch.domains.length
-        ? `https://${meData.branch.domains[0]}`
-        : `${window.location.origin}/?shop=${meData.branch.slug}`
-      : primaryHostname
-        ? `https://${primaryHostname}`
-        : domainConfig.neutral_base_domain
-          ? `https://${agent.slug}.${domainConfig.neutral_base_domain}`
-          : window.location.origin;
+  const storefrontPublicUrl = meData?.branch
+    ? meData.branch.domains.length
+      ? `https://${meData.branch.domains[0]}`
+      : `${window.location.origin}/?shop=${meData.branch.slug}`
+    : primaryHostname
+      ? `https://${primaryHostname}`
+      : domainConfig.neutral_base_domain
+        ? `https://${agent.slug}.${domainConfig.neutral_base_domain}`
+        : window.location.origin;
   const upstreamPopup = noticesQuery.data?.upstream_popup ?? null;
   const currentNav = allNavItems.find((i) => i.id === activeTab) || allNavItems[0];
   const loadingFallback = (label: string) => (
@@ -375,9 +374,7 @@ export function AgentPortalPage({
             />
           </Suspense>
 
-          {!__ACCTHUB_SANDBOX__ && meData && (
-            <BranchAccess data={meData} changed={() => refreshBranch((n) => n + 1)} />
-          )}
+          {meData && <BranchAccess data={meData} changed={() => refreshBranch((n) => n + 1)} />}
           {activeTab === 'overview' && (
             <Suspense fallback={loadingFallback(ag.loadingProducts)}>
               <LazyAgentOverviewTab

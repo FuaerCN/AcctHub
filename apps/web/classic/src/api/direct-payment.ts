@@ -36,7 +36,7 @@ function method(name: string): Method {
   return z.enum(['TRC20', 'ERC20', 'BEP20']).parse(name.slice(5).toUpperCase());
 }
 export async function startCheckout(token: string, command: BuyCommand, name: string) {
-  const selected = channel.parse(__ACCTHUB_SANDBOX__ ? 'alipay' : name);
+  const selected = channel.parse(name);
   const [type, variant] = selected.split('_');
   const provider = source.parse(type);
   const network = method(selected);
@@ -55,13 +55,11 @@ export async function startCheckout(token: string, command: BuyCommand, name: st
     provider === 'usdt' ? network : variant
   );
   if (request.cents !== held.expectedCents) throw new Error('CONFLICT');
-  const receipt: import('./recharge.api').Receipt = __ACCTHUB_SANDBOX__
-    ? { id: request.requestId, method: network, cents: request.cents, state: 'pending' }
-    : await recharge({
-        ...request,
-        method: network,
-        channel: variant === 'wxpay' ? 'wxpay' : 'alipay',
-      });
+  const receipt: import('./recharge.api').Receipt = await recharge({
+    ...request,
+    method: network,
+    channel: variant === 'wxpay' ? 'wxpay' : 'alipay',
+  });
   const amount = Number(request.cents) / 100;
   const intent: PaymentIntentInfo = {
     intent_no: request.requestId,
@@ -79,7 +77,7 @@ export async function startCheckout(token: string, command: BuyCommand, name: st
     contract: receipt.chain?.contract,
     required: receipt.chain?.required,
     status: 'pending',
-    ...(__ACCTHUB_SANDBOX__ ? { sandbox_simulated: true } : { receiptId: receipt.id }),
+    ...{ receiptId: receipt.id },
   };
   const order: OrderRecord = {
     order_no: held.requestId,

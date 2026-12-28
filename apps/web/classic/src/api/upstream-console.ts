@@ -273,7 +273,6 @@ export async function directory(): Promise<Directory> {
         auto_republish_on_restock: 0,
         auto_sync_enabled: 0,
         sync_interval_minutes: 0,
-        sandbox_mode: '',
         last_sync_at: last?.at ?? null,
         last_sync_status: last ? (last.succeeded ? 'success' : 'failed') : null,
         last_sync_message: null,

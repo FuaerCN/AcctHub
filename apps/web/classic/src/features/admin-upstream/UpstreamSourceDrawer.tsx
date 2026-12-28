@@ -16,7 +16,6 @@ import {
   useSyncUpstreamSourceMutation,
   useUpdateUpstreamSourceMutation,
 } from '../../queries/upstream.queries';
-import { UpstreamDrawerConnectionTab } from './UpstreamDrawerConnectionTab';
 
 const loadProtocolTab = () =>
   import('./UpstreamDrawerProtocolTab').then((m) => ({ default: m.UpstreamDrawerProtocolTab }));
@@ -103,7 +102,6 @@ function buildDraftFromSource(src: UpstreamSourceRecord, fallbackCatId: number):
     sync_interval_minutes: src.sync_interval_minutes || 15,
     auto_sync_enabled: Boolean(src.auto_sync_enabled),
     low_balance_threshold: Number(src.low_balance_threshold ?? 100),
-    sandbox_mode: src.sandbox_mode || 'normal',
     status: src.status === 'active' ? 'active' : 'paused',
     body_template_text: src.order_template?.body_template
       ? JSON.stringify(src.order_template.body_template, null, 2)
@@ -204,10 +202,7 @@ export function UpstreamSourceDrawer({
       setDrawerError(d.errNoName);
       return;
     }
-    if (
-      (!__ACCTHUB_SANDBOX__ || sourceDraft.adapter_type !== 'mock_sandbox') &&
-      !sourceDraft.base_url.trim()
-    ) {
+    if (true && !sourceDraft.base_url.trim()) {
       setDrawerTab('connection');
       setDrawerError(d.errNoUrl);
       return;
@@ -272,7 +267,6 @@ export function UpstreamSourceDrawer({
       sync_interval_minutes: sourceDraft.sync_interval_minutes,
       auto_sync_enabled: sourceDraft.auto_sync_enabled,
       low_balance_threshold: sourceDraft.low_balance_threshold,
-      sandbox_mode: sourceDraft.sandbox_mode,
       status: sourceDraft.status,
     };
 
@@ -378,7 +372,7 @@ export function UpstreamSourceDrawer({
           style={{ borderColor: 'var(--border-color)', backgroundColor: 'var(--bg-canvas)' }}
         >
           {drawerTabs
-            .filter((t) => __ACCTHUB_SANDBOX__ || t.id === 'connection')
+            .filter((t) => t.id === 'connection')
             .map((t) => {
               const Icon = t.icon;
               const active = drawerTab === t.id;
@@ -419,7 +413,7 @@ export function UpstreamSourceDrawer({
             </div>
           )}
 
-          {!__ACCTHUB_SANDBOX__ && (
+          {
             <>
               <p className="text-xs">{note(11)}</p>
               {editingSourceId === 'new' && (
@@ -485,14 +479,8 @@ export function UpstreamSourceDrawer({
                 </select>
               </label>
             </>
-          )}
-          {__ACCTHUB_SANDBOX__ && drawerTab === 'connection' && (
-            <UpstreamDrawerConnectionTab
-              sourceDraft={sourceDraft}
-              setSourceDraft={setSourceDraft}
-              editingSourceMeta={editingSourceMeta}
-            />
-          )}
+          }
+
           {drawerTab !== 'connection' && (
             <Suspense
               fallback={
@@ -545,10 +533,7 @@ export function UpstreamSourceDrawer({
           </button>
           <button
             type="button"
-            disabled={
-              savingMode !== null ||
-              (!__ACCTHUB_SANDBOX__ && editingSourceId === 'new' && !sourceDraft.app_id)
-            }
+            disabled={savingMode !== null || (editingSourceId === 'new' && !sourceDraft.app_id)}
             onClick={() => void persistSource(false)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer"
             style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
@@ -558,10 +543,7 @@ export function UpstreamSourceDrawer({
           </button>
           <button
             type="button"
-            disabled={
-              savingMode !== null ||
-              (!__ACCTHUB_SANDBOX__ && editingSourceId === 'new' && !sourceDraft.app_id)
-            }
+            disabled={savingMode !== null || (editingSourceId === 'new' && !sourceDraft.app_id)}
             onClick={() => void persistSource(true)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
             style={{ backgroundColor: 'var(--accent)', color: '#FAF9F5' }}

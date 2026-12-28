@@ -12,7 +12,7 @@ import { getAuthRevision } from './http';
 import { rememberNavigation } from './navigation';
 import { session } from './orders.api';
 import { directory, key, yuan } from './platform';
-import { currentPresentation, displaySettings, rememberPresentation } from './presentation';
+import { displaySettings, rememberPresentation } from './presentation';
 import { rememberProducts } from './product-editor';
 import { salePage } from './sales';
 
@@ -107,7 +107,7 @@ export async function overview(signal?: AbortSignal): Promise<AdminOverview> {
       ...bootstrap.settings,
       announcement_banner: config.announcement,
       ...displaySettings(settings),
-      ...currentPresentation(),
+
       ...popup,
       seo_title: config.seoTitle,
       seo_description: config.seoDescription,

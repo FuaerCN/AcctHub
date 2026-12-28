@@ -20,7 +20,7 @@
     "dev": "pnpm run build && node --watch apps/api/main.ts",
     "build": "vite build apps/web/classic --outDir ../dist --emptyOutDir",
     "build:fixture": "vite build apps/web --outDir build",
-    "test:classic": "pnpm run build && node scripts/test-pg.mjs --classic-install && pnpm run demo:build && pnpm run test:worker",
+    "test:classic": "pnpm run build && node scripts/test-pg.mjs --classic-install",
     "release:pack": "pnpm run build && node scripts/selfhost/build.mjs",
     "start": "node apps/api/main.ts",
     "keys": "node scripts/keys.ts",
@@ -40,7 +40,6 @@
     "test:resilience": "node scripts/resilience.ts",
     "jobs": "node apps/jobs/main.ts",
     "db:migrate": "node scripts/pg-migrate.mjs",
-    "db:demo": "node scripts/store-demo.ts",
     "finance:check": "node scripts/reconcile.ts",
     "prepare": "node -e \"const fs=require('node:fs'),cp=require('node:child_process');if(fs.existsSync('.git'))cp.execFileSync('git',['config','core.hooksPath','.githooks'],{stdio:'ignore'})\"",
     "lint": "biome check .",
@@ -53,14 +52,10 @@
     "test:unit": "vitest run && node --test --test-concurrency=1 scripts/archive-assets.test.mjs scripts/store-edge.test.mjs scripts/store-guard.test.mjs scripts/engineering.test.mjs",
     "test:e2e": "pnpm run test:pg --browser-only",
     "test:pg": "pnpm run build:fixture && node scripts/test-pg.mjs",
-    "test:integration": "pnpm run test:pg && pnpm run test:demo && pnpm run test:classic",
+    "test:integration": "pnpm run test:pg && pnpm run test:classic",
     "test": "pnpm run test:unit && pnpm run test:integration",
     "check:static": "pnpm run lint && pnpm run typecheck && pnpm run arch:check && pnpm run check:repo",
-    "check": "pnpm run check:static && pnpm run test",
-    "demo:build": "vite build apps/web/classic --mode sandbox --outDir ../../../scripts/worker/dist --emptyOutDir && node -e \"require('node:fs').copyFileSync('scripts/worker/site/public/_headers','scripts/worker/dist/_headers')\" && wrangler deploy --config wrangler.jsonc --dry-run",
-    "test:worker": "node scripts/worker/test.mjs",
-    "demo:checkout": "node scripts/demo-checkout.ts",
-    "test:demo": "node scripts/demo-browser.ts"
+    "check": "pnpm run check:static && pnpm run test"
   },
   "dependencies": {
     "@hono/node-server": "^2.2.0",
@@ -93,7 +88,6 @@
     "tailwindcss": "4.3.5",
     "typescript": "^5.8.2",
     "vite": "^6.2.3",
-    "vitest": "^5.1.1",
-    "wrangler": "4.177.0"
+    "vitest": "^5.1.1"
   }
 }

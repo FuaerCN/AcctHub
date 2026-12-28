@@ -21,18 +21,15 @@ export const authApi = {
       invite: invite || undefined,
     }),
   issueSso: async (redirect_path = '/agent', challenge?: string) => {
-    if (__ACCTHUB_SANDBOX__) return { redirect_url: '/agent' };
     return api(z.object({ redirect_url: z.string() }), getAuthToken() ?? '', '/auth/sso/issue', {
       method: 'POST',
       body: JSON.stringify({ redirect_path, challenge }),
     });
   },
   prepareSso: async () => {
-    if (__ACCTHUB_SANDBOX__) throw new Error('UNAVAILABLE');
     return api(z.object({ redirect_url: z.string() }), '', '/auth/sso/prepare', { method: 'POST' });
   },
   exchangeSso: async (ticket: string) => {
-    if (__ACCTHUB_SANDBOX__) throw new Error('UNAVAILABLE');
     const { token } = await api(z.object({ token: z.string() }), '', '/auth/sso/exchange', {
       method: 'POST',
       body: JSON.stringify({ ticket }),

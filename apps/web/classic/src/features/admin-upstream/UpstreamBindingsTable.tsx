@@ -178,7 +178,7 @@ export function UpstreamBindingsTable({
                       <select
                         aria-label={au.bindModeLabel}
                         value={b.fulfillment_mode}
-                        disabled={!__ACCTHUB_SANDBOX__ || busyBindingId === b.id}
+                        disabled={true}
                         onChange={(e) => {
                           const nextMode = e.target.value as 'local_first' | 'upstream_only';
                           void runBindingAction(b.id, async () => {
@@ -199,7 +199,7 @@ export function UpstreamBindingsTable({
                       <select
                         aria-label={au.bindStrategyLabel}
                         value={b.routing_strategy}
-                        disabled={!__ACCTHUB_SANDBOX__ || busyBindingId === b.id}
+                        disabled={true}
                         onChange={(e) => {
                           const nextStrategy = e.target.value as 'priority' | 'lowest_cost';
                           void runBindingAction(b.id, async () => {

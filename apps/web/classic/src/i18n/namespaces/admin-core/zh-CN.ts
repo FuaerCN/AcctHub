@@ -192,7 +192,6 @@ export const adminCoreZhCN = {
   payActionEnable: '启用通道',
   payFieldMinTopup: '最低充值金额 (CNY)',
   payFieldMode: '运行模式',
-  payFieldChannels: '演示收银渠道列表',
   payFieldApiUrl: '易支付接口网关地址',
   payFieldPid: '商户 ID (PID)',
   payFieldPayType: '默认支付方式代码 (alipay/wxpay)',

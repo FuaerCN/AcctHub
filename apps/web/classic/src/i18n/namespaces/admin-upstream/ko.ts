@@ -43,7 +43,6 @@ export const adminUpstreamKo: AdminUpstreamDict = {
   lowBalChip: '잔액 경고 <¥{threshold}',
   syncCron: '{mins}분마다',
   syncManual: '수동 전용',
-  sandboxModeTag: __ACCTHUB_SANDBOX__ ? '샌드박스: {mode}' : '',
   webhookCopiedToast: '비동기 발송 Webhook 콜백 주소가 복사되었습니다',
   copyWebhookBtn: '콜백 URL 복사',
   neverSynced: '동기화 안 됨',
@@ -215,7 +214,6 @@ export const adminUpstreamKo: AdminUpstreamDict = {
   copiedBtn: '복사됨',
   copyJsonBtn: 'JSON 복사',
 
-  adapterMockShort: __ACCTHUB_SANDBOX__ ? '샌드박스' : '',
   adapterAcgShort: 'AcgFaka',
   adapterDujiaokaShort: '두자오카 호환',
   adapterAccthubShort: 'AcctHub B2B',

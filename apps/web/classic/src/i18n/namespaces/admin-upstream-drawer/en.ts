@@ -2,12 +2,6 @@ import type { AdminUpstreamDrawerDict } from './zh-CN';
 
 /** 上游货源连接器配置抽屉与适配器常量（English） */
 export const adminUpstreamDrawerEn: AdminUpstreamDrawerDict = {
-  adapterMockLabel: __ACCTHUB_SANDBOX__ ? 'Built-in Full-Flow Sandbox Adapter' : '',
-  adapterMockShort: __ACCTHUB_SANDBOX__ ? 'Sandbox' : '',
-  adapterMockDesc: __ACCTHUB_SANDBOX__
-    ? 'Zero external dependencies to test multi-spec sync, instant card delivery, balance deduction, failover, async webhooks, and timeout polling.'
-    : '',
-
   adapterAcgLabel: 'AcgFaka Standard Protocol',
   adapterAcgShort: 'AcgFaka',
   adapterAcgDesc:
@@ -39,7 +33,6 @@ export const adminUpstreamDrawerEn: AdminUpstreamDrawerDict = {
   authBodyLabel: 'POST Body Credentials (app_id / api_key / api_secret)',
   authBodyHint: 'For suppliers expecting auth credentials inside the POST body',
 
-  presetMockLabel: __ACCTHUB_SANDBOX__ ? 'Sandbox Template (data.items)' : '',
   presetListLabel: 'Standard List (data.list)',
   presetRootLabel: 'Flat Root Array',
 
@@ -82,17 +75,6 @@ export const adminUpstreamDrawerEn: AdminUpstreamDrawerDict = {
   connRelayUrlPh: 'https://relay.yourdomain.com/forward (blank = direct)',
   connRelayTokenSavedPh: 'Relay token saved (blank to keep)',
   connRelayTokenEmptyPh: 'X-Relay-Token secret (optional)',
-  connSandboxTitle: __ACCTHUB_SANDBOX__ ? 'Sandbox Simulation Mode (For Failover Drills)' : '',
-  connSandboxNormal: __ACCTHUB_SANDBOX__ ? 'Normal: instant sync delivery & sandbox balance deduction' : '',
-  connSandboxFail: __ACCTHUB_SANDBOX__
-    ? 'Simulate Failure: explicit reject/OOS (tests failover & exception queue)'
-    : '',
-  connSandboxAsync: __ACCTHUB_SANDBOX__
-    ? 'Simulate Async: order returns pending (tests webhook & polling)'
-    : '',
-  connSandboxTimeout: __ACCTHUB_SANDBOX__
-    ? 'Simulate Timeout: gateway 504 unknown (tests idempotent lock & poll recovery)'
-    : '',
 
   protoOrderUrlLabel: 'Order Create API URL (blank = auto-derive)',
   protoQueryUrlLabel: 'Order Poll API URL (timeout/async recovery)',

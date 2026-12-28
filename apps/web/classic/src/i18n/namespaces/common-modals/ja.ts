@@ -10,9 +10,8 @@ export const commonModalsJa: CommonModalsDict = {
   appDefaultFooter: 'エッジ即時納品 · 明朗保証サポート · パートナー分店対応',
   appPage404Title: '404 · ページが見つかりません',
   appPage404Desc: 'トップページへ戻り商品カタログをご覧ください。',
-  appDefaultPopupTitle: 'AcctHub へようこそ · 入荷・重要なお知らせ',
-  appDefaultPopupContent:
-    '<div class="acct-callout acct-callout-tip"><p><strong>今週の入荷：</strong>Claude Pro 公式チャージ、ChatGPT Plus 専有アカウント、マルチモデル API プールが入荷しました。お支払い後即時納品されます。</p></div><ul><li><strong>ログイン不要で高速購入</strong>：メールアドレスのみで即時注文可能。会員残高決済にも対応。</li><li><strong>オフライン 2FA ツール</strong>：上部メニューの「2FAツール」から端末内で安全に認証コードを生成。</li><li><strong>専有パートナー店舗</strong>：独自ブランドのパートナーショップと B2B API をすぐ開設できます。</li></ul>',
+  appDefaultPopupTitle: 'ストアからのお知らせ',
+  appDefaultPopupContent: 'ご購入前に商品仕様とお届け方法をご確認ください。',
 
   hdrPreviewMode: 'プレビュー：{brand} (@{slug})',
   hdrTool2faShort: '2FAツール',
@@ -38,18 +37,7 @@ export const commonModalsJa: CommonModalsDict = {
   authLoginSub: 'ログインして残高決済、購入履歴確認、パートナー店舗管理をご利用いただけます',
   authRegisterSub: 'アカウントはサイトごとに独立して管理されます',
   authCloseAria: '閉じる',
-  ...(typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__
-    ? {
-        authRegisterTrialSub:
-          'アカウントはサイトごとに独立して管理されます。サンドボックスでは新規登録時に ¥{amount} の体験残高が付与されます。',
-        authPreviewShortcuts: 'プレビュー用テスト入力：',
-        authDemoShortcuts: 'デモアカウント自動入力：',
-        authOwnerBtn: '店主アカウント (demo@accthub.dev)',
-        authMemberBtn: '一般会員 (member@accthub.dev)',
-        authAgentBtn: '認定パートナー (demo@accthub.dev)',
-        authAdminBtn: '最高管理者 (admin@accthub.dev)',
-      }
-    : {}),
+
   authDisplayNameLabel: '表示名',
   authDisplayNameHint: 'ナビバーとプロフィールに表示されます',
   authDisplayNamePlaceholder: '例：佐藤 健',
@@ -118,13 +106,8 @@ export const commonModalsJa: CommonModalsDict = {
   cshCopyAmt: '金額 {amount} USDT をコピー',
   cshGoPayBtn: '公式決済ページへ進む',
   cshCheckBtn: '支払い完了 · 今すぐ確認',
-  ...(typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__
-    ? { cshSandboxBtn: 'サンドボックス決済完了テスト' }
-    : {}),
+
   cshCheckErr: '照会に失敗しました',
-  ...(typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__
-    ? { cshSandboxErr: 'シミュレーション失敗' }
-    : {}),
 
   supDefaultLabel: 'サポート',
   supDefaultNote: '毎日 09:00–23:30 対応 · 保証期間内の不具合は迅速に交換対応します。',
@@ -175,21 +158,7 @@ export const commonModalsJa: CommonModalsDict = {
   ntcPopupBtn: 'お知らせポップアップ',
   ntcAllBtn: 'すべてのお知らせ',
   toastCloseAria: '通知を閉じる',
-  ...(typeof __ACCTHUB_SANDBOX__ !== 'undefined' && __ACCTHUB_SANDBOX__
-    ? {
-        demoCashierBadge: 'SANDBOX CASHIER · デモ決済',
-        demoCashierTitle: 'QRコードをスキャンしてデモ決済を確認',
-        demoCashierHint:
-          'ローカル開発/デモ環境で動作しています。下のQRチャネルを切り替えて支払いを確定できます。本番運用では管理画面から実決済プラグインを有効化してください。',
-        demoCashierChannelAlipay: 'Alipay（デモ）',
-        demoCashierChannelWechat: 'WeChat Pay（デモ）',
-        demoCashierQrHint: 'デモ用QRコード（実際の課金はありません）',
-        demoCashierEmailLabel: '受取メールアドレス',
-        demoCashierCancelBtn: 'キャンセル',
-        demoCashierConfirmBtn: 'スキャン完了 · 支払いを確定',
-        demoCashierPayingBtn: '決済確認・認証情報を発行中...',
-      }
-    : {}),
+
   hdrMyOrders: 'マイ注文',
   ntcDownlineBadge: '下位代理通知',
   valRequired: 'この項目を入力してください。',

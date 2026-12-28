@@ -138,7 +138,7 @@ export function AgentStoreOrdersTab({ onRefreshUser }: { onRefreshUser?: () => v
 
   return (
     <div className="paper-card rounded-2xl p-6 space-y-4 text-xs">
-      {!__ACCTHUB_SANDBOX__ && (
+      {
         <details>
           <summary className="cursor-pointer font-bold">{ss.supplyTitle}</summary>
           <form
@@ -189,7 +189,7 @@ export function AgentStoreOrdersTab({ onRefreshUser }: { onRefreshUser?: () => v
             </button>
           </form>
         </details>
-      )}
+      }
       <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2">
         <input
           type="text"

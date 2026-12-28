@@ -12,7 +12,6 @@ import { useAgentWithdrawalsQuery, useCreateAgentWithdrawalMutation } from '../.
 import { useBranchWords } from './BranchAccess';
 
 interface AgentWithdrawalSectionProps {
-  balance: number;
   receivableAmount?: number;
   withdrawalFeePct: number;
   withdrawals: AgentMeResponse['withdrawals'];
@@ -23,7 +22,6 @@ interface AgentWithdrawalSectionProps {
 }
 
 export function AgentWithdrawalSection({
-  balance,
   receivableAmount = 0,
   withdrawalFeePct,
   withdrawals,
@@ -37,16 +35,12 @@ export function AgentWithdrawalSection({
   const withdrawalsQuery = useAgentWithdrawalsQuery(true);
   const createWithdrawalMutation = useCreateAgentWithdrawalMutation();
   const [wdAmountInput, setWdAmountInput] = useState('50');
-  const [wdChannel, setWdChannel] = useState<'alipay' | 'wechat' | 'usdt_trc20'>('alipay');
   const [wdAccount, setWdAccount] = useState('');
   const [wdName, setWdName] = useState('');
 
-  const effectiveBalance = withdrawalsQuery.data?.balance ?? balance;
   const effectiveReceivable = withdrawalsQuery.data?.receivable_amount ?? receivableAmount;
   const effectiveWithdrawals = withdrawalsQuery.data?.withdrawals ?? withdrawals;
-  const maxWithdrawable = __ACCTHUB_SANDBOX__
-    ? Math.max(0, Number((effectiveBalance - effectiveReceivable).toFixed(2)))
-    : (withdrawalsQuery.data?.balance ?? 0);
+  const maxWithdrawable = withdrawalsQuery.data?.balance ?? 0;
   const parsedAmt = Number(wdAmountInput);
   const safeAmt = Number.isFinite(parsedAmt) && parsedAmt > 0 ? parsedAmt : 0;
   const estFee = withdrawalFeePct > 0 ? Number(((safeAmt * withdrawalFeePct) / 100).toFixed(2)) : 0;
@@ -67,7 +61,7 @@ export function AgentWithdrawalSection({
       const res = await createWithdrawalMutation.mutateAsync({
         requestId: request.current.id,
         amount: parsedAmt,
-        channel: wdChannel,
+        channel: 'alipay',
         account_info: wdAccount,
         account_name: wdName,
       });
@@ -137,25 +131,11 @@ export function AgentWithdrawalSection({
               className="acct-input font-mono-num"
             />
           </div>
-          {__ACCTHUB_SANDBOX__ ? (
-            <div>
-              <div className="block text-xs font-semibold mb-1">{ag.ovWdChannelLabel}</div>
-              <select
-                aria-label={ag.ovWdChannelLabel}
-                value={wdChannel}
-                onChange={(e) => setWdChannel(e.target.value as 'alipay' | 'wechat' | 'usdt_trc20')}
-                className="acct-input"
-              >
-                <option value="alipay">{ag.ovChannelAlipay}</option>
-                <option value="wechat">{ag.ovChannelWechat}</option>
-                <option value="usdt_trc20">USDT (TRC20)</option>
-              </select>
-            </div>
-          ) : (
+          {
             <p className="self-end text-xs" style={{ color: 'var(--ink-muted)' }}>
               {words[9]}
             </p>
-          )}
+          }
         </div>
 
         {withdrawalFeePct > 0 && (
@@ -170,37 +150,6 @@ export function AgentWithdrawalSection({
               {fmt(ag.ovWdNetLine, { net: estNet.toFixed(2) })}
             </span>
           </div>
-        )}
-
-        {__ACCTHUB_SANDBOX__ && (
-          <>
-            <div>
-              <div className="block text-xs font-semibold mb-1">
-                {wdChannel === 'usdt_trc20' ? ag.ovWdAccountUsdtLabel : ag.ovWdAccountNormalLabel}
-              </div>
-              <input
-                type="text"
-                required
-                aria-label={wdChannel === 'usdt_trc20' ? ag.ovWdAccountUsdtLabel : ag.ovWdAccountNormalLabel}
-                value={wdAccount}
-                onChange={(e) => setWdAccount(e.target.value)}
-                placeholder={wdChannel === 'usdt_trc20' ? 'T...' : ag.ovWdAccountNormalPlaceholder}
-                className="acct-input font-mono-num"
-              />
-            </div>
-
-            <div>
-              <div className="block text-xs font-semibold mb-1">{ag.ovWdRemarkLabel}</div>
-              <input
-                type="text"
-                aria-label={ag.ovWdRemarkLabel}
-                value={wdName}
-                onChange={(e) => setWdName(e.target.value)}
-                placeholder={ag.ovWdRemarkPlaceholder}
-                className="acct-input"
-              />
-            </div>
-          </>
         )}
 
         <button
@@ -267,17 +216,11 @@ export function AgentWithdrawalSection({
                       <td className="py-2.5 pr-3">
                         <div className="font-mono-num">{w.account_info}</div>
                         <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                          {!__ACCTHUB_SANDBOX__
-                            ? w.channel === 'gateway'
-                              ? words[11]
-                              : w.channel === 'manual'
-                                ? words[10]
-                                : words[12]
-                            : w.channel === 'alipay'
-                              ? ag.ovChannelAlipay
-                              : w.channel === 'wechat'
-                                ? ag.ovChannelWechatShort
-                                : 'USDT-TRC20'}
+                          {w.channel === 'gateway'
+                            ? words[11]
+                            : w.channel === 'manual'
+                              ? words[10]
+                              : words[12]}
                           {w.account_name ? ` · ${w.account_name}` : ''}
                         </div>
                       </td>

@@ -42,7 +42,6 @@ export const adminUpstreamZhCN = {
   lowBalChip: '余额预警 <¥{threshold}',
   syncCron: '每 {mins}m',
   syncManual: '仅手动',
-  sandboxModeTag: __ACCTHUB_SANDBOX__ ? '沙盒模式: {mode}' : '',
   webhookCopiedToast: '已复制异步发货 Webhook 回调地址',
   copyWebhookBtn: '复制回调 URL',
   neverSynced: '尚未同步',
@@ -220,7 +219,6 @@ export const adminUpstreamZhCN = {
   copyJsonBtn: '复制 JSON',
 
   // 适配器短徽标与表格渐进加载
-  adapterMockShort: __ACCTHUB_SANDBOX__ ? '仿真沙盒' : '',
   adapterAcgShort: '异次元协议',
   adapterDujiaokaShort: '独角/彩虹协议',
   adapterAccthubShort: 'AcctHub 互联',

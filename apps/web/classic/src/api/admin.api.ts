@@ -40,7 +40,7 @@ export const adminApi = {
 
   financeReconciliation,
   downloadFinanceCsv,
-  updateSettings: (settings: Record<string, string>) =>
+  updateSettings: async (settings: Record<string, string>) =>
     settings.downline_popup_version && Object.keys(settings).every((k) => k.startsWith('downline_popup_'))
       ? publishPopup(session(), settings)
       : savePresentation(session(), settings),

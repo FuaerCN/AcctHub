@@ -2,18 +2,12 @@
  * 分站工作台右侧：免费二级域名（只读锁定）与独立域名授权绑定及分步 DNS 指引卡片
  */
 
-import { Check, Copy, Globe, Info, Loader2, Plus, RefreshCw, Star, Trash2 } from 'lucide-react';
+import { Check, Copy, Globe, Info, Loader2, Plus, Star } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { fmt } from '../../i18n';
 import { useAgentI18n } from '../../i18n/namespaces/agent';
 import { useSaasI18n } from '../../i18n/namespaces/saas';
-import {
-  useAgentDomainsQuery,
-  useBindAgentDomainMutation,
-  useDeleteAgentDomainMutation,
-  useSetPrimaryAgentDomainMutation,
-  useVerifyAgentDomainMutation,
-} from '../../queries/agent-ops.queries';
+import { useAgentDomainsQuery, useBindAgentDomainMutation } from '../../queries/agent-ops.queries';
 import type { AgentInfo, TenantDomainItem } from '../../types';
 import { AgentSubdomainBox } from './AgentSubdomainBox';
 
@@ -40,9 +34,6 @@ export function AgentDomainCard({ agent, domainConfig, onToast, onError }: Agent
   const ss = useSaasI18n();
   const domainsQuery = useAgentDomainsQuery(true);
   const bindDomainMutation = useBindAgentDomainMutation();
-  const setPrimaryMutation = useSetPrimaryAgentDomainMutation();
-  const verifyDomainMutation = useVerifyAgentDomainMutation();
-  const deleteDomainMutation = useDeleteAgentDomainMutation();
   const domains = domainsQuery.data?.items ?? [];
   const quota = domainsQuery.data?.quota ?? {
     allow_custom_domain: true,
@@ -52,7 +43,6 @@ export function AgentDomainCard({ agent, domainConfig, onToast, onError }: Agent
   const loadingList = domainsQuery.isPending;
   const [newHostname, setNewHostname] = useState('');
   const binding = bindDomainMutation.isPending;
-  const [busyId, setBusyId] = useState<number | null>(null);
   const [copiedKey, setCopiedKey] = useState('');
   const copyTimerRef = useRef<number | null>(null);
   const onErrorRef = useRef(onError);
@@ -135,11 +125,7 @@ export function AgentDomainCard({ agent, domainConfig, onToast, onError }: Agent
         </span>
       </div>
 
-      <AgentSubdomainBox
-        agentSlug={agent.slug}
-        neutralBaseDomain={domainConfig.neutral_base_domain}
-        onToast={onToast}
-      />
+      <AgentSubdomainBox agentSlug={agent.slug} onToast={onToast} />
 
       <div className="space-y-3 pt-2 border-t" style={{ borderColor: 'var(--border-color)' }}>
         <div className="block text-xs font-semibold">{ag.domCustomDomainLabel}</div>
@@ -238,7 +224,6 @@ export function AgentDomainCard({ agent, domainConfig, onToast, onError }: Agent
           <div className="space-y-2.5">
             {domains.map((d) => {
               const st = statusMeta(d.status);
-              const busy = busyId === d.id;
               const hostPrefix = extractDnsHostPrefix(d.hostname);
               const txtHost = hostPrefix === '@' ? '_accthub-verify' : `_accthub-verify.${hostPrefix}`;
               const dnsRows: Array<{ id: string; type: string; host: string; value: string }> = [];
@@ -352,78 +337,6 @@ export function AgentDomainCard({ agent, domainConfig, onToast, onError }: Agent
                   {d.error_message && (
                     <div className="text-[11px]" style={{ color: 'var(--danger)' }}>
                       {d.error_message}
-                    </div>
-                  )}
-
-                  {__ACCTHUB_SANDBOX__ && (
-                    <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={async () => {
-                          if (busyId !== null) return;
-                          setBusyId(d.id);
-                          try {
-                            const res = await verifyDomainMutation.mutateAsync(d.id);
-                            onToast(res.message);
-                          } catch (err) {
-                            onError(err instanceof Error ? err.message : ag.bdDomainVerifyErr);
-                          } finally {
-                            setBusyId(null);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer"
-                        style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)' }}
-                      >
-                        <RefreshCw className={`w-3 h-3 ${busy ? 'animate-spin' : ''}`} />
-                        {ss.domVerifyNowBtn}
-                      </button>
-
-                      {!d.is_primary && d.status === 'active' && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={async () => {
-                            if (busyId !== null) return;
-                            setBusyId(d.id);
-                            try {
-                              await setPrimaryMutation.mutateAsync(d.id);
-                              onToast(ss.domSetPrimaryToast);
-                            } catch (err) {
-                              onError(err instanceof Error ? err.message : ag.bdDomainBindErr);
-                            } finally {
-                              setBusyId(null);
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer"
-                          style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
-                        >
-                          <Star className="w-3 h-3" />
-                          {ss.domSetPrimaryBtn}
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={async () => {
-                          if (busyId !== null) return;
-                          setBusyId(d.id);
-                          try {
-                            await deleteDomainMutation.mutateAsync(d.id);
-                            onToast(ss.domUnbindDoneToast);
-                          } catch (err) {
-                            onError(err instanceof Error ? err.message : ag.bdDomainBindErr);
-                          } finally {
-                            setBusyId(null);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer"
-                        style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        {ss.domUnbindConfirmBtn}
-                      </button>
                     </div>
                   )}
                 </div>

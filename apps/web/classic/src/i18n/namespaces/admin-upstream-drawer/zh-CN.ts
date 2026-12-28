@@ -1,11 +1,6 @@
 /** 上游货源连接器配置抽屉与适配器常量（简体中文） */
 export const adminUpstreamDrawerZhCN = {
   // 适配器选项
-  adapterMockLabel: __ACCTHUB_SANDBOX__ ? '内置全链路仿真适配器 (Sandbox)' : '',
-  adapterMockShort: __ACCTHUB_SANDBOX__ ? '仿真沙盒' : '',
-  adapterMockDesc: __ACCTHUB_SANDBOX__
-    ? '零外部依赖即可测试多规格采集、实时出卡、余额扣减、失败切换、异步回调与超时查单。'
-    : '',
 
   adapterAcgLabel: '异次元发卡 (AcgFaka) 标准协议',
   adapterAcgShort: '异次元协议',
@@ -36,7 +31,6 @@ export const adminUpstreamDrawerZhCN = {
   authBodyHint: '适用于将鉴权凭据放入 POST Body 的供应商',
 
   // 映射预设与默认排除词
-  presetMockLabel: __ACCTHUB_SANDBOX__ ? '仿真源模板 (data.items)' : '',
   presetListLabel: '标准列表 (data.list)',
   presetRootLabel: '根数组扁平结构',
 
@@ -81,11 +75,6 @@ export const adminUpstreamDrawerZhCN = {
   connRelayUrlPh: 'https://relay.yourdomain.com/forward（留空直连）',
   connRelayTokenSavedPh: '已保存中继鉴权 Token（留空不改）',
   connRelayTokenEmptyPh: 'X-Relay-Token 鉴权密钥（选填）',
-  connSandboxTitle: __ACCTHUB_SANDBOX__ ? '仿真沙盒模拟模式（用于全链路容灾测试）' : '',
-  connSandboxNormal: __ACCTHUB_SANDBOX__ ? '正常模式：秒级同步出卡并扣减沙盒余额' : '',
-  connSandboxFail: __ACCTHUB_SANDBOX__ ? '模拟故障：明确拒单/缺货（测试自动切备源与退款/异常队列）' : '',
-  connSandboxAsync: __ACCTHUB_SANDBOX__ ? '模拟异步：下单返回 pending（测试 Webhook 回调与主动查单）' : '',
-  connSandboxTimeout: __ACCTHUB_SANDBOX__ ? '模拟超时：网关 504 结果未知（测试防重单锁定与查单恢复）' : '',
 
   // UpstreamDrawerProtocolTab
   protoOrderUrlLabel: '实时下单 API URL（留空按协议自动推导）',

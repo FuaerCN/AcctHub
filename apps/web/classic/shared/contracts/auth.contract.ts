@@ -24,14 +24,6 @@ export const changePasswordInputSchema = z.object({
   totp_code: z.string().trim().max(12).optional(),
 });
 
-export const topupDemoInputSchema = z.object({
-  amount: z.coerce
-    .number()
-    .min(10, '单次体验加款至少 ¥10')
-    .max(20000, '单次体验加款上限 ¥20,000')
-    .default(100),
-});
-
 export const authUserSchema = z.object({
   id: z.number().int().positive(),
   site_agent_id: z.number().int().nonnegative(),
@@ -47,5 +39,4 @@ export const authUserSchema = z.object({
 export type LoginInput = z.infer<typeof loginInputSchema>;
 export type RegisterInput = z.infer<typeof registerInputSchema>;
 export type ChangePasswordInput = z.infer<typeof changePasswordInputSchema>;
-export type TopupDemoInput = z.infer<typeof topupDemoInputSchema>;
 export type AuthUserDto = z.infer<typeof authUserSchema>;

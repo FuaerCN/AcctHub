@@ -127,7 +127,6 @@ export function ApiDocsPage({ user }: { user: UserProfile | null }) {
             simulated: true,
             body: JSON.stringify(
               {
-                _sandbox_mode: 'local_static_preview',
                 _note: !canLiveDebug ? d.errGuestMockNote : d.errWriteProtectedNote,
                 ...ep.sampleResponse,
               },

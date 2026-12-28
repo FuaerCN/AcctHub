@@ -38,11 +38,7 @@ subscribeAuthChanges(() => drafts.clear());
 export async function content(admin = false, signal?: AbortSignal, branchToken?: () => string) {
   const token = branchToken?.();
   const revision = getAuthRevision();
-  const slug = admin
-    ? ''
-    : __ACCTHUB_SANDBOX__
-      ? (await api(z.object({ slug: z.string() }), session(), '/auth/me', { signal })).slug
-      : await shop();
+  const slug = admin ? '' : await shop();
   const rows = await api(
     z.array(article),
     admin ? (token ?? session()) : '',
