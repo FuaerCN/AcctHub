@@ -15,7 +15,7 @@ const product = z.object({
   price: cents,
 });
 const offer = product.extend({
-  collector: z.object({ id: z.uuid(), name: z.string() }).nullish(),
+  collector: z.object({ standby: z.boolean().optional(), id: z.uuid(), name: z.string() }).nullish(),
   instant: z.boolean().optional(),
   warrantyDays: z.number().optional(),
   hasForm: z.boolean().optional(),
@@ -88,6 +88,7 @@ export const coupon = z
 
 export const command = z.strictObject({
   collector: uuid.optional(),
+  acceptStandby: z.literal(true).optional(),
   instant: z.boolean().optional(),
   form: formAnswers.optional(),
   sku: uuid,

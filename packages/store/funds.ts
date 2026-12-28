@@ -15,13 +15,13 @@ export async function operatingFunds(db: Db, { tenant, buyer, role }: Actor) {
    where p.state='reserved'
   union all
   select s.retailer,s.cents from supply_steps s join owned b on b.branch=s.retailer
-    where s.payer=${tenant} and s.owner_id=${buyer} and s.state='held'
+    where s.payer=${tenant} and s.owner_id=${buyer} and s.state='held' and not s.withheld
  ), totals as (
   select branch,sum(amount) as cost from funding group by branch
  ), charges as (
   select branch,sum(cents) filter(where state='held') as held,
    sum(case when state='reversed' then cents else coalesce((select sum(r.cents) from partial_fee_returns r where r.tenant=f.tenant and r.fee=f.id),0) end) as returned from shop_fees f
-   where tenant=${tenant} and agent=${buyer} group by branch
+   where tenant=${tenant} and agent=${buyer} and not withheld group by branch
  ), shops as (
   select b.branch,b.slug,coalesce(t.cost,0) as cost,coalesce(f.held,0) as fees,
    coalesce(f.returned,0) as adjustments from owned b

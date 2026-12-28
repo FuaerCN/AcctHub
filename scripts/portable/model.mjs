@@ -103,6 +103,7 @@ export function query(name, tenant) {
     return sql`select to_jsonb(x)::text doc from (
     select tenant,event,debit,credit,cents from portable_ledger where tenant=${tenant}
     union all select tenant,event,debit,credit,cents from prepurchase_ledger where tenant=${tenant}
+    union all select tenant,event,debit,credit,cents from withheld_fees where tenant=${tenant}
     union all select tenant,event,debit,credit,cents from collection_ledger where tenant=${tenant}
     union all select tenant,event,debit,credit,cents from partnership_ledger where tenant=${tenant}
     union all select tenant,event,debit,credit,cents from partial_ledger where tenant=${tenant} and split_part(event,':',1)='partial_fee'
@@ -112,7 +113,7 @@ export function query(name, tenant) {
      ('fee_earned','fee_pending:'||agent,'fee_income',state in ('earned','reversed')),
      ('fee_released','fee_pending:'||agent,'wallet:'||agent,state='released'),
      ('fee_reversed','fee_income','wallet:'||agent,state='reversed')
-    ) v(kind,debit,credit,applied) where f.tenant=${tenant} and v.applied and f.cents>0
+    ) v(kind,debit,credit,applied) where f.tenant=${tenant} and not f.withheld and v.applied and f.cents>0
   ) x`;
   const extra =
     name === 'stock_cards'

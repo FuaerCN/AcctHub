@@ -8,6 +8,7 @@ import { balance, post } from '../ledger/index.ts';
 import { cancelCheckout, openCheckout } from './checkout.ts';
 import { buy } from './index.ts';
 import { accept, invitation, partnershipList, propose, supplyReturn, terminate } from './partnerships.ts';
+import { preparePayment, receive } from './tenders.ts';
 
 async function setup() {
   if (!process.env.ACCT_TEST_URL) throw new Error('缺少隔离测试库');
@@ -164,6 +165,47 @@ it('默认禁止二次转供，重新签约不覆盖旧版本，循环、越级�
       [2, 'active'],
       [1, 'ended'],
     ]);
+  } finally {
+    await close();
+  }
+});
+it('余额不足先确认平台代收，交付抵扣供货与费用，采购退款只调整店间往来', async () => {
+  const { db, client, scoped, close, root, a, b, customer, source, sign } = await setup();
+  try {
+    const { sku } = await sign(a, b, source, '5000', '6500');
+    const tenant = b.tenant,
+      buyer = customer.buyer,
+      actor = { tenant, buyer };
+    await client`insert into accounts(tenant,buyer,email,password_hash) values(${tenant},${buyer},'member@example.org','-')`;
+    await client`insert into collection_rules(tenant,branch,actor,merchant,revision,standby) values(${root.tenant},${tenant},${root.buyer},'reserve-delegated',1,true)`;
+    await client`insert into shop_fee_rules(tenant,actor,fixed,bps,revision,enabled) values(${root.tenant},${root.buyer},200,0,1,true)`;
+    const input = { requestId: randomUUID(), sku, instant: true, expectedCents: '6500' };
+    const order = { ...input, collector: root.tenant, acceptStandby: true as const };
+    const p = await withTenant(tenant, async () => {
+      await expect(openCheckout(scoped, actor, input)).rejects.toThrow();
+      const initial = { ...order, requestId: randomUUID() };
+      await openCheckout(scoped, actor, initial);
+      await cancelCheckout(scoped, actor, initial.requestId);
+      await openCheckout(scoped, actor, order);
+      return preparePayment(scoped, actor, order.requestId, { provider: 'alipay', cents: '6500' });
+    });
+    const wallet = () => balance(db, root.tenant, `wallet:${b.agent}`);
+    expect(await wallet()).toBe(0n);
+    const id = randomUUID();
+    await client`insert into alipay_topups(id,tenant,buyer,request_id,merchant,app_id,seller_id,cents,state,trade_no,paid_at)
+values(${id},${tenant},${buyer},${p.requestId},'reserve-delegated','2026888838000003','2088888838000001',6500,'paid',${id},now())`;
+    await db.transaction((tx) =>
+      receive(tx, 'alipay', { id, tenant, buyer, request_id: p.requestId, cents: '6500' })
+    );
+    const payable = () => balance(db, root.tenant, `due_to:${tenant}`);
+    expect(await payable()).toBe(1300n);
+    expect(await balance(db, tenant, `due_from:${root.tenant}`)).toBe(-1300n);
+    const [step] = await client`select id from supply_steps where tenant=${tenant} and state='earned'`;
+    await supplyReturn(db, b, step.id, { action: 'request' });
+    await supplyReturn(db, a, step.id, { action: 'approve' });
+    expect(await payable()).toBe(6300n);
+    expect(await wallet()).toBe(0n);
+    for (const shop of [root, a, b]) expect(await inspect(db, shop.tenant)).toMatchObject({ count: 0 });
   } finally {
     await close();
   }

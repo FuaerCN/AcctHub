@@ -3,7 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { guestCheckout, guestReceipts } from '../../api/guest-checkout';
 import { ApiRequestError, getCurrentHostScope } from '../../api/http';
 import { type CheckoutResult, ordersApi } from '../../api/orders.api';
+import { openConfirm } from '../../components/ConfirmDialog';
 import { fmt, useI18n } from '../../i18n';
+import { collectionText } from '../../i18n/collection';
 import { useStorefrontI18n } from '../../i18n/namespaces/storefront';
 import { cartItems, cartKey, readCart, updateCart } from '../../lib/cart';
 import { toast } from '../../lib/toast';
@@ -479,6 +481,21 @@ export function useProductCheckout({
         void navigate(`/cart?shop=${bootstrap?.tenant.slug}`);
         return 'settled';
       }
+      if (!existingProof && product.collector?.standby) {
+        const t = collectionText[locale];
+        if (
+          !(await openConfirm({
+            title: t.platform,
+            description: t.switchPay,
+            detail: product.collector.name,
+            confirmLabel: t.platform,
+            tone: 'accent',
+          })) ||
+          latestScopeRef.current !== reqScope ||
+          checkoutSeqRef.current !== reqSeq
+        )
+          return 'settled';
+      }
       persistProof(proof);
       if (readCheckoutProof(checkoutKey)?.idempotency_key !== proof.idempotency_key)
         throw new Error(sf.errOrderFailed);
@@ -502,6 +519,7 @@ export function useProductCheckout({
             requestId: proof.idempotency_key.replace(/^ord_/, ''),
             sku: product.slug,
             collector: product.collector?.id,
+            acceptStandby: product.collector?.standby ? (true as const) : undefined,
             expectedCents: String(Math.round(pricing.totalAmount * 100)),
             instant: product.delivery_type === 'auto',
             coupon: appliedCoupon?.code,
@@ -524,6 +542,7 @@ export function useProductCheckout({
         instant: product.delivery_type === 'auto',
         sku: product.slug,
         collector: product.collector?.id,
+        acceptStandby: product.collector?.standby ? (true as const) : undefined,
         expectedCents: String(Math.round(pricing.totalAmount * 100)),
         saleId: groupId,
         spec_id: activeSpec?.id,

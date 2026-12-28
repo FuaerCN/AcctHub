@@ -59,7 +59,7 @@ function Policy() {
   const override = rules?.find((r) => r.sku === (sku || null));
   const inherited = !!sku && (!override || override.inherit);
   const current = inherited ? base?.merchant : override?.merchant;
-  const mode = inherited ? 'inherit' : current ? 'platform' : 'own';
+  const mode = inherited ? 'inherit' : override?.standby ? 'standby' : current ? 'platform' : 'own';
   const [change, setChange] = useState('');
   const next = change || mode,
     blocked = busy || query.isFetching;
@@ -76,7 +76,7 @@ function Policy() {
       next === mode ||
       query.isError ||
       (sku && !item) ||
-      (next === 'platform' && !selected.merchant)
+      ((next === 'standby' || next === 'platform') && !selected.merchant)
     )
       return;
     running.current = true;
@@ -84,11 +84,13 @@ function Policy() {
     setMessage(undefined);
     try {
       const label =
-        next === 'platform'
-          ? `${t.platform} · ${selected.merchant}`
-          : next === 'inherit'
-            ? `${t.inherit} · ${base?.merchant || t.independent}`
-            : t.independent;
+        next === 'standby'
+          ? t.standby
+          : next === 'platform'
+            ? `${t.platform} · ${selected.merchant}`
+            : next === 'inherit'
+              ? `${t.inherit} · ${base?.merchant || t.independent}`
+              : t.independent;
       const confirmed = await openConfirm({
         title: t.save,
         description: `@${selected.slug} · ${item ? `${item.title} · ${item.sku}` : t.fallback}`,
@@ -100,7 +102,8 @@ function Policy() {
       const rule: CollectionPolicy['rules'][number] = {
         branch: selected.branch,
         sku: sku || null,
-        merchant: next === 'platform' ? selected.merchant : null,
+        standby: next === 'standby',
+        merchant: next === 'platform' || next === 'standby' ? selected.merchant : null,
         inherit: next === 'inherit',
         revision: override?.revision ?? 0,
       };
@@ -108,7 +111,13 @@ function Policy() {
       if (!same()) return;
       const result = await query.refetch();
       const saved = result.data?.rules.find((r) => r.branch === rule.branch && r.sku === rule.sku);
-      if (!result.isSuccess || !saved || saved.inherit !== rule.inherit || saved.merchant !== rule.merchant)
+      if (
+        !result.isSuccess ||
+        !saved ||
+        saved.standby !== rule.standby ||
+        saved.inherit !== rule.inherit ||
+        saved.merchant !== rule.merchant
+      )
         throw new Error('STALE');
       if (same()) {
         setChange('');
@@ -209,6 +218,7 @@ function Policy() {
                       }}
                     >
                       {sku && <option value="inherit">{t.inherit}</option>}
+                      {selected.merchant && <option value="standby">{t.standby}</option>}
                       <option value="own">{t.independent}</option>
                       {(selected.merchant || current) && (
                         <option disabled={!selected.merchant} value="platform">
@@ -224,7 +234,12 @@ function Policy() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0 break-all">
                   <p>
-                    {t.current} · {current ? `${t.platform} · ${current}` : t.independent}
+                    {t.current} ·{' '}
+                    {(inherited ? base : override)?.standby
+                      ? t.standby
+                      : current
+                        ? `${t.platform} · ${current}`
+                        : t.independent}
                   </p>
                   {!selected.merchant && (
                     <p className="mt-1" style={muted}>

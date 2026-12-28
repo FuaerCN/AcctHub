@@ -628,13 +628,18 @@ it('服务费优先级与实付快照覆盖预留、重复取消、交付和跨�
   }
 });
 
-it('分店代收按成交商户锁定，后续切回本店不影响既有交易', async () => {
+it.each([false, true])('代收按成交商户锁定，切回本店不影响既有交易，余额不足时切换 %s', async (standby) => {
   const { db, client, tenant, buyer, actor, input } = await fixture();
   const parent = randomUUID(),
     agent = randomUUID(),
     admin = { tenant: parent, buyer: randomUUID(), role: 'admin' as const };
-  const channel = { merchant: 'contracted-a', tenant, platform: parent, active: true };
-  const rule = { branch: tenant, sku: null, merchant: channel.merchant, revision: 0 };
+  const channel = {
+    merchant: standby ? 'contracted-b' : 'contracted-a',
+    tenant,
+    platform: parent,
+    active: true,
+  };
+  const rule = { standby, branch: tenant, sku: null, merchant: channel.merchant, revision: 0 };
   const url = new URL(process.env.ACCT_TEST_URL ?? '');
   url.username = 'accthub_runtime';
   url.password = process.env.STORE_RUNTIME_PASSWORD ?? '';
@@ -653,10 +658,27 @@ it('分店代收按成交商户锁定，后续切回本店不影响既有交易'
         shops: [{ branch: tenant, merchant: channel.merchant }],
       });
     });
+    if (standby) {
+      await withTenant(tenant, async () => {
+        await expect(openCheckout(scoped, actor, { ...input, collector: parent })).rejects.toThrow();
+      });
+      await client`insert into shop_fee_rules(tenant,actor,fixed,bps,revision,enabled) values(${parent},${admin.buyer},0,300,1,true)`;
+      await withTenant(tenant, async () => {
+        await expect(openCheckout(scoped, actor, { ...input, collector: parent })).rejects.toThrow();
+        const cancel = { ...input, requestId: randomUUID(), collector: parent, acceptStandby: true as const };
+        await openCheckout(scoped, actor, cancel);
+        await cancelCheckout(scoped, actor, cancel.requestId);
+      });
+      expect(await balance(db, parent, `wallet:${agent}`)).toBe(0n);
+    }
     const payment = await withTenant(tenant, async () => {
       await expect(openCheckout(scoped, actor, input)).rejects.toThrow();
       expect(await currentCheckout(scoped, actor)).toBeNull();
-      const held = await openCheckout(scoped, actor, { ...input, collector: parent });
+      const held = await openCheckout(scoped, actor, {
+        ...input,
+        collector: parent,
+        acceptStandby: standby ? true : undefined,
+      });
       expect(held?.collector).toBe(parent);
       await expect(buy(scoped, actor, input)).rejects.toThrow('INVALID');
       await expect(
@@ -665,7 +687,9 @@ it('分店代收按成交商户锁定，后续切回本店不影响既有交易'
       return preparePayment(scoped, actor, input.requestId, { provider: 'alipay', cents: '400' });
     });
     await withTenant(parent, () =>
-      setCollector(scoped, platform, admin, { ...rule, merchant: null, revision: 1 }, [channel])
+      setCollector(scoped, platform, admin, { ...rule, standby: false, merchant: null, revision: 1 }, [
+        channel,
+      ])
     );
     expect(await paymentCollector(db, actor, payment.requestId)).toMatchObject({
       collector: parent,
@@ -673,12 +697,20 @@ it('分店代收按成交商户锁定，后续切回本店不影响既有交易'
     });
     const topup = randomUUID();
     await client`insert into alipay_topups(id,tenant,buyer,request_id,merchant,app_id,seller_id,cents,state,trade_no,paid_at)
- values(${topup},${tenant},${buyer},${payment.requestId},${channel.merchant},'2026888838000001','2088888838000001',400,'paid',${topup},clock_timestamp())`;
+ values(${topup},${tenant},${buyer},${payment.requestId},${channel.merchant},${standby ? '2026888838000002' : '2026888838000001'},'2088888838000001',400,'paid',${topup},clock_timestamp())`;
     await platform.transaction((tx) =>
       receive(tx, 'alipay', { tenant, buyer, id: topup, request_id: payment.requestId, cents: '400' })
     );
     expect(await balance(db, parent, `due_to:${tenant}`)).toBe(400n);
     expect(await balance(db, tenant, `due_from:${parent}`)).toBe(-400n);
+    if (standby) {
+      const [sale] = await client`select id from purchases where tenant=${tenant}`;
+      await finish(db, actor, sale.id, 'claimed');
+      expect(await balance(db, parent, `wallet:${agent}`)).toBe(0n);
+      expect(await balance(db, parent, `due_to:${tenant}`)).toBe(388n);
+      expect(await balance(db, tenant, `due_from:${parent}`)).toBe(-388n);
+      expect(await balance(db, parent, 'fee_income')).toBe(12n);
+    }
     expect(
       await client`select state from checkout_payments where request_id=${payment.requestId}`
     ).toMatchObject([{ state: 'applied' }]);

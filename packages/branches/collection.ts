@@ -3,6 +3,7 @@ import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
 import { type Actor, Conflict } from '../store/index.ts';
 export const collectionInput = z.strictObject({
+  standby: z.boolean().optional(),
   inherit: z.boolean().optional(),
   branch: z.uuid(),
   sku: z.uuid().nullable(),
@@ -13,7 +14,7 @@ export type Registration = { tenant: string; platform?: string; merchant: string
 export async function collectionSettings(db: Db, platform: Db, a: Actor, registry: Registration[]) {
   if (a.role !== 'admin' || a.duty) throw new Conflict('FORBIDDEN');
   const rules = await db.execute(
-    sql`select branch,sku,merchant,revision,inherit from collection_rules where tenant=${a.tenant} order by branch,sku`
+    sql`select branch,sku,merchant,revision,inherit,standby from collection_rules where tenant=${a.tenant} order by branch,sku`
   );
   const shops = await db.execute<{ branch: string; slug: string }>(
     sql`select b.branch,d.slug from branches b join branch_directory d on d.tenant=b.branch where b.parent=${a.tenant} order by d.slug`
@@ -39,6 +40,7 @@ export async function setCollector(
   registry: Registration[]
 ) {
   if (a.role !== 'admin' || a.duty) throw new Conflict('FORBIDDEN');
+  if (r.standby && !r.merchant) throw new Conflict('INVALID');
   if (r.inherit && (!r.sku || r.merchant)) throw new Conflict('INVALID');
   if (
     r.merchant &&
@@ -57,10 +59,10 @@ export async function setCollector(
   )
     throw new Conflict('INVALID');
   const [saved] =
-    await db.execute(sql`insert into collection_rules(tenant,branch,sku,actor,merchant,revision,inherit)
- select parent,branch,${r.sku}::uuid,${a.buyer}::uuid,${r.merchant}::text,${r.revision + 1}::int,${r.inherit ?? false}::boolean from branches b
+    await db.execute(sql`insert into collection_rules(tenant,branch,sku,actor,merchant,revision,inherit,standby)
+ select parent,branch,${r.sku}::uuid,${a.buyer}::uuid,${r.merchant}::text,${r.revision + 1}::int,${r.inherit ?? false}::boolean,${r.standby ?? false}::boolean from branches b
  where parent=${a.tenant} and branch=${r.branch} and (${r.revision}::int=0 or exists(select from collection_rules where tenant=${a.tenant} and branch=b.branch and sku is not distinct from ${r.sku} and revision=${r.revision}))
- on conflict(branch,sku) do update set inherit=excluded.inherit,merchant=excluded.merchant,actor=excluded.actor,revision=excluded.revision
+ on conflict(branch,sku) do update set standby=excluded.standby,inherit=excluded.inherit,merchant=excluded.merchant,actor=excluded.actor,revision=excluded.revision
  where collection_rules.revision=${r.revision} returning revision`);
   if (!saved) throw new Conflict('STALE');
   return { ok: true };

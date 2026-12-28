@@ -62,6 +62,7 @@ export const ordersApi = {
   createOrder: async (payload: {
     sku: string;
     collector?: string;
+    acceptStandby?: true;
     saleId?: string;
     expectedCents: string;
     product_id: number;
@@ -137,6 +138,7 @@ export const ordersApi = {
         {
           sku: payload.sku,
           collector: payload.collector,
+          acceptStandby: payload.acceptStandby,
           instant: payload.instant,
           form: payload.form,
           coupon: payload.coupon_code,

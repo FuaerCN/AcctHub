@@ -5,7 +5,7 @@ import { api } from '../../../shop';
 import { host } from '../host';
 import type { BootstrapPayload, Product, UserProfile } from '../types';
 import { directMethods, methods } from './direct-payment';
-import { ApiRequestError, getAuthToken } from './http';
+import { ApiRequestError, getAuthScope, getAuthToken } from './http';
 
 const requested = new URLSearchParams(location.search).get('shop') ?? 'main';
 export async function shop() {
@@ -237,7 +237,12 @@ export function directory(
   return { items, bootstrap, offers, tree };
 }
 export async function loadDirectory() {
-  const result = await readDirectory();
+  const scope = getAuthScope();
+  const assertCurrent = () => {
+    if (scope !== getAuthScope()) throw new DOMException('会话已变更', 'AbortError');
+  };
+  const result = await readDirectory(assertCurrent);
+  assertCurrent();
   if (getAuthToken()) return result;
   const policy = await api(
     z.object({
@@ -259,14 +264,17 @@ export async function loadDirectory() {
           enabled: 1,
           description: '',
         });
+  assertCurrent();
   return result;
 }
-async function readDirectory() {
+async function readDirectory(assertCurrent: () => void) {
   const session = getAuthToken();
   if (session) {
     const store = await api(catalog, session, '/store');
     const { pickRules } = await import('./selection');
+    assertCurrent();
     const pick = await pickRules(session);
+    assertCurrent();
     const { slug } = await api(person, session, '/auth/me');
     const info = await api(
       z.object({
@@ -296,6 +304,7 @@ async function readDirectory() {
       info.presentation
     );
     result.bootstrap.tenant.slug = slug;
+    assertCurrent();
     if (!host.checkout)
       result.bootstrap.payment_methods.push(...(await directMethods(session).catch(() => [])));
     return result;

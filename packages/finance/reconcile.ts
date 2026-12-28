@@ -165,9 +165,10 @@ export async function checkFinance(db: PostgresJsDatabase, tenant: string) {
      ('fee_earned','fee_pending:'||agent,'fee_income',state IN ('earned','reversed')),
      ('fee_released','fee_pending:'||agent,'wallet:'||agent,state='released'),
      ('fee_reversed','fee_income','wallet:'||agent,state='reversed')
-    ) v(kind,debit,credit,applied) WHERE f.tenant=${tenant} AND v.applied AND f.cents>0
+    ) v(kind,debit,credit,applied) WHERE f.tenant=${tenant} AND NOT f.withheld AND v.applied AND f.cents>0
     UNION ALL
     SELECT event,debit,credit,cents FROM prepurchase_ledger WHERE tenant=${tenant}
+    UNION ALL SELECT event,debit,credit,cents FROM withheld_fees WHERE tenant=${tenant}
     UNION ALL SELECT event,debit,credit,cents FROM collection_ledger WHERE tenant=${tenant}
     UNION ALL SELECT event,debit,credit,cents FROM partnership_ledger WHERE tenant=${tenant}
     UNION ALL SELECT event,debit,credit,cents FROM portable_ledger WHERE tenant=${tenant}

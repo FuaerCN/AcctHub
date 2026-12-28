@@ -14,6 +14,7 @@ const policy = z.object({
       sku: z.uuid().nullable(),
       merchant,
       revision: z.int().nonnegative(),
+      standby: z.boolean(),
       inherit: z.boolean(),
     })
   ),

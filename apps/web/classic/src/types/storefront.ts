@@ -77,7 +77,7 @@ export type ProductCustomField = ProductCustomFieldDto;
 export type ProductFaq = ProductFaqDto;
 
 export interface Product {
-  collector?: { id: string; name: string } | null;
+  collector?: { standby?: boolean; id: string; name: string } | null;
   id: number;
   owner_agent_id?: number;
   product_source?: 'platform' | 'tenant_private' | string;
