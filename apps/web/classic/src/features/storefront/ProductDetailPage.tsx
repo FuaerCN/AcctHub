@@ -16,7 +16,7 @@ import { useStorefrontI18n } from '../../i18n/namespaces/storefront';
 import { useDisplayCurrency } from '../../lib/currency';
 import { prefetchProductCheckoutChunk } from '../../lib/routePrefetch';
 import { trapContainerTabFocus } from '../../lib/uiHelpers';
-import { useProductQuery } from '../../queries/storefront.queries';
+import { useProductQuery, useProductsQuery } from '../../queries/storefront.queries';
 import type { BootstrapPayload, OrderRecord, PaymentIntentInfo, UserProfile } from '../../types';
 import { notifyOrderCompletionToast } from './orderCompletionToast';
 import type { MobileCheckoutSummary } from './ProductCheckoutForm';
@@ -60,6 +60,31 @@ interface ProductDetailPageProps {
   onOpenAuth: () => void;
 }
 
+function Alternatives({ category, id }: { category: string; id: number }) {
+  const sf = useStorefrontI18n();
+  const { formatMoney } = useDisplayCurrency();
+  const products = useProductsQuery({ category });
+  const matches = products.data?.items
+    .filter((p) => p.id !== id && p.available_stock > 0 && p.category?.slug === category)
+    .slice(0, 3);
+  if (!matches?.length) return null;
+  return (
+    <aside className="mb-5 rounded-2xl border border-[var(--border-color)] p-4 text-sm">
+      <h2 className="font-semibold mb-2">{sf.alternatives}</h2>
+      <div className="flex flex-wrap gap-2">
+        {matches.map((p) => (
+          <Link
+            key={p.id}
+            className="rounded-xl px-3 py-2 bg-[var(--bg-subtle)] hover:text-[var(--accent)] break-words max-w-full"
+            to={`/item/${p.slug || p.id}`}
+          >
+            {p.title} · {formatMoney(p.price)}
+          </Link>
+        ))}
+      </div>
+    </aside>
+  );
+}
 export function ProductDetailPage({
   bootstrap,
   user,
@@ -262,6 +287,9 @@ export function ProductDetailPage({
         <span className="font-mono-num hidden sm:inline">ITEM #{product.id}</span>
       </nav>
 
+      {isSoldOut && product.category?.slug && (
+        <Alternatives category={product.category.slug} id={product.id} />
+      )}
       {isRebuy && (
         <div
           className="mb-5 px-4 py-3 rounded-2xl border flex items-center gap-2 text-xs font-medium"

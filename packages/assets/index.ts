@@ -41,6 +41,15 @@ export const renewal = z.strictObject({
   expectedCents: z.string().regex(/^[1-9]\d{0,18}$/),
   revision: z.int().positive(),
 });
+export const renewalBatch = z
+  .array(renewal.omit({ form: true }).extend({ id: uuid }))
+  .min(2)
+  .max(10)
+  .refine(
+    (rows) =>
+      new Set(rows.map((r) => r.id)).size === rows.length &&
+      new Set(rows.map((r) => r.requestId)).size === rows.length
+  );
 const device = z.string().trim().min(1).max(160);
 export const operation = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('activate'), device, label: z.string().trim().min(1).max(64) }),
@@ -212,6 +221,16 @@ export async function renew(db: Db, a: Actor, id: string, input: z.infer<typeof 
   });
 }
 
+// 统一加锁顺序。任一项价格或版本失效时，外层事务撤销整批续费。
+export function renewBatch(db: Db, actor: Actor, rows: z.infer<typeof renewalBatch>) {
+  return db.transaction(async (tx) => {
+    const result = [];
+    for (const { id, ...cmd } of [...rows].sort((a, b) => a.id.localeCompare(b.id))) {
+      result.push(await renew(tx, actor, id, cmd));
+    }
+    return result;
+  });
+}
 export async function license(
   db: Db,
   { tenant, buyer }: Actor,

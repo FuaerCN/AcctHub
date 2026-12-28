@@ -10,6 +10,7 @@ const zh = {
   expired: '已到期',
   acquired: '领取时间',
   days: '天',
+  batch: '批量续费',
   renew: '续费',
   caution:
     '从钱包扣款并消费一份库存，提前续费从原到期日顺延，过期后从领取日重算。需审核时请在订单中完成领取。',
@@ -59,6 +60,7 @@ const labels: Record<string, Labels> = {
     expired: '已到期',
     acquired: '領取時間',
     days: '天',
+    batch: '批次續費',
     renew: '續費',
     caution:
       '從錢包扣款並消耗一份庫存，提前續費從原到期日順延，過期後從領取日重算。需審核時請在訂單中完成領取。',
@@ -105,6 +107,7 @@ const labels: Record<string, Labels> = {
     expired: 'Expired',
     acquired: 'Claimed',
     days: 'days',
+    batch: 'Renew selected',
     renew: 'Renew',
     caution:
       'Uses wallet funds and one stock unit. Time extends from expiry or from claim for expired plans. Claim reviewed renewals in your orders.',
@@ -151,6 +154,7 @@ const labels: Record<string, Labels> = {
     expired: '期限切れ',
     acquired: '受取日時',
     days: '日',
+    batch: '一括更新',
     renew: '更新',
     caution:
       'ウォレットから支払い、在庫を1件消費します。有効期間中は満了日から、期限切れの場合は受取日から延長します。審査後は注文画面で受け取ってください。',
@@ -197,6 +201,7 @@ const labels: Record<string, Labels> = {
     expired: '만료됨',
     acquired: '수령일',
     days: '일',
+    batch: '일괄 갱신',
     renew: '갱신',
     caution:
       '지갑 잔액과 재고 1개를 사용합니다. 만료 전에는 기존 만료일부터, 만료 후에는 수령일부터 연장됩니다. 승인 후 주문에서 수령하세요.',

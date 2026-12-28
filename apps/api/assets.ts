@@ -11,6 +11,8 @@ import {
   query,
   renew,
   renewal,
+  renewalBatch,
+  renewBatch,
   rule,
   setFavorite,
   settings,
@@ -30,6 +32,11 @@ export function installAssets(app: Hono<{ Variables: { actor: Actor } }>, db: Db
     if (!data.success) return c.json({ code: 'INVALID' }, 400);
     await setFavorite(db, c.get('actor'), data.data);
     return c.json({ ok: true });
+  });
+  app.post('/api/assets/renew', async (c) => {
+    const data = renewalBatch.safeParse(await c.req.json().catch(() => null));
+    if (!data.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await renewBatch(db, c.get('actor'), data.data));
   });
   app.post('/api/assets/:id/renew', async (c) => {
     const id = z.uuid().toLowerCase().safeParse(c.req.param('id'));

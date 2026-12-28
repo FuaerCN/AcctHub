@@ -96,18 +96,37 @@ export function useCheckoutCoupon(params: {
     setValidatingCoupon(true);
     setCouponError('');
     try {
-      const res = await validateCouponMutation.mutateAsync({
-        code,
-        subtotal: ctx.preCouponTotal,
-        product_id: ctx.productId,
-        spec_id: ctx.specId,
-        quantity: ctx.quantity,
-        selected_card_id: ctx.selectedCardId,
-        use_promo_balance: ctx.usePromoBalance || undefined,
-        group_buy_mode: ctx.effectiveGroupBuyMode,
-        group_buy_code: ctx.effectiveGroupBuyCode,
-        ...(ctx.trimmedAccessCode ? { access_code: ctx.trimmedAccessCode } : {}),
-      });
+      const codes = [
+        ...new Set(
+          code
+            .split(/[,，]/)
+            .map((v) => v.trim())
+            .filter(Boolean)
+        ),
+      ];
+      if (!codes.length || codes.length > 3) throw new Error(sf.couponPlaceholder);
+      let res: Awaited<ReturnType<typeof validateCouponMutation.mutateAsync>> | undefined;
+      for (const candidate of codes) {
+        if (couponReqSeqRef.current !== reqSeq || latestScopeRef.current !== reqScope) return;
+        try {
+          const offer = await validateCouponMutation.mutateAsync({
+            code: candidate,
+            subtotal: ctx.preCouponTotal,
+            product_id: ctx.productId,
+            spec_id: ctx.specId,
+            quantity: ctx.quantity,
+            selected_card_id: ctx.selectedCardId,
+            use_promo_balance: ctx.usePromoBalance || undefined,
+            group_buy_mode: ctx.effectiveGroupBuyMode,
+            group_buy_code: ctx.effectiveGroupBuyCode,
+            ...(ctx.trimmedAccessCode ? { access_code: ctx.trimmedAccessCode } : {}),
+          });
+          if (!res || offer.discount_amount > res.discount_amount) res = offer;
+        } catch (err) {
+          if (!(err instanceof Error) || !['UNAVAILABLE', 'INVALID'].includes(err.message)) throw err;
+        }
+      }
+      if (!res) throw new Error(sf.errCouponInvalid);
       if (couponReqSeqRef.current !== reqSeq || latestScopeRef.current !== reqScope) return;
       setAppliedCoupon({
         code: res.coupon.code,

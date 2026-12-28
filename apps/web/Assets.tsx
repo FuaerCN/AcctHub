@@ -447,6 +447,116 @@ function Renewal({ session, t, lang, item, offer }: Local & { item: Asset; offer
   );
 }
 
+const batchRows = z
+  .array(intent.extend({ id: z.uuid() }))
+  .min(2)
+  .max(10);
+function BatchRenewal({ session, lang, t, items, offers }: Local & { items: Asset[]; offers: Offer[] }) {
+  const w = words(lang),
+    client = useQueryClient();
+  const [selected, select] = useState<string[]>([]);
+  const choices = items.flatMap((item) => {
+    const offer = offers.find((o) => o.sku === item.sku);
+    if (
+      !offer ||
+      offer.hasForm ||
+      offer.available < 1 ||
+      item.kind !== 'license' ||
+      !item.renewRevision ||
+      !item.renewDays ||
+      item.state === 'revoked' ||
+      item.renewals.some((r) => r.state === 'reserved')
+    )
+      return [];
+    return [
+      {
+        id: item.id,
+        title: item.title,
+        days: item.renewDays,
+        revision: item.renewRevision,
+        expectedCents: offer.price,
+      },
+    ];
+  });
+  const rows = choices.filter((r) => selected.includes(r.id));
+  const key = `accthub.batch.${items
+    .map((i) => i.id)
+    .sort()
+    .join('.')}`;
+  const [pending, setPending] = useState(() => {
+    try {
+      return batchRows.safeParse(JSON.parse(sessionStorage.getItem(key) ?? 'null')).data;
+    } catch {
+      return undefined;
+    }
+  });
+  const pay = useMutation({
+    mutationFn: async () => {
+      const cmd = pending ?? batchRows.parse(rows.map((r) => ({ ...r, requestId: crypto.randomUUID() })));
+      try {
+        if (!pending && cmd.some((r) => sessionStorage.getItem(`accthub.renew.${r.id}`)))
+          throw new Error('STORAGE');
+        sessionStorage.setItem(key, JSON.stringify(cmd));
+      } catch {
+        throw new Error('STORAGE');
+      }
+      setPending(cmd);
+      return api(
+        z.array(z.object({ id: z.uuid(), state: states })).length(cmd.length),
+        session,
+        '/assets/renew',
+        post(cmd)
+      );
+    },
+    onSettled: async (_, error) => {
+      if (!error || !['INTERNAL', 'UNAUTHORIZED', 'RATE_LIMITED', 'STORAGE'].includes(issue(error))) {
+        setPending(undefined);
+        select([]);
+        try {
+          sessionStorage.removeItem(key);
+        } catch {
+          /* 原请求号可再次核对。 */
+        }
+      }
+      for (const name of ['assets', 'store', 'orders', 'seats'])
+        await client.invalidateQueries({ queryKey: [name] });
+    },
+  });
+  if (choices.length < 2 && !pending) return null;
+  const order = pending ?? rows;
+  const total = money(order.reduce((sum, r) => sum + BigInt(r.expectedCents), 0n).toString());
+  return (
+    <details open={pending ? true : undefined}>
+      <summary>{w.batch}</summary>
+      <p>{w.caution}</p>
+      {choices.map((r) => (
+        <div key={r.id}>
+          <label>
+            <input
+              type="checkbox"
+              checked={order.some((i) => i.id === r.id)}
+              disabled={!!pending || pay.isPending || (rows.length >= 10 && !selected.includes(r.id))}
+              onChange={() => {
+                pay.reset();
+                select((ids) => (ids.includes(r.id) ? ids.filter((id) => id !== r.id) : [...ids, r.id]));
+              }}
+            />
+            {r.title} · {r.id.slice(-8)} · {r.days} {w.days} · {money(r.expectedCents)}
+          </label>
+        </div>
+      ))}
+      {pending && !pay.isPending && <p role="alert">{w.pending}</p>}
+      <button type="button" disabled={order.length < 2 || pay.isPending} onClick={() => pay.mutate()}>
+        {pending ? t.retry : w.batch} ({order.length}) · {total}
+      </button>
+      {pay.data?.some((r) => r.state === 'reserved') ? (
+        <p role="status">{t.reviewLabel}</p>
+      ) : (
+        <Notice t={t} result={pay} />
+      )}
+    </details>
+  );
+}
 function Library({ session, t, lang, admin, onBuy, onSupport, due }: View) {
   const w = words(lang);
   const [page, setPage] = useState(0);
@@ -559,6 +669,14 @@ function Library({ session, t, lang, admin, onBuy, onSupport, due }: View) {
       {listing.isPending && <p>{t.busy}</p>}
       {listing.error && <p role="alert">{t[issue(listing.error)]}</p>}
       {listing.data?.items.length === 0 && <p>{t.empty}</p>}
+      {listing.data && (
+        <BatchRenewal
+          key={listing.data.items.map((i) => i.id).join('.')}
+          {...params}
+          items={listing.data.items}
+          offers={offers}
+        />
+      )}
       {listing.data?.items.map((item) => {
         const offer = offers.find((o) => o.sku === item.sku);
         const active = item.state === 'active' || item.state === 'due';

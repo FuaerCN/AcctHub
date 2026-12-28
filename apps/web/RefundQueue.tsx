@@ -133,7 +133,13 @@ const refunds = z.array(
     status: z.enum(['waiting', 'processing', 'returned', 'failed', 'wallet']),
   })
 );
-export function RefundQueue({ session, t, lang, checkout }: Props & { lang: string; checkout?: string }) {
+export function RefundQueue({
+  session,
+  t,
+  lang,
+  checkout,
+  showEmpty,
+}: Props & { lang: string; checkout?: string; showEmpty?: boolean }) {
   const w = service(lang);
   const client = useQueryClient();
   const list = useQuery({
@@ -172,7 +178,7 @@ export function RefundQueue({ session, t, lang, checkout }: Props & { lang: stri
         </button>
       </p>
     );
-  if (!list.data?.length) return null;
+  if (!list.data?.length) return showEmpty ? <p role="status">{list.isPending ? t.busy : t.empty}</p> : null;
   return (
     <section>
       <h3>{w.title}</h3>

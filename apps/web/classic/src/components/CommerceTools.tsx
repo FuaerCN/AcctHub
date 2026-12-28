@@ -85,7 +85,7 @@ export function CommerceTools({
     reports: <Reports {...common} />,
     statements: <Statements {...common} />,
     returns: <Returns {...common} />,
-    refunds: <RefundQueue {...common} />,
+    refunds: <RefundQueue showEmpty {...common} />,
     hooks: <Hooks {...common} />,
     trading: <Trading {...common} />,
     upstream: <Upstream {...common} />,

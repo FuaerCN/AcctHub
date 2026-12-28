@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { afterAll, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { createApp } from '../../apps/api/app.ts';
 import { createTenant, issueSession } from '../identity/index.ts';
 import { post } from '../ledger/index.ts';
@@ -179,4 +180,24 @@ it('收藏按买家隔离，下载先验摘要，同号重试不计次，越权�
     vi.unstubAllEnvs();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+it('批量续费同号重试只扣一次，重复来源拒绝，末项版本变化时整批回滚', async () => {
+  const { owner, user, config, cmd, claim } = await fixture();
+  expect((await owner('manage/assets', config)).status).toBe(200);
+  const a = await claim();
+  const { id: b } = z
+    .object({ id: z.uuid() })
+    .parse(await (await user('orders', { ...cmd, requestId: randomUUID() })).json());
+  expect((await user(`orders/${b}/claim`, {})).status).toBe(200);
+  const rows = [a, b]
+    .sort()
+    .map((id) => ({ id, revision: 1, requestId: randomUUID(), expectedCents: '500' }));
+  const send = (items: typeof rows) => user('assets/renew', items);
+  expect((await send([rows[0], rows[0]])).status).toBe(400);
+  expect((await send([rows[0], { ...rows[1], revision: 5 }])).status).toBe(409);
+  expect(await (await user('store')).json()).toMatchObject({ balance: '4000' });
+  expect((await send(rows)).status).toBe(200);
+  expect((await send([...rows].reverse())).status).toBe(200);
+  expect(await (await user('store')).json()).toMatchObject({ balance: '3000' });
 });
