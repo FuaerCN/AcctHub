@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { chromium, expect } from '@playwright/test';
 import { products } from './products.ts';
@@ -10,24 +9,13 @@ export async function classicBrowser(origin) {
     const errors = [];
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     page.setDefaultTimeout(18000);
-    const artifacts = resolve('apps/web/classic/dist');
-    const sandbox = resolve('apps/web/classic/build');
-    for (const file of readdirSync(`${artifacts}/assets`).filter((x) => x.endsWith('.js'))) {
-      const content = readFileSync(`${artifacts}/assets/${file}`, 'utf8');
-      if (
-        /@accthub\.dev|demo-(member|admin|agent|cashier)|\/demo\/login|mock_sandbox|demo_instant|alipay_demo|wechat_demo|内置演示|沙盒测试|仿真沙盒|Built-in Full-Flow Sandbox Adapter|模拟支付|模拟账号登录|accthub\.demo\.seed/.test(
-          content
-        )
-      )
-        throw new Error(`正式构建存在演示内容 ${file}`);
-    }
-    // 只替换静态文件。接口调用始终交给本机 Worker 和独立 PostgreSQL。
-    await page.route('**/*', (route) => {
-      const url = new URL(route.request().url());
-      if (url.origin !== origin) return route.abort();
-      if (url.pathname.startsWith('/api/')) return route.continue();
-      const asset = /^\/(?:assets\/[\w.-]+|theme-preload\.js|favicon\.svg)$/.test(url.pathname);
-      return route.fulfill({ path: sandbox + (asset ? url.pathname : '/index.html') });
+    // 通过 Worker 本身验证静态资源与深链接，禁止外部字体影响回归。
+    await page.route('**/*', (route) =>
+      new URL(route.request().url()).origin === origin ? route.continue() : route.abort()
+    );
+    page.on('request', (request) => {
+      const path = new URL(request.url()).pathname;
+      if (/^\/api\/(topups|usdt|alipay|epay)$/.test(path)) errors.push(path);
     });
     page.on('pageerror', (e) => errors.push(e.name));
     page.on('response', (r) => {

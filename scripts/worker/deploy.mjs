@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { browserCheck } from './browser.mjs';
+import { classicBrowser } from './classic-browser.mjs';
 import { verify } from './verify.mjs';
 
 const {
@@ -80,7 +80,7 @@ try {
     }
     console.log('核对演示站', target, revision);
     await verify(target, revision);
-    await browserCheck(target);
+    await classicBrowser(target);
   }
 } finally {
   rmSync(dir, { force: true, recursive: true });

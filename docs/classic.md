@@ -1,6 +1,6 @@
 # Beta 2 商城验收
 
-本入口复用 `v0.1.0-beta.2` 的组件、路由和样式，业务请求使用新版 PostgreSQL 接口。它不读取旧站数据库。默认发布入口切换前，不能用本页的本地结果推断线上版本。
+本入口复用 `v0.1.0-beta.2` 的组件、路由和样式，业务请求使用新版 PostgreSQL 接口。它不读取旧站数据库。正式构建输出到 `apps/web/dist`，演示构建输出到 `scripts/worker/dist`。旧版测试页面只由 `build:fixture` 生成，用于保留既有浏览器交易回归。
 
 ## 分店直收与补扣
 
@@ -18,4 +18,4 @@
 
 ## 本地复核
 
-依次运行 `pnpm run check`、`pnpm run test:classic` 和 `node scripts/classic-coverage.mjs --formal --list`。需要保存截图时，在执行第二条命令前将 `CLASSIC_SCREENSHOTS` 设置为仓库外的目录。静态检查只匹配请求方法和路径。截图、演示模拟操作与真实 PostgreSQL 事务测试分别验收，不能互相替代。
+运行 `pnpm run check`，其中已包含 `pnpm run test:classic`。另外运行 `node scripts/classic-coverage.mjs --formal --list`。需要保存截图时，在执行浏览器测试前将 `CLASSIC_SCREENSHOTS` 设置为仓库外的目录。静态检查只匹配请求方法和路径。截图、演示模拟操作与真实 PostgreSQL 事务测试分别验收，不能互相替代。

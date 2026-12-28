@@ -45,6 +45,8 @@ try {
   for (const path of ['init.mjs', 'Store.Dockerfile', 'Store.Dockerfile.dockerignore'])
     copy(`scripts/selfhost/${path}`, path);
   copy('apps/web/dist/index.html');
+  copy('apps/web/dist/favicon.svg');
+  copy('apps/web/dist/theme-preload.js');
   for (const file of readdirSync('apps/web/dist/assets')) {
     if (!/^[\w.-]+\.(css|js|woff2|svg|png)$/.test(file)) throw new Error('出现未核准的前端产物');
     copy(`apps/web/dist/assets/${file}`);
@@ -56,7 +58,7 @@ try {
   writeFileSync(join(root, 'README.md'), guide);
   // 前端已编译，服务端只安装运行依赖。沿用锁文件，离线裁剪开发工具。
   delete pkg.devDependencies;
-  for (const key of ['react', 'react-dom', 'lucide-react', '@tanstack/react-query'])
+  for (const key of ['react', 'react-dom', 'react-router-dom', 'lucide-react', '@tanstack/react-query'])
     delete pkg.dependencies[key];
   pkg.scripts = {
     start: 'node apps/api/main.ts',
@@ -74,7 +76,7 @@ try {
     if (
       !file.isFile() ||
       /^(\.env|demo|mock)|\.test\.|\.(key|pem|log|map)$/.test(file.name) ||
-      /admin@accthub\.dev|member@accthub\.dev|demo@accthub\.dev|demo-member|demo-reset|demo-cashier|demo-voucher|demo\/(login|cashier)|accthub\.demo\.seed|模拟账号登录|wrangler|playwright|vitest/.test(
+      /admin@accthub\.dev|member@accthub\.dev|demo@accthub\.dev|mock_sandbox|demo_instant|alipay_demo|wechat_demo|模拟支付|demo-member|demo-reset|demo-cashier|demo-voucher|demo\/(login|cashier)|accthub\.demo\.seed|模拟账号登录|wrangler|playwright|vitest/.test(
         readFileSync(join(file.parentPath, file.name), 'utf8')
       )
     )

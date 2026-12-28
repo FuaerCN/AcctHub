@@ -23,7 +23,7 @@ const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosnif
 const reply = (value: unknown, status = 200) => Response.json(value, { status, headers });
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 export function actorFor(seed: string, day: string) {
-  const hex = digest(`market4|${day}|${seed}`);
+  const hex = digest(`market5|${day}|${seed}`);
   return hex.slice(0, 32).replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12})$/, '$1-$2-4$3-8$4-$5');
 }
 export function database(raw: string) {

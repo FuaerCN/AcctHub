@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { sql } from 'drizzle-orm';
@@ -43,6 +44,18 @@ app.get('/readyz', async (c) => {
   return c.json({ ready: false }, 503);
 });
 app.use('/*', serveStatic({ root: './apps/web/dist' }));
+const document = readFileSync('./apps/web/dist/index.html', 'utf8');
+app.get('*', (c) => {
+  if (
+    c.req.path === '/api' ||
+    c.req.path.startsWith('/api/') ||
+    c.req.path.startsWith('/assets/') ||
+    !c.req.header('accept')?.includes('text/html')
+  )
+    return c.notFound();
+  c.header('Cache-Control', 'no-cache');
+  return c.html(document);
+});
 const server = serve({
   fetch: (request, env) =>
     allowed(request, env.incoming.socket.remoteAddress)

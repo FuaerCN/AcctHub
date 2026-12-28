@@ -93,7 +93,7 @@ if (!process.env.ACCT_TEST_URL) throw new Error('仅支持独立测试库');
 const client = postgres(process.env.ACCT_TEST_URL, { connection: { 'accthub.tenant': 'system' } });
 const db = drizzle(client);
 const app = createApp(db);
-app.use('/*', serveStatic({ root: './apps/web/dist' }));
+app.use('/*', serveStatic({ root: './apps/web/build' }));
 const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
 try {
   await once(server, 'listening');

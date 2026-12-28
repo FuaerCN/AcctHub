@@ -4,7 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { unstable_dev } from 'wrangler';
 import { temporaryDatabase, waitForMemory } from '../temporary-postgres.ts';
-import { browserCheck } from './browser.mjs';
+import { classicBrowser } from './classic-browser.mjs';
 import { actorFor, database } from './index.ts';
 import { verify } from './verify.mjs';
 
@@ -20,7 +20,7 @@ if (existsSync(release))
   for (const file of readdirSync(release).filter((f) => f.endsWith('.js'))) {
     assert.doesNotMatch(
       readFileSync(`${release}/${file}`, 'utf8'),
-      /admin@accthub\.dev|member@accthub\.dev|demo@accthub\.dev|demo-member|demo-reset|demo-cashier|demo-voucher|demo\/cashier|demo\/login|accthub\.demo\.seed|模拟账号登录/
+      /admin@accthub\.dev|member@accthub\.dev|demo@accthub\.dev|mock_sandbox|demo_instant|alipay_demo|wechat_demo|模拟支付|demo-member|demo-reset|demo-cashier|demo-voucher|demo\/cashier|demo\/login|accthub\.demo\.seed|模拟账号登录/
     );
   }
 const seed = randomBytes(32).toString('hex');
@@ -59,10 +59,7 @@ try {
   assert.equal((await fetch(`${origin}/`)).status, 200);
   await verify(origin, revision);
   await waitForMemory('浏览器');
-  if (process.argv.includes('--classic')) {
-    const { classicBrowser } = await import('./classic-browser.mjs');
-    await classicBrowser(origin);
-  } else await browserCheck(origin);
+  await classicBrowser(origin);
 } finally {
   try {
     await worker?.stop();

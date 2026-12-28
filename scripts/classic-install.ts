@@ -17,7 +17,7 @@ if (
   throw new Error('只允许临时本地数据库');
 const client = postgres(process.env.ACCT_TEST_URL, { max: 3 });
 const app = createApp(drizzle(client));
-const root = './apps/web/classic/dist';
+const root = './apps/web/dist';
 app.use('/*', serveStatic({ root }));
 app.get('*', (c) =>
   c.req.path.startsWith('/api/') ? c.notFound() : c.html(readFileSync(`${root}/index.html`, 'utf8'))
