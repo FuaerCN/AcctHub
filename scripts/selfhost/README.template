@@ -1,0 +1,41 @@
+# AcctHub __VERSION__ 自托管安装包
+
+源版本 [__SHORT__](https://github.com/GXSZone/AcctHub/tree/__COMMIT__)。已包含编译后的商城、API、任务进程、82 项迁移及运维工具。请使用支持 Linux 容器的 Docker 和 Compose v2。首次构建联网下载基础镜像与锁定的运行依赖。
+
+## 首次安装
+
+在解压后的目录操作，首次安装使用空数据卷。请先确认同名项目 accthub-pg 不存在。需要并存时给每个目录指定不同 COMPOSE_PROJECT_NAME 和 STORE_PORT。下列命令使用默认项目和本机端口 3100。请将管理员邮箱改为你自己的地址，密码长度为 12 至 128 个字符。
+
+### Windows PowerShell 7
+
+```powershell
+docker run --rm --network none -v "${PWD}:/install" -w /install node:24.19.0-bookworm-slim node init.mjs
+docker compose -f compose.postgres.yaml up -d --build --wait
+$env:ACCT_ADMIN_PASSWORD = Read-Host -MaskInput '管理员密码'
+try {
+  docker compose -f compose.postgres.yaml exec -T -e ACCT_ADMIN_PASSWORD api node packages/identity/create-tenant.ts main admin@example.org
+} finally {
+  Remove-Item Env:ACCT_ADMIN_PASSWORD
+}
+```
+
+### Linux 或 macOS Bash
+
+```bash
+docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/install" -w /install node:24.19.0-bookworm-slim node init.mjs
+docker compose -f compose.postgres.yaml up -d --build --wait
+read -rsp '管理员密码 ' ACCT_ADMIN_PASSWORD
+export ACCT_ADMIN_PASSWORD
+docker compose -f compose.postgres.yaml exec -T -e ACCT_ADMIN_PASSWORD api node packages/identity/create-tenant.ts main admin@example.org
+unset ACCT_ADMIN_PASSWORD
+```
+
+逐条执行，遇错请停止。已安装 Node 24 的主机也可直接执行 `node init.mjs` 代替第一条命令。初始化只创建本地 .env，已有文件会拒绝覆盖。请限制文件访问权限，独立备份 .env 和数据库，遗失密钥可能导致数据无法解密。
+
+## 使用
+
+打开 [主店](http://127.0.0.1:3100/?shop=main) 使用刚创建的管理员身份登录，添加商品、补充库存并发布。管理后台、对账、密钥轮换和支付渠道说明见[对应版本手册](https://github.com/GXSZone/AcctHub/blob/__VERSION__/docs/postgres-store.md)。公开访问前须配置域名、HTTPS、密钥托管与渠道凭据。默认仅监听回环地址。
+
+运行 `docker compose -f compose.postgres.yaml down` 停止服务并保留数据卷。重启使用 `docker compose -f compose.postgres.yaml up -d --wait`。升级请先按[切换与回退指南](https://github.com/GXSZone/AcctHub/blob/__VERSION__/docs/release.md)备份并复用原配置，禁止重复初始化。
+
+本包适用于 PostgreSQL 16，旧版 D1 数据无法原地升级。完整开发源码和许可证见版本链接及包内 LICENSE。

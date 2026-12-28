@@ -8,6 +8,10 @@
 
 [文档目录](docs/README.md) · [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [版本变化](CHANGELOG.md) · [Apache-2.0](LICENSE)
 
+## 下载自托管版
+
+在[版本发布页](https://github.com/GXSZone/AcctHub/releases)选择 `AcctHub-v…-selfhost.zip`，用同页 `SHA256SUMS` 核对摘要，解压后按包内 README 操作。首次构建需要 Docker Compose 和网络连接。包内包含编译后的正式商城和服务端运行文件，首次安装自行创建管理员。GitHub 自动生成的 Source code 是完整开发仓库，含演示、测试与工程工具。
+
 ## 在线体验
 
 [打开演示商城](https://accthub-demo.gxszone.workers.dev) · [演示部署与限制](docs/worker-demo.md)

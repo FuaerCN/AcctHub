@@ -20,6 +20,19 @@ export async function browserCheck(origin) {
       await expect(page.locator('html')).toHaveAttribute('lang', lang);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     }
+    const openRole = async (role, tab, endpoint) => {
+      await page.click('#logout');
+      await page.click(`#demo-${role}`);
+      await expect(page.locator('#demo-Stripe')).toBeEnabled({ timeout: 15000 });
+      await page.waitForLoadState('networkidle');
+      const [response] = await Promise.all([
+        page.waitForResponse((r) => new URL(r.url()).pathname === endpoint),
+        page.click(tab),
+      ]);
+      assert.equal(response.status(), 200, endpoint);
+      await response.finished();
+      await page.waitForLoadState('networkidle');
+    };
     await page.click('#demo-member');
     const offer = page.locator('article[id^=offer-]').filter({ hasText: 'Studio' });
     await offer.getByRole('button', { name: '购买', exact: true }).click();
@@ -36,17 +49,15 @@ export async function browserCheck(origin) {
     await expect(page.locator('#demo-Stripe')).toContainText('已到账');
     await page.click('#demo-voucher');
     await expect(page.locator('#demo-voucher')).toHaveCount(0);
-    await page.click('#logout');
-    await page.click('#demo-admin');
-    await page.click('#nav-manage');
-    await page.click('#logout');
-    await page.click('#demo-agent');
-    await page.click('#nav-agent');
+    await page.waitForLoadState('networkidle');
+    await openRole('admin', '#nav-manage', '/api/manage/desk/summary');
+    await openRole('agent', '#nav-agent', '/api/agent/key');
     page.once('dialog', (dialog) => dialog.accept());
     await page.click('#demo-reset');
     await page.click('#demo-member');
     await expect(offer).toBeVisible();
     await expect(page.locator('article[data-order]')).toHaveCount(0);
+    await page.waitForLoadState('networkidle');
     assert.deepEqual(errors, []);
     console.log('五语模拟登录、移动端购买、后台与分销入口、重置后新店通过');
   } finally {

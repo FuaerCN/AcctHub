@@ -51,6 +51,8 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium firefox webkit
       - name: 临时数据库、生产构建与浏览器回归
         run: pnpm run test:integration
+      - name: 按正式交付清单打包并检查模拟入口隔离
+        run: pnpm run release:pack
       - name: 隔离镜像、双实例、证书及数据密钥轮换
         run: pnpm run test:stack
       - name: 中断恢复和并发交易

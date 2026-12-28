@@ -19,6 +19,7 @@
   "scripts": {
     "dev": "pnpm run build && node --watch apps/api/main.ts",
     "build": "vite build apps/web",
+    "release:pack": "pnpm run build && node scripts/selfhost/build.mjs",
     "start": "node apps/api/main.ts",
     "keys": "node scripts/keys.ts",
     "test:stack": "node scripts/test-stack.mjs",

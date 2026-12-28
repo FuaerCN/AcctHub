@@ -1,0 +1,16 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps/
+!apps/**
+!packages/
+!packages/**
+!scripts/
+!scripts/**
+**/.env*
+**/node_modules
+**/*.log
+**/*.pem
+**/*.key
+**/*.test.ts
