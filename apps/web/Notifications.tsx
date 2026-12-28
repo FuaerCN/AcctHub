@@ -331,12 +331,12 @@ function Watches(props: Common) {
     </>
   );
 }
-export default function Notifications(props: Common) {
-  const [opened, open] = useState(false),
+export default function Notifications(props: Common & { expanded?: boolean }) {
+  const [opened, open] = useState(!!props.expanded),
     [watch, change] = useState(false);
   const w = words(props.lang);
   return (
-    <details id="notifications" onToggle={(e) => open(e.currentTarget.open)}>
+    <details id="notifications" open={props.expanded} onToggle={(e) => open(e.currentTarget.open)}>
       <summary>{w.title}</summary>
       {opened && (
         <>

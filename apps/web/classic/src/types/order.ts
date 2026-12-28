@@ -73,6 +73,7 @@ export interface PaymentIntentInfo {
 }
 
 export interface OrderRecord {
+  sku?: string;
   id?: number;
   order_no: string;
   public_order_no?: string | null;

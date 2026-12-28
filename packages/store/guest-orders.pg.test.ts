@@ -94,7 +94,15 @@ it('游客按单隔离，支付与查单口令、交付退款及邮箱关联保�
       const id = row.id;
       expect(await ok('/guest/receipt', secret)).toMatchObject({ orders: [{ id, reviewPending: true }] });
       expect((await call(`/orders/${id}/claim`, secret, {})).ok).toBe(false);
+      const detail = `/orders/${id}`;
+      expect(await ok(detail, secret)).toMatchObject({
+        reservedAt: expect.any(String),
+        receivedAt: expect.any(String),
+        reviewAt: expect.any(String),
+        approvedAt: null,
+      });
       expect(await approve(drizzle(client), admin, id)).toBe(true);
+      expect(await ok(detail, secret)).toMatchObject({ approvedAt: expect.any(String), finishedAt: null });
       expect(await ok('/guest/receipt', secret)).toMatchObject({
         checkout: { state: 'paid' },
         orders: [{ id, reviewPending: false, state: 'reserved' }],
@@ -107,6 +115,7 @@ it('游客按单隔离，支付与查单口令、交付退款及邮箱关联保�
         state: action === 'claim' ? 'claimed' : 'refunded',
       });
       expect(await balance(drizzle(client), tenant, `wallet:${buyer}`)).toBe(0n);
+      expect(await ok(detail, recovered.token)).toMatchObject({ finishedAt: expect.any(String) });
       if (action === 'refund')
         expect(await ok('/refunds', recovered.token)).toMatchObject([{ status: 'waiting' }]);
     }

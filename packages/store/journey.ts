@@ -15,6 +15,12 @@ export const deliveryFacts = sql`jsonb_build_object(
 
 export async function orderDetail(db: Db, { tenant, buyer }: Actor, id: string) {
   const [row] = await db.execute(sql`select ${orderFields},request_id as "requestId",
+ (select c.created_at from checkouts c where c.tenant=purchases.tenant and c.buyer=purchases.buyer and c.request_id=purchases.request_id) as "reservedAt",
+ (select cp.received_at from checkout_payments cp where cp.tenant=purchases.tenant and cp.buyer=purchases.buyer and cp.checkout_id=purchases.request_id and cp.state='applied') as "receivedAt",
+ (select r.requested_at from fulfillment_reviews r where r.tenant=purchases.tenant and r.order_id=purchases.id) as "reviewAt",
+ (select a.approved_at from fulfillment_approvals a where a.tenant=purchases.tenant and a.order_id=purchases.id) as "approvedAt",
+ (select jsonb_agg(jsonb_build_object('at',e.created_at,'action',e.action,'staff',e.staff) order by e.revision)
+ from support_events e where e.tenant=purchases.tenant and e.order_id=purchases.id) as "serviceHistory",
  (select ${deliveryFacts} from purchases p where p.tenant=purchases.tenant and p.id=purchases.id) as delivery,
  (select jsonb_build_object('at',created_at,'action',action,'staff',staff,'category',category)
  from support_events where tenant=purchases.tenant and order_id=purchases.id order by revision desc limit 1) as service,

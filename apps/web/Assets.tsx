@@ -619,10 +619,10 @@ function Library({ session, t, lang, admin, onBuy, onSupport, due }: View) {
     </>
   );
 }
-export default function Assets(props: View) {
-  const [open, setOpen] = useState(false);
+export default function Assets(props: View & { expanded?: boolean }) {
+  const [open, setOpen] = useState(!!props.expanded);
   return (
-    <details id="assets" onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details id="assets" open={props.expanded} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
         {words(props.lang).hub}
         {props.due > 0 && (

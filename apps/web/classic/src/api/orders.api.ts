@@ -24,6 +24,7 @@ export function record(row: Order): OrderRecord {
   const amount = yuan(row.price);
   return {
     order_no: row.id,
+    sku: row.sku,
     product_title: row.title,
     spec_name: '',
     quantity: 1,

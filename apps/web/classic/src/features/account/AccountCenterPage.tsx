@@ -1,3 +1,4 @@
+import { CommerceTools } from '../../components/CommerceTools';
 /**
  * 会员中心主壳页：侧栏导航与 7 大功能分栏容器
  */
@@ -355,7 +356,10 @@ export function AccountCenterPage({
               }
             >
               {activeSection === 'orders' && (
-                <AccountOrdersTab user={user} onStartOrderTicket={startOrderTicket} />
+                <>
+                  <CommerceTools area="account" support={(id) => startOrderTicket(id, '')} />
+                  <AccountOrdersTab user={user} onStartOrderTicket={startOrderTicket} />
+                </>
               )}
               {activeSection === 'recharge' && (
                 <AccountRechargeTab

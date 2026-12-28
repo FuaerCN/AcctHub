@@ -1,3 +1,7 @@
+import { OrderActions } from '../../components/OrderActions';
+import { OrderProgress } from '../../components/OrderProgress';
+import { OrderStatus } from '../../components/OrderStatus';
+import { useDisplayCurrency } from '../../lib/currency';
 /**
  * 会员中心购买记录与卡密凭证 Tab（紧凑摘要行 + 点击展开/折叠卡密凭证）
  */
@@ -20,6 +24,7 @@ interface AccountOrdersTabProps {
 
 export function AccountOrdersTab({ user, onStartOrderTicket }: AccountOrdersTabProps) {
   const acc = useAccountI18n();
+  const { formatMoneyFixed } = useDisplayCurrency();
   const cm = useCommerceI18n();
   const ordersQuery = useAccountOrdersQuery(true);
   const orders = ordersQuery.data?.pages.flatMap((page) => page.orders) ?? [];
@@ -69,11 +74,11 @@ export function AccountOrdersTab({ user, onStartOrderTicket }: AccountOrdersTabP
                     type="button"
                     onClick={() => toggleExpand(order.order_no)}
                     aria-expanded={expanded}
-                    className="flex-1 min-w-[220px] text-left cursor-pointer group"
+                    className="flex-1 min-w-0 basis-52 text-left cursor-pointer group"
                   >
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span
-                        className="font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded"
+                        className="font-mono-num break-all text-[11px] font-semibold px-2 py-0.5 rounded"
                         style={{ backgroundColor: 'var(--bg-subtle)' }}
                       >
                         {order.order_no}
@@ -95,13 +100,7 @@ export function AccountOrdersTab({ user, onStartOrderTicket }: AccountOrdersTabP
                                 : 'var(--success)',
                         }}
                       >
-                        {order.status === 'refunded'
-                          ? acc.statusRefunded
-                          : order.status === 'grouping'
-                            ? cm.statusGrouping
-                            : order.status === 'delivered'
-                              ? acc.statusDelivered
-                              : acc.statusProcessing}
+                        <OrderStatus order={order} />
                       </span>
                       <WarrantyStatusBadge warranty={order.warranty} compact />
                       {order.status === 'delivered' &&
@@ -136,7 +135,7 @@ export function AccountOrdersTab({ user, onStartOrderTicket }: AccountOrdersTabP
 
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="font-mono-num text-base font-semibold mr-1">
-                      ¥{Number(order.total_amount).toFixed(2)}
+                      {formatMoneyFixed(Number(order.total_amount))}
                     </span>
                     <button
                       type="button"
@@ -155,9 +154,9 @@ export function AccountOrdersTab({ user, onStartOrderTicket }: AccountOrdersTabP
                         <ChevronDown className="w-3.5 h-3.5" />
                       )}
                     </button>
-                    {order.status === 'delivered' && order.product_id && (
+                    {order.status === 'delivered' && order.sku && (
                       <Link
-                        to={`/item/${order.product_id}?spec=${encodeURIComponent(order.spec_id || 'default')}&rebuy=1`}
+                        to={`/item/${order.sku}?rebuy=1`}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold no-underline"
                         style={{
                           borderColor: 'var(--success)',
@@ -197,12 +196,16 @@ export function AccountOrdersTab({ user, onStartOrderTicket }: AccountOrdersTabP
                         {fmt(acc.ordersWarrantyNote, { summary: order.warranty.warranty_summary })}
                       </div>
                     )}
-                    <CredentialCard
-                      payload={order.delivered_payload}
-                      productTitle={order.product_title}
-                      locked={order.locked}
-                      user={user}
-                    />
+                    <OrderActions row={order} update={() => void ordersQuery.refetch()} />
+                    <OrderProgress id={order.order_no} state={order.status} expanded />
+                    {order.delivered_payload && (
+                      <CredentialCard
+                        payload={order.delivered_payload}
+                        productTitle={order.product_title}
+                        locked={order.locked}
+                        user={user}
+                      />
+                    )}
                   </div>
                 )}
               </article>

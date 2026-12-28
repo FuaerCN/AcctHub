@@ -4,10 +4,13 @@ import { useNavigate } from 'react-router-dom';
 import { CredentialCard } from '../components/CredentialCard';
 import { GuestOrders } from '../components/GuestOrders';
 import { OrderActions } from '../components/OrderActions';
+import { OrderProgress } from '../components/OrderProgress';
+import { OrderStatus } from '../components/OrderStatus';
 import { TurnstileWidget } from '../components/TurnstileWidget';
 import { WarrantyStatusBadge } from '../components/WarrantyStatusBadge';
 import { useI18n } from '../i18n';
 import { useAccountI18n } from '../i18n/namespaces/account';
+import { useDisplayCurrency } from '../lib/currency';
 import { toast } from '../lib/toast';
 import { useLookupOrdersMutation, useOrderHistoryInfiniteQuery } from '../queries/orders.queries';
 import type { BootstrapPayload, OrderRecord, UserProfile } from '../types';
@@ -21,6 +24,7 @@ export function OrdersPage({
 }) {
   const { messages: t } = useI18n();
   const acc = useAccountI18n();
+  const { formatMoneyFixed } = useDisplayCurrency();
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [queryPass, setQueryPass] = useState('');
@@ -257,7 +261,7 @@ export function OrdersPage({
                         color: order.status === 'refunded' ? 'var(--danger)' : 'var(--success)',
                       }}
                     >
-                      {orderStatusLabel(order, acc)}
+                      <OrderStatus order={order} />
                     </span>
                     {order.channel === 'reseller_api' && (
                       <span
@@ -271,14 +275,24 @@ export function OrdersPage({
                   </div>
                   <h2 className="font-editorial text-lg font-semibold mt-2">{order.product_title}</h2>
                   <div className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
-                    {acc.specPrefix}：{order.spec_name} × {order.quantity} · {acc.emailPrefix}：
-                    {order.contact_email} · {order.created_at}
+                    {order.spec_name && (
+                      <>
+                        {acc.specPrefix}：{order.spec_name}{' '}
+                      </>
+                    )}
+                    × {order.quantity} ·{' '}
+                    {order.contact_email && (
+                      <>
+                        {acc.emailPrefix}：{order.contact_email} ·{' '}
+                      </>
+                    )}
+                    {order.created_at}
                   </div>
                 </div>
 
                 <div className="text-right">
                   <div className="font-mono-num text-xl font-semibold">
-                    ¥{Number(order.total_amount).toFixed(2)}
+                    {formatMoneyFixed(Number(order.total_amount))}
                   </div>
                   <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
                     {order.payment_method === 'balance' ? acc.payMethodBalance : acc.payMethodOnline}
@@ -336,6 +350,7 @@ export function OrdersPage({
                     )}
                   </div>
                 </div>
+                {user && <OrderProgress id={order.order_no} state={order.status} />}
                 {order.status === 'delivered' && Boolean(order.delivered_payload) && (
                   <CredentialCard
                     payload={order.delivered_payload}
@@ -361,31 +376,4 @@ export function OrdersPage({
       )}
     </main>
   );
-}
-
-function orderStatusLabel(order: OrderRecord, acc: ReturnType<typeof useAccountI18n>) {
-  switch (order.status) {
-    case 'pending_payment':
-      return acc.statusPendingPayment;
-    case 'paid':
-    case 'upstream_pending':
-      return acc.statusAwaitingDelivery;
-    case 'closed':
-    case 'expired':
-      return acc.statusOrderClosed;
-    case 'failed':
-    case 'fulfill_failed':
-    case 'fulfillment_failed':
-      return acc.statusDeliveryFailed;
-    case 'refunded':
-      return acc.statusRefunded;
-    case 'risk_review':
-      return acc.statusRiskReview;
-    case 'grouping':
-      return acc.statusGrouping;
-    case 'delivered':
-      return acc.statusDelivered;
-    default:
-      return acc.statusProcessing;
-  }
 }

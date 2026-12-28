@@ -1,3 +1,4 @@
+import { CommerceTools } from '../../components/CommerceTools';
 /**
  * AcctHub 运营总控后台主壳容器（基于分域 API + 懒加载按需代码分割）
  */
@@ -295,6 +296,14 @@ export function AdminPage({
               </div>
             }
           >
+            {isSuperAdmin && (
+              <CommerceTools
+                key={tab}
+                area={tab}
+                support={() => setTab('tickets')}
+                finance={() => setTab('finance')}
+              />
+            )}
             {tab === 'overview' && (
               <LazyAdminOverviewDashboard
                 stats={data.stats}

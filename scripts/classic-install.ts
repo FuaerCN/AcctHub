@@ -67,6 +67,11 @@ try {
     assert.equal((await installed).status(), 200);
     await page.waitForURL(`${origin}/admin`);
     await expect(page.locator('aside [data-tab]:visible')).toHaveCount(14);
+    const summary = page.waitForResponse((r) => r.url().endsWith('/api/manage/desk/summary'));
+    await page.locator('[data-tool="desk"]').click();
+    assert.equal((await summary).status(), 200);
+    await expect(page.locator('[data-panel="desk"]')).toBeVisible();
+    await page.locator('[data-tool="desk"]').click();
     assert.equal((await submit()).status, 403);
     await page.goto(origin);
     await expect(page.locator('header')).toContainText('蓝山数字商店');

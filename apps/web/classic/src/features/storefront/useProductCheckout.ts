@@ -340,9 +340,7 @@ export function useProductCheckout({
       return;
     }
     const preferred =
-      pricing.availablePayments.find((p) => p.id !== 'balance' && true) ||
-      pricing.availablePayments.find((p) => p.id !== 'balance') ||
-      pricing.availablePayments[0];
+      pricing.availablePayments.find((p) => p.id !== 'balance') || pricing.availablePayments[0];
     if (!hasResolvedInitialPaymentRef.current) {
       autoInitPaymentRef.current = preferred.id;
       hasResolvedInitialPaymentRef.current = true;

@@ -1,0 +1,77 @@
+.acct-commerce {
+  font-size: 0.875rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  overflow-x: auto;
+  min-width: 0;
+}
+.acct-commerce :where(form, section, article, details, fieldset, ul, div, p) {
+  min-width: 0;
+  max-width: 100%;
+  margin-block: 0.65rem;
+}
+.acct-commerce :where(.between, .buttons, .inline, form) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.acct-commerce .between {
+  justify-content: space-between;
+}
+.acct-commerce :where(article, fieldset, details) {
+  padding: 0.875rem;
+  border: 1px solid var(--border-color);
+  border-radius: 1rem;
+}
+.acct-commerce :where(h2, h3, summary) {
+  font-size: 1rem;
+  font-weight: 600;
+}
+.acct-commerce :where(button, summary) {
+  cursor: pointer;
+}
+.acct-commerce :where(input, select, textarea, button) {
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.55rem 0.85rem;
+  border-radius: 0.85rem;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-color);
+  color: inherit;
+}
+.acct-commerce :where(input, textarea, select) {
+  display: block;
+  margin-top: 0.25rem;
+}
+.acct-commerce :where(input[type="checkbox"], input[type="radio"]) {
+  display: inline-block;
+  margin-right: 0.4rem;
+}
+.acct-commerce button {
+  border-radius: 99px;
+  font-weight: 500;
+  margin: 0.25rem 0.4rem 0.25rem 0;
+}
+.acct-commerce button:enabled:hover,
+.acct-commerce button[type="submit"],
+.acct-commerce button[aria-pressed="true"] {
+  color: white;
+  background: var(--accent);
+  border-color: transparent;
+}
+.acct-commerce :disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.acct-commerce :where(td, th) {
+  padding: 0.65rem;
+  border-bottom: 1px solid var(--border-color);
+}
+.acct-commerce :where(a, [role="alert"]) {
+  color: var(--accent);
+}
+.acct-commerce :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
