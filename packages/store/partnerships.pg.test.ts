@@ -7,7 +7,15 @@ import { inspect } from '../finance/reconcile.ts';
 import { balance, post } from '../ledger/index.ts';
 import { cancelCheckout, openCheckout } from './checkout.ts';
 import { buy } from './index.ts';
-import { accept, invitation, partnershipList, propose, supplyReturn, terminate } from './partnerships.ts';
+import {
+  accept,
+  invitation,
+  partnershipList,
+  propose,
+  settleBooks,
+  supplyReturn,
+  terminate,
+} from './partnerships.ts';
 import { preparePayment, receive } from './tenders.ts';
 
 async function setup() {
@@ -204,6 +212,27 @@ values(${id},${tenant},${buyer},${p.requestId},'reserve-delegated','202688883800
     await supplyReturn(db, b, step.id, { action: 'request' });
     await supplyReturn(db, a, step.id, { action: 'approve' });
     expect(await payable()).toBe(6300n);
+    const record = {
+      action: 'record' as const,
+      debtor: root.tenant,
+      creditor: tenant,
+      cents: '6300',
+      reference: 'bank-101',
+    };
+    await expect(settleBooks(db, b, record)).rejects.toThrow('STALE');
+    await expect(settleBooks(db, a, record)).rejects.toThrow('FORBIDDEN');
+    await expect(settleBooks(db, root, { ...record, cents: '6301' })).rejects.toThrow('STALE');
+    await Promise.all([settleBooks(db, root, record), settleBooks(db, root, record)]);
+    const [transfer] = (await partnershipList(db, b)).transfers;
+    const confirm = { action: 'confirm' as const, id: String(transfer.id) };
+    await expect(settleBooks(db, root, confirm)).rejects.toThrow('FORBIDDEN');
+    await expect(settleBooks(db, root, { ...record, reference: 'bank-102' })).rejects.toThrow('STALE');
+    expect(await payable()).toBe(6300n);
+    await Promise.all([settleBooks(db, b, confirm), settleBooks(db, b, confirm)]);
+    expect(await payable()).toBe(0n);
+    expect(await balance(db, tenant, `due_from:${root.tenant}`)).toBe(0n);
+    expect(await balance(db, tenant, 'bank')).toBe(-6300n);
+    expect(await balance(db, root.tenant, 'bank')).toBe(6300n);
     expect(await wallet()).toBe(0n);
     for (const shop of [root, a, b]) expect(await inspect(db, shop.tenant)).toMatchObject({ count: 0 });
   } finally {

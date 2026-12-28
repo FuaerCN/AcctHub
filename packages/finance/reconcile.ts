@@ -168,6 +168,7 @@ export async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     ) v(kind,debit,credit,applied) WHERE f.tenant=${tenant} AND NOT f.withheld AND v.applied AND f.cents>0
     UNION ALL
     SELECT event,debit,credit,cents FROM prepurchase_ledger WHERE tenant=${tenant}
+    UNION ALL SELECT event,debit,credit,cents FROM settlement_ledger WHERE tenant=${tenant}
     UNION ALL SELECT event,debit,credit,cents FROM resale_offsets WHERE tenant=${tenant}
     UNION ALL SELECT event,debit,credit,cents FROM withheld_fees WHERE tenant=${tenant}
     UNION ALL SELECT event,debit,credit,cents FROM collection_ledger WHERE tenant=${tenant}

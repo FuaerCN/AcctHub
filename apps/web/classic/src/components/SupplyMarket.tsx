@@ -2,7 +2,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { currentBranch } from '../api/branch';
 import { getAuthScope } from '../api/http';
-import { type Contract, type Invitation, type Market, partnerships } from '../api/partnerships';
+import {
+  type Contract,
+  type Invitation,
+  type Market,
+  partnerships,
+  type TransferCommand,
+} from '../api/partnerships';
 import { invalidateOuterStorefrontQueries } from '../app/query-client';
 import { useI18n } from '../i18n';
 import { useListingText } from '../i18n/listings';
@@ -18,6 +24,7 @@ const views = ['incoming', 'outgoing', 'propose'] as const;
 type View = (typeof views)[number];
 type Item = { row: Contract; title: string; price: string };
 type Action =
+  | { transfer: TransferCommand; summary: string }
   | { order: Market['orders'][number]; refund: 'request' | 'approve' | 'reject' }
   | { invite: Invitation; preview: string }
   | { end: Contract }
@@ -72,31 +79,37 @@ function MarketPanel({ branch }: { branch: boolean }) {
     let changed = 0;
     try {
       const title =
-        'order' in action
-          ? t[action.refund]
-          : 'invite' in action
-            ? t.propose
-            : 'end' in action
-              ? t.end
-              : t.accept;
+        'transfer' in action
+          ? t[action.transfer.action]
+          : 'order' in action
+            ? t[action.refund]
+            : 'invite' in action
+              ? t.propose
+              : 'end' in action
+                ? t.end
+                : t.accept;
       const description =
-        'order' in action
-          ? `@${action.order.partner} · ${action.order.title} · ¥${decimal(action.order.cents)} · ${action.order.id}`
-          : 'invite' in action
-            ? action.preview
-            : 'end' in action
-              ? `${action.end.supplier} → ${action.end.retailer} · ${action.end.title} · v${action.end.version}`
-              : action.items.length === 1
-                ? `${action.items[0].row.supplier} · ${action.items[0].title} · ¥${decimal(action.items[0].row.cents)} → ¥${decimal(action.items[0].price)}`
-                : `${t.accept} × ${action.items.length}`;
+        'transfer' in action
+          ? action.summary
+          : 'order' in action
+            ? `@${action.order.partner} · ${action.order.title} · ¥${decimal(action.order.cents)} · ${action.order.id}`
+            : 'invite' in action
+              ? action.preview
+              : 'end' in action
+                ? `${action.end.supplier} → ${action.end.retailer} · ${action.end.title} · v${action.end.version}`
+                : action.items.length === 1
+                  ? `${action.items[0].row.supplier} · ${action.items[0].title} · ¥${decimal(action.items[0].row.cents)} → ¥${decimal(action.items[0].price)}`
+                  : `${t.accept} × ${action.items.length}`;
       const detail =
-        'order' in action
-          ? t.returnHint
-          : 'invite' in action
-            ? action.invite.terms
-            : 'end' in action
-              ? t.endHint
-              : t.acceptHint;
+        'transfer' in action
+          ? t.settleHint
+          : 'order' in action
+            ? t.returnHint
+            : 'invite' in action
+              ? action.invite.terms
+              : 'end' in action
+                ? t.endHint
+                : t.acceptHint;
       if (
         !(await openConfirm({
           title,
@@ -108,7 +121,10 @@ function MarketPanel({ branch }: { branch: boolean }) {
         !same()
       )
         return;
-      if ('order' in action) {
+      if ('transfer' in action) {
+        await api.settle(action.transfer);
+        changed++;
+      } else if ('order' in action) {
         await api.refund(action.order.id, action.refund);
         changed++;
       } else if ('invite' in action) {
@@ -194,6 +210,7 @@ function MarketPanel({ branch }: { branch: boolean }) {
             @{data.shop} · {t.funds} <span className="font-mono-num">¥{decimal(data.balance)}</span>
           </p>
           <p style={dim}>{t.fundHint}</p>
+          <Transfers data={data} submit={submit} />
           {data.orders.length > 0 && (
             <details className="rounded-xl border border-[var(--border-color)] p-4 space-y-3">
               <summary className="font-semibold cursor-pointer">
@@ -692,5 +709,88 @@ function Offers({ data, incoming, submit }: Props & { incoming: boolean }) {
         );
       })}
     </div>
+  );
+}
+
+function Transfers({ data, submit }: { data: Market; submit: (action: Action) => Promise<void> }) {
+  const t = useMarketText();
+  const [refs, setRefs] = useState<Record<string, string>>({});
+  if (!data.dues.length && !data.transfers.length) return null;
+  return (
+    <details data-store-settlements className="rounded-xl border border-[var(--border-color)] p-4 space-y-4">
+      <summary className="cursor-pointer font-semibold">{t.books}</summary>
+      <p style={dim}>{t.settleHint}</p>
+      {data.dues.map(({ debtor, creditor, partner, cents, blocked, outgoing }) => {
+        const key = `${debtor}/${creditor}/${cents}`,
+          reference = refs[key]?.trim() ?? '';
+        const pending = data.transfers.some(
+          (r) => r.debtor === debtor && r.creditor === creditor && r.accepted === null
+        );
+        const title = `@${partner} · ${outgoing ? t.payable : t.receivable} · ¥${decimal(cents)}`;
+        return (
+          <div key={key} className="space-y-3 break-all">
+            <strong>{title}</strong>
+            {blocked ? (
+              <p style={dim}>{t.reconcile}</p>
+            ) : (
+              outgoing &&
+              !pending && (
+                <div className={buttons}>
+                  <label className="min-w-0 flex-auto">
+                    {t.reference}
+                    <input
+                      className={input}
+                      maxLength={80}
+                      autoComplete="off"
+                      value={refs[key] ?? ''}
+                      onChange={(e) => setRefs({ ...refs, [key]: e.target.value })}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="acct-btn-secondary"
+                    disabled={!/^[a-zA-Z0-9_.-]{4,80}$/.test(reference)}
+                    onClick={() =>
+                      void submit({
+                        summary: `${title} · ${reference}`,
+                        transfer: { action: 'record', debtor, creditor, cents, reference },
+                      })
+                    }
+                  >
+                    {t.record}
+                  </button>
+                </div>
+              )
+            )}
+          </div>
+        );
+      })}
+      {data.transfers.map((r) => {
+        const summary = `@${r.partner} · ${r.outgoing ? t.payable : t.receivable} · ¥${decimal(r.cents)} · ${r.reference}`;
+        return (
+          <div key={r.id} className="border-t border-[var(--border-color)] pt-3 break-all space-y-2">
+            <p>{summary}</p>
+            <p style={dim}>
+              {new Date(r.created).toLocaleString()} ·{' '}
+              {r.accepted === null ? t.unconfirmed : r.accepted ? t.settled : t.refused}
+            </p>
+            {!r.outgoing && r.accepted === null && (
+              <div className={buttons}>
+                {(['confirm', 'decline'] as const).map((action) => (
+                  <button
+                    key={action}
+                    type="button"
+                    className="acct-btn-secondary"
+                    onClick={() => void submit({ summary, transfer: { action, id: r.id } })}
+                  >
+                    {t[action]}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </details>
   );
 }

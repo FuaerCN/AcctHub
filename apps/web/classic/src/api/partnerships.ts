@@ -10,8 +10,28 @@ const product = {
   category: z.string(),
   warranty: z.int(),
 };
+const pair = {
+  debtor: z.uuid(),
+  creditor: z.uuid(),
+  partner: z.string(),
+  outgoing: z.boolean(),
+  cents: amount,
+};
+export type TransferCommand =
+  | { action: 'record'; debtor: string; creditor: string; cents: string; reference: string }
+  | { action: 'confirm' | 'decline'; id: string };
 const view = z.object({
   shop: z.string(),
+  dues: z.array(z.object({ ...pair, blocked: z.boolean() })),
+  transfers: z.array(
+    z.object({
+      ...pair,
+      id: z.uuid(),
+      reference: z.string(),
+      accepted: z.boolean().nullable(),
+      created: z.string(),
+    })
+  ),
   balance: amount,
   products: z.array(
     z.object({
@@ -70,6 +90,7 @@ export type Invitation = {
 export function partnerships(branch: boolean) {
   const token = branch ? branchSession : session;
   return {
+    settle: (cmd: TransferCommand) => api(ok, token(), `${path}/settle`, post(cmd)),
     read: (signal: AbortSignal) => api(view, token(), path, { signal }),
     refund: (id: string, action: 'request' | 'approve' | 'reject') =>
       api(ok, token(), `${path}/${id}/return`, post({ action })),

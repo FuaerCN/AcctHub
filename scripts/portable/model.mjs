@@ -59,6 +59,7 @@ export async function checkShop(tx, tenant) {
       where r.tenant=${tenant} and r.applied_at is null and u.state='imported'
     union all select 1 from group_sales where tenant=${tenant} and state='open'
     union all select 1 from shop_fees where (tenant=${tenant} or branch=${tenant}) and state='held'
+    union all select 1 from shop_settlements where accepted is null and ${tenant}::uuid in (sender,recipient)
     union all select 1 from supply_steps where (state='held' or (requested_at is not null and returned is null)) and ${tenant}::uuid in (tenant,retailer,supplier,payer)
     union all select 1 from topups where tenant=${tenant} and state in ('unknown','pending')
     union all select 1 from alipay_topups where tenant=${tenant} and state in ('unknown','pending')
@@ -103,6 +104,7 @@ export function query(name, tenant) {
     return sql`select to_jsonb(x)::text doc from (
     select tenant,event,debit,credit,cents from portable_ledger where tenant=${tenant}
     union all select tenant,event,debit,credit,cents from prepurchase_ledger where tenant=${tenant}
+    union all select tenant,event,debit,credit,cents from settlement_ledger where tenant=${tenant}
     union all select tenant,event,debit,credit,cents from resale_offsets where tenant=${tenant}
     union all select tenant,event,debit,credit,cents from withheld_fees where tenant=${tenant}
     union all select tenant,event,debit,credit,cents from collection_ledger where tenant=${tenant}

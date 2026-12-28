@@ -72,7 +72,16 @@ export async function partnershipList(db: Db, a: Actor) {
         join tenants t on t.tenant=case when s.retailer=${a.tenant} then s.supplier else s.retailer end
         where s.state='earned' and (s.supplier=${a.tenant} or s.retailer=${a.tenant})
         order by (s.requested_at is not null and s.returned is null) desc,s.requested_at desc nulls last,s.id`);
-      return { shop, balance, products, contracts, orders };
+      const dues = await tx.execute(sql`select debtor,creditor,abs(cents)::text as cents,
+      (case when cents>0 then debtor else creditor end)=${a.tenant} as outgoing,
+      case when debtor=${a.tenant} then creditor_name else debtor_name end as partner,blocked
+      from shop_dues where ${a.tenant} in (debtor,creditor) order by debtor,creditor`);
+      const transfers =
+        await tx.execute(sql`select s.id,s.debtor,s.creditor,s.reference,s.cents::text,s.sender=${a.tenant} as outgoing,
+      t.slug as partner,s.accepted,s.submitted_at as created from shop_settlements s
+      join tenants t on t.tenant=case when s.sender=${a.tenant} then s.recipient else s.sender end
+      where ${a.tenant} in (s.sender,s.recipient) order by s.accepted is null desc,s.submitted_at desc`);
+      return { shop, balance, products, contracts, orders, dues, transfers };
     },
     { isolationLevel: 'repeatable read', accessMode: 'read only' }
   );
@@ -235,6 +244,55 @@ export function supplyReturn(db: Db, a: Actor, id: string, { action }: z.infer<t
           sql`update supply_steps set decided_by=${a.buyer},decided_at=clock_timestamp(),returned=${approve} where id=${id} and supplier=${a.tenant}`
         );
     }
+    return { ok: true };
+  });
+}
+
+export const settlementInput = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('record'),
+    debtor: z.uuid(),
+    creditor: z.uuid(),
+    cents: amount,
+    reference: z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z0-9_.-]{4,80}$/),
+  }),
+  z.strictObject({ action: z.enum(['confirm', 'decline']), id: z.uuid() }),
+]);
+
+export function settleBooks(db: Db, a: Actor, input: z.infer<typeof settlementInput>) {
+  return db.transaction(async (tx) => {
+    await merchant(tx, a, true);
+    if (input.action !== 'record') {
+      const [row] = await tx.execute<{ accepted: boolean | null }>(
+        sql`select accepted from shop_settlements where recipient=${a.tenant} and id=${input.id} for update`
+      );
+      if (!row) throw new Conflict('FORBIDDEN');
+      const accept = input.action === 'confirm';
+      if (row.accepted !== null && row.accepted !== accept) throw new Conflict('STALE');
+      if (row.accepted === null)
+        await tx.execute(sql`update shop_settlements set accepted=${accept},decided_by=${a.buyer},decided_at=clock_timestamp()
+ where id=${input.id} and recipient=${a.tenant} and accepted is null`);
+      return { ok: true };
+    }
+    const { debtor, creditor, cents, reference } = input;
+    if (![debtor, creditor].includes(a.tenant) || debtor === creditor) throw new Conflict('FORBIDDEN');
+    const recipient = a.tenant === debtor ? creditor : debtor;
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`transfer:${debtor}:${creditor}`},0))`
+    );
+    const [prior] = await tx.execute(
+      sql`select id from shop_settlements where sender=${a.tenant} and recipient=${recipient} and debtor=${debtor} and creditor=${creditor} and reference=${reference} and cents=${cents} and submitted_by=${a.buyer}`
+    );
+    if (prior) return { ok: true };
+    const [entry] =
+      await tx.execute(sql`insert into shop_settlements(debtor,creditor,sender,recipient,cents,submitted_by,reference)
+ select debtor,creditor,${a.tenant}::uuid,${recipient}::uuid,abs(cents),${a.buyer}::uuid,${reference} from shop_dues
+ where debtor=${debtor} and creditor=${creditor} and not blocked and cents=${a.tenant === debtor ? cents : `-${cents}`}
+ on conflict do nothing returning id`);
+    if (!entry) throw new Conflict('STALE');
     return { ok: true };
   });
 }
