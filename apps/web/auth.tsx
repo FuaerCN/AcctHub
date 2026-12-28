@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ArrowRight, Ticket } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { useState } from 'react';
 import { z } from 'zod';
 import { duty } from '../../packages/contracts/staff.ts';
@@ -78,10 +78,7 @@ export function Access({
   });
   return (
     <main className="login">
-      <section className="cover">
-        <Ticket size={42} />
-        <h1>{t.market}</h1>
-        <p>{t.marketIntro}</p>
+      <section className="entry-catalog">
         {host.data && (
           <PublicShop
             key={slug}
@@ -95,11 +92,14 @@ export function Access({
         )}
       </section>
       <form
+        id="access"
+        tabIndex={-1}
         onSubmit={(e) => {
           e.preventDefault();
           login.mutate(new FormData(e.currentTarget));
         }}
       >
+        <h1>{t.market}</h1>
         {item && (
           <div role="status" style={{ overflowWrap: 'anywhere' }}>
             {t.buy} · {item.title} · {item.sku}

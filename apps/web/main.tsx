@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query';
-import { Globe, Layers } from 'lucide-react';
+import { FileCode2, ReceiptText, Search, Wallet } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
-
 import { Access, Account, ok, usePerson } from './auth';
+import { AcctHubSeal } from './BrandIcon';
+import { catalogWords, Language, navIcons, Theme } from './Catalog';
 import initial from './i18n/zh-CN';
 import { Seats } from './Seats';
 import { api, issue } from './shop';
-import './style.css';
+import './paper.css';
 
 const Management = React.lazy(() => import('./Management'));
 const Finance = React.lazy(() => import('./finance').then((m) => ({ default: m.Finance })));
@@ -103,7 +104,9 @@ function Session(props: SessionProps) {
   useEffect(() => () => client.clear(), [client]);
   return (
     <QueryClientProvider client={client}>
-      <Shell {...props} />
+      <Language.Provider value={props.lang}>
+        <Shell {...props} />
+      </Language.Provider>
     </QueryClientProvider>
   );
 }
@@ -134,14 +137,73 @@ function Shell({
       if (issue(error) === 'UNAUTHORIZED') enter('');
     },
   });
+  const w = catalogWords(lang);
+  function jump(id: string) {
+    setTab('store');
+    requestAnimationFrame(() => {
+      const target = document.getElementById(id);
+      if (target instanceof HTMLDialogElement) {
+        target.showModal();
+        return;
+      }
+      target?.scrollIntoView({ block: 'center' });
+      target?.focus();
+    });
+  }
   const lost = me.error && issue(me.error) === 'UNAUTHORIZED';
   return (
     <>
-      <header>
-        <b>
-          <Layers />
-          AcctHub
-        </b>
+      <header className="mast">
+        <button
+          type="button"
+          className="wordmark"
+          onClick={() => {
+            setTab('store');
+            window.scrollTo(0, 0);
+          }}
+        >
+          <AcctHubSeal className="seal" />
+          <span className="brand-wordmark font-editorial">AcctHub</span>
+        </button>
+        {!user && (
+          <nav>
+            <button type="button" aria-pressed="true" onClick={() => jump('offers-title')}>
+              <navIcons.store />
+              {w[9]}
+            </button>
+            <button type="button" onClick={() => jump('access')}>
+              <ReceiptText />
+              {w[10]}
+            </button>
+            <a
+              href="https://github.com/GXSZone/AcctHub/blob/main/docs/checkout.md"
+              target="_blank"
+              rel="noreferrer"
+            >
+              <navIcons.support />
+              {w[11]}
+            </a>
+            <a
+              href="https://github.com/GXSZone/AcctHub/blob/main/docs/api-reference.md"
+              target="_blank"
+              rel="noreferrer"
+            >
+              <FileCode2 />
+              {(
+                {
+                  'zh-CN': 'API 文档',
+                  'zh-TW': 'API 文件',
+                  ja: 'API ドキュメント',
+                  ko: 'API 문서',
+                } as Record<string, string>
+              )[lang] ?? 'API Docs'}
+            </a>
+            <button type="button" onClick={() => jump('access')}>
+              <navIcons.agent />
+              {t.agent}
+            </button>
+          </nav>
+        )}
         {user && !me.error && (
           <nav>
             {(['store', 'finance', 'manage', 'agent', 'support', 'account'] as const)
@@ -157,13 +219,26 @@ function Shell({
                     setTab(key);
                   }}
                 >
-                  {key === 'manage' ? (managementLabels[lang] ?? managementLabels.en) : t[key]}
+                  {React.createElement(navIcons[key])}
+                  {key === 'store'
+                    ? w[9]
+                    : key === 'support'
+                      ? w[11]
+                      : key === 'manage'
+                        ? (w[12] ?? managementLabels[lang] ?? managementLabels.en)
+                        : t[key]}
                 </button>
               ))}
+            <button type="button" onClick={() => jump('orders-title')}>
+              <ReceiptText />
+              {w[10]}
+            </button>
           </nav>
         )}
-        <div>
-          <Globe size={16} />
+        <div className="mast-tools">
+          <button type="button" aria-label={t.search} onClick={() => jump('catalog-search')}>
+            <Search />
+          </button>
           <select aria-label={t.language} value={lang} onChange={(e) => setLang(e.target.value)}>
             {Object.entries(languages).map(([k, v]) => (
               <option key={k} value={k}>
@@ -171,6 +246,17 @@ function Shell({
               </option>
             ))}
           </select>
+          <Theme lang={lang} />
+          {!session && (
+            <button type="button" className="sign" onClick={() => jump('access')}>
+              {w[13]}
+            </button>
+          )}
+          {session && (
+            <button type="button" aria-label={w[23]} onClick={() => jump('wallet')}>
+              <Wallet />¥ CNY
+            </button>
+          )}
           {session && (
             <button
               type="button"

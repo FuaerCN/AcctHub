@@ -55,7 +55,7 @@
     "test": "pnpm run test:unit && pnpm run test:integration",
     "check:static": "pnpm run lint && pnpm run typecheck && pnpm run arch:check && pnpm run check:repo",
     "check": "pnpm run check:static && pnpm run test",
-    "demo:build": "vite build scripts/worker/site --outDir ../dist --emptyOutDir --mode demo && wrangler deploy --config wrangler.jsonc --dry-run",
+    "demo:build": "vite build scripts/worker/site --config apps/web/vite.config.ts --outDir ../dist --emptyOutDir --mode demo && wrangler deploy --config wrangler.jsonc --dry-run",
     "test:worker": "node scripts/worker/test.mjs",
     "demo:checkout": "node scripts/demo-checkout.ts",
     "test:demo": "node scripts/demo-browser.ts"
@@ -79,12 +79,14 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",
     "@playwright/test": "^1.65.1",
+    "@tailwindcss/vite": "4.3.5",
     "@types/node": "24.19.0",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.12",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^4.7.0",
     "jose": "^6.3.1",
+    "tailwindcss": "4.3.5",
     "typescript": "^5.8.2",
     "vite": "^6.2.3",
     "vitest": "^5.1.1",

@@ -3,9 +3,12 @@ import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { z } from 'zod';
 import type { Access } from '../../../apps/web/auth';
+import { Notice, ProductRow, TagNames } from '../../../apps/web/Catalog';
 import { post } from '../../../apps/web/fields';
 import { App } from '../../../apps/web/main';
+import { FilterOffers } from '../../../apps/web/PublicShop';
 import { api, issue } from '../../../apps/web/shop';
+import { products } from '../products';
 import './demo.css';
 
 const words: Record<string, string[]> = {
@@ -95,26 +98,49 @@ const Login: typeof Access = ({ lang = 'zh-CN', t, enter }) => {
     }
   }
   return (
-    <main className="demo-login">
-      <section>
-        <small>ACCTHUB / DEMO</small>
-        <h1>{w[0]}</h1>
-        <p>{w[4]}</p>
-        {['member', 'admin', 'agent'].map((role, i) => (
-          <button
-            type="button"
-            key={role}
-            id={`demo-${role}`}
-            disabled={busy}
-            onClick={() => void login(role)}
-          >
-            <strong>{w[i + 1]}</strong>
-            <span>{role}@example.invalid →</span>
-          </button>
-        ))}
-        <p>{busy ? t.busy : w[8]}</p>
-        {error && <p role="alert">{error}</p>}
-      </section>
+    <main className="market">
+      <Notice>{w[5]}</Notice>
+      <FilterOffers t={t} items={products}>
+        {(items) =>
+          items.map((item) => (
+            <ProductRow
+              key={item.sku}
+              t={t}
+              item={item}
+              buy={() => document.querySelector<HTMLDialogElement>('#access')?.showModal()}
+            />
+          ))
+        }
+      </FilterOffers>
+      <dialog className="demo-login" id="access" aria-labelledby="demo-title">
+        <button
+          type="button"
+          className="close-auth"
+          aria-label={t.cancel}
+          onClick={(e) => e.currentTarget.closest('dialog')?.close()}
+        >
+          ×
+        </button>
+        <section>
+          <small>ACCTHUB / DEMO</small>
+          <h1 id="demo-title">{w[0]}</h1>
+          <p>{w[4]}</p>
+          {['member', 'admin', 'agent'].map((role, i) => (
+            <button
+              type="button"
+              key={role}
+              id={`demo-${role}`}
+              disabled={busy}
+              onClick={() => void login(role)}
+            >
+              <strong>{w[i + 1]}</strong>
+              <span>{role}@example.invalid →</span>
+            </button>
+          ))}
+          <p>{busy ? t.busy : w[8]}</p>
+          {error && <p role="alert">{error}</p>}
+        </section>
+      </dialog>
     </main>
   );
 };
@@ -225,6 +251,7 @@ function Cashier({ session, lang }: { session: string; lang: string }) {
 
 function Banner({ lang, session, exit }: { lang: string; session: string; exit: () => void }) {
   const w = words[lang] ?? words.en;
+  if (!session) return null;
   async function reset() {
     if (!window.confirm(w[7])) return;
     if (session)
@@ -235,19 +262,44 @@ function Banner({ lang, session, exit }: { lang: string; session: string; exit: 
     exit();
   }
   return (
-    <aside className="demo-banner">
+    <details className="demo-banner">
+      <summary>
+        {w[0]} · {labels[lang]?.[0]} <span>⌄</span>
+      </summary>
       <span>{w[5]}</span>
       <button type="button" className="plain" id="demo-reset" onClick={() => void reset()}>
         {w[6]}
       </button>
       {session && <Cashier key={session} lang={lang} session={session} />}
-    </aside>
+    </details>
   );
 }
+const names: Record<string, string[]> = {
+  成品账号: ['成品帳號', 'Ready Account', 'アカウント', '계정'],
+  自动发货: ['自動發貨', 'Auto Delivery', '自動配信', '자동 발송'],
+  质保全程: ['全程保障', 'Full Warranty', '全期間保証', '전체 보증'],
+  推荐: ['推薦', 'Featured', 'おすすめ', '추천'],
+  API中转: ['API 中轉', 'API Relay', 'API 中継', 'API 중계'],
+  多模型算力池: ['多模型算力池', 'Multi-model', 'マルチモデル', '멀티 모델'],
+  '4K超清': ['4K 超清', '4K UHD', '4K UHD', '4K UHD'],
+  独立PIN: ['獨立 PIN', 'Private PIN', '専用 PIN', '개별 PIN'],
+  美区独享: ['美區獨享', 'US Region', '米国版', '미국 지역'],
+  编程必备: ['程式開發', 'Coding', '開発', '개발'],
+  官方充值: ['官方儲值', 'Official Top-up', '公式チャージ', '공식 충전'],
+  独立席位: ['獨立席位', 'Private Seat', '専用席', '개별 좌석'],
+  音乐: ['音樂', 'Music', '音楽', '음악'],
+  视频: ['影片', 'Video', '動画', '동영상'],
+  办公: ['辦公', 'Office', '仕事', '업무'],
+  设计: ['設計', 'Design', 'デザイン', '디자인'],
+};
+const translate = (tag: string, lang: string) =>
+  names[tag]?.[['zh-TW', 'en', 'ja', 'ko'].indexOf(lang)] ?? tag;
 const root = document.getElementById('root');
 if (root)
   createRoot(root).render(
     <React.StrictMode>
-      <App login={Login} banner={Banner} />
+      <TagNames.Provider value={translate}>
+        <App login={Login} banner={Banner} />
+      </TagNames.Provider>
     </React.StrictMode>
   );

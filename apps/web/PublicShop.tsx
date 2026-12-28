@@ -1,24 +1,18 @@
 import { useQuery } from '@tanstack/react-query';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useContext, useEffect, useState } from 'react';
 import { z } from 'zod';
 import { catalog, type Offer } from '../../packages/contracts/store.ts';
 import { formatCny } from '../../packages/money';
+import { CatalogFrame, Language, Notice, ProductRow, TagNames } from './Catalog';
 import { Articles } from './Content';
-import { FxPrice, FxProvider } from './Fx';
+import { FxProvider } from './Fx';
 import type { Text } from './fields';
 import { findOffer, paths } from './find';
-import { Term } from './Seats';
+
 import { api } from './shop';
 
 type Visible = Offer & { options?: ReactNode };
-const selectorStyle = {
-  background: '#fff',
-  color: '#1a253f',
-  border: '1px solid #cad3e4',
-  borderRadius: 8,
-  padding: 8,
-  maxWidth: '100%',
-};
+
 const filters: Record<string, string[]> = {
   'zh-CN': ['精选', '仅有货', '全部类型', '推荐顺序', '价格从低到高', '价格从高到低', '规格', '清除筛选'],
   'zh-TW': ['精選', '僅有貨', '所有類型', '推薦順序', '價格由低至高', '價格由高至低', '規格', '清除篩選'],
@@ -126,7 +120,7 @@ export function useStorefront(slug: string) {
     retry: false,
   });
   const data = query.error ? undefined : query.data;
-  const lang = document.documentElement.lang;
+  const lang = useContext(Language);
   useEffect(() => {
     if (!data || !lang) return;
     const title = document.title;
@@ -136,23 +130,13 @@ export function useStorefront(slug: string) {
     meta.name = 'description';
     meta.content = data.seoDescription || data.announcement.slice(0, 200);
     if (meta.content) document.head.append(meta);
-    const [accent, bg, shade] = {
-      indigo: ['#304ac5', '#f4f5f9', '#18295a'],
-      jade: ['#076852', '#f1f7f4', '#0b3534'],
-      plum: ['#77386c', '#faf5f9', '#352048'],
-      copper: ['#944324', '#fcf7f2', '#41251e'],
-    }[data.theme];
     const style = document.body.style;
-    const cover = document.querySelector<HTMLElement>('.login .cover');
-    style.setProperty('--blue', accent);
-    style.backgroundColor = bg;
-    if (cover) cover.style.backgroundImage = `linear-gradient(113deg,${shade},${accent})`;
+    const accent = { jade: '#076852', plum: '#77386c', copper: '#944324', indigo: '' }[data.theme];
+    if (accent) style.setProperty('--accent', accent);
     return () => {
       if (document.title === next) document.title = title;
       meta.remove();
-      style.removeProperty('--blue');
-      style.removeProperty('background-color');
-      cover?.style.removeProperty('background-image');
+      style.removeProperty('--accent');
     };
   }, [data, lang]);
   return query;
@@ -167,27 +151,29 @@ export function FilterOffers({
   t: Text;
   children: (items: Visible[]) => ReactNode;
 }) {
-  const lang = document.documentElement.lang;
+  const lang = useContext(Language);
+  const label = useContext(TagNames);
   const items = source.map((item) => ({
     ...item,
+    tags: item.tags?.map((tag) => label(tag, lang)),
     ...item.translations?.[lang as keyof NonNullable<typeof item.translations>],
   }));
   const [featuredLabel, stockLabel, all, recommended, asc, desc, variant, clear] =
     filters[lang] ?? filters.en;
   const [stock, setStock] = useState(false);
-  const [featured, setFeatured] = useState(false);
+  const [featured, setFeatured] = useState(() => source.some((item) => item.featured));
   const [kind, setKind] = useState('');
   const [sort, setSort] = useState('');
   const [picked, pick] = useState<Record<string, string>>({});
   const [find, setFind] = useState('');
   const [category, setCategory] = useState('');
-  const [cards, list, finder, example, add, count, lowest, remove, tagsLabel, categoryLabel] =
-    discovery[lang] ?? discovery.en;
-  const [compact, setCompact] = useState(false);
+  const [, , finder, example, add, count, lowest, remove, tagsLabel] = discovery[lang] ?? discovery.en;
+  const [compact, setCompact] = useState(() => localStorage.getItem('accthub_view_mode') !== 'grid');
   const [conversation, setConversation] = useState<string[]>([]);
-  const [tags, setTags] = useState<string[]>([]);
+  const [chosenTags, setTags] = useState<string[]>([]);
   const availableTags = [...new Set(items.flatMap((item) => item.tags ?? []))].sort();
-  const categories = [...new Set(items.flatMap((i) => paths(i.category)))].sort();
+  const tags = chosenTags.filter((tag) => availableTags.includes(tag));
+  const categories = [...new Set(items.flatMap((i) => paths(i.category)))];
   const selected = categories.includes(category) ? category : '';
   const matches = [find, ...conversation].map(findOffer);
   const filtered = items.filter(
@@ -197,7 +183,7 @@ export function FilterOffers({
       (!stock || i.available > 0) &&
       (!featured || i.featured) &&
       (!kind || kind === i.kind) &&
-      matches.every((test) => test(source[index]))
+      matches.every((test) => test(source[index]) || test(i))
   );
   const best = filtered.reduce<Visible | undefined>(
     (a, b) => (b.available > 0 && (!a || BigInt(b.price) < BigInt(a.price)) ? b : a),
@@ -214,39 +200,34 @@ export function FilterOffers({
   for (const [key, options] of groups) {
     const item =
       options.find((o) => o.sku === picked[key]) ?? options.find((o) => o.available > 0) ?? options[0];
-    const selector =
-      item.family || item.featured || item.tags?.length ? (
-        <div style={{ marginBlock: 10, overflowWrap: 'anywhere' }}>
-          {item.tags?.length ? (
-            <small style={{ display: 'block' }}>{item.tags.map((tag) => `#${tag}`).join(' ')}</small>
-          ) : null}
-          {item.featured && <strong style={{ color: '#3154ba' }}>★ {featuredLabel} </strong>}
-          {item.family && (
-            <label>
-              {item.family} · {variant}
-              <select
-                style={{
-                  display: 'block',
-                  width: '100%',
-                  border: '1px solid #cad3e4',
-                  padding: 8,
-                  borderRadius: 8,
-                  marginTop: 6,
-                }}
-                value={item.sku}
-                onChange={(e) => pick({ ...picked, [key]: e.target.value })}
-              >
-                {options.map((o) => (
-                  <option key={o.sku} value={o.sku}>
-                    {o.variant} · ¥{formatCny(BigInt(o.price))}
-                    {!o.available ? ` · ${t.SOLD_OUT}` : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-      ) : null;
+    const selector = item.family ? (
+      <div>
+        {item.family && (
+          <label>
+            {item.family} · {variant}
+            <select
+              style={{
+                display: 'block',
+                width: '100%',
+                border: '1px solid #cad3e4',
+                padding: 8,
+                borderRadius: 8,
+                marginTop: 6,
+              }}
+              value={item.sku}
+              onChange={(e) => pick({ ...picked, [key]: e.target.value })}
+            >
+              {options.map((o) => (
+                <option key={o.sku} value={o.sku}>
+                  {o.variant} · ¥{formatCny(BigInt(o.price))}
+                  {!o.available ? ` · ${t.SOLD_OUT}` : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+    ) : null;
     ordered.push({ ...item, options: selector });
   }
   if (sort)
@@ -258,183 +239,168 @@ export function FilterOffers({
     });
   return (
     <FxProvider lang={lang}>
-      <details
-        style={{ background: '#fff', color: '#1a253f', borderRadius: 10, paddingInline: 12, marginBlock: 10 }}
-      >
-        <summary>{finder}</summary>
-        <small>{example}</small>
-        {conversation.map((q, index) => (
-          <button
-            type="button"
-            key={q}
-            className="plain"
-            style={{ marginBlock: 6, overflowWrap: 'anywhere', maxWidth: '100%' }}
-            aria-label={`${remove} ${q}`}
-            onClick={() => setConversation(conversation.filter((_, i) => i !== index))}
-          >
-            {q} ×
-          </button>
-        ))}
-        {conversation.length > 0 && (
-          <div role="status" style={{ overflowWrap: 'anywhere' }}>
-            {count} · {filtered.length}
-            {best && (
-              <div>
-                {lowest} · {best.title} {best.variant} · ¥{formatCny(BigInt(best.price))} · {t.stock}{' '}
-                {best.available}
-              </div>
-            )}
-          </div>
-        )}
-        <form
-          className="inline"
-          style={{ paddingBottom: 12, flexWrap: 'wrap' }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            const value = String(new FormData(e.currentTarget).get('prompt')).trim();
-            if (value && !conversation.includes(value)) setConversation([...conversation, value]);
-            e.currentTarget.reset();
-          }}
-        >
-          <input
-            required
-            name="prompt"
-            maxLength={128}
-            aria-label={finder}
-            disabled={conversation.length >= 6}
-          />
-          <button type="submit" disabled={conversation.length >= 6}>
-            {add}
-          </button>
-        </form>
-      </details>
-      {(items.length > 1 || categories.length > 0 || find) && (
-        <input
-          type="search"
-          value={find}
-          onChange={(e) => setFind(e.target.value)}
-          placeholder={t.findOffer}
-          aria-label={t.search}
-          maxLength={128}
-        />
-      )}
-      {categories.length > 0 && (
-        <fieldset
-          aria-label={categoryLabel}
-          style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBlock: 12 }}
-        >
-          {['', ...categories].map((c) => (
-            <button
-              key={c}
-              type="button"
-              style={{ maxWidth: '100%', overflowWrap: 'anywhere' }}
-              className={selected === c ? '' : 'plain'}
-              aria-pressed={selected === c}
-              onClick={() => setCategory(c)}
-            >
-              {c.replaceAll('/', ' › ') || t.offers}
-            </button>
-          ))}
-        </fieldset>
-      )}
-      {availableTags.length > 0 && (
-        <fieldset aria-label={tagsLabel} style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {availableTags.map((tag) => (
-            <button
-              key={tag}
-              type="button"
-              aria-pressed={tags.includes(tag)}
-              className={tags.includes(tag) ? '' : 'plain'}
-              onClick={() => setTags(tags.includes(tag) ? tags.filter((v) => v !== tag) : [...tags, tag])}
-            >
-              #{tag}
-            </button>
-          ))}
-        </fieldset>
-      )}
-      {(items.length > 1 || kind || stock || featured || sort) && (
-        <div className="inline" style={{ marginBlock: 12, flexWrap: 'wrap' }}>
-          <button type="button" className="plain" aria-pressed={compact} onClick={() => setCompact(!compact)}>
-            {compact ? cards : list}
-          </button>
-          <select
-            style={selectorStyle}
-            aria-label={t.kind}
-            value={kind}
-            onChange={(e) => setKind(e.target.value)}
-          >
-            <option value="">{all}</option>
-            <option value="card">{t.card}</option>
-            <option value="license">{t.license}</option>
-          </select>
-          <select
-            style={selectorStyle}
-            aria-label={recommended}
-            value={sort}
-            onChange={(e) => setSort(e.target.value)}
-          >
-            <option value="">{recommended}</option>
-            <option value="asc">{asc}</option>
-            <option value="desc">{desc}</option>
-          </select>
-          <button
-            type="button"
-            className={stock ? '' : 'plain'}
-            aria-pressed={stock}
-            onClick={() => setStock(!stock)}
-          >
-            {stockLabel}
-          </button>
-          {(featured || items.some((i) => i.featured)) && (
-            <button
-              type="button"
-              className={featured ? '' : 'plain'}
-              aria-pressed={featured}
-              onClick={() => setFeatured(!featured)}
-            >
-              ★ {featuredLabel}
-            </button>
-          )}
-        </div>
-      )}
-      {(find ||
-        kind ||
-        selected ||
-        featured ||
-        stock ||
-        sort ||
-        tags.length > 0 ||
-        conversation.length > 0) && (
-        <button
-          type="button"
-          className="plain"
-          onClick={() => {
-            setFind('');
-            setKind('');
+      <CatalogFrame
+        t={t}
+        lang={lang}
+        category={selected}
+        choose={setCategory}
+        categories={categories}
+        items={items}
+        find={find}
+        search={(v) => {
+          setFind(v);
+          if (v) {
             setCategory('');
             setFeatured(false);
-            setStock(false);
-            setSort('');
-            setTags([]);
-            setConversation([]);
-          }}
-        >
-          {clear}
-        </button>
-      )}
-      {ordered.length ? (
-        compact ? (
-          <div style={{ display: 'grid', gap: 10 }}>
-            {ordered.map((item) => (
-              <div key={item.sku}>{children([item])}</div>
+          }
+        }}
+        compact={compact}
+        view={(list) => {
+          setCompact(list);
+          localStorage.setItem('accthub_view_mode', list ? 'list' : 'grid');
+        }}
+        featured={featured}
+        toggle={setFeatured}
+        more={
+          <details className="finder">
+            <summary>{finder}</summary>
+            <small>{example}</small>
+            {conversation.map((q, index) => (
+              <button
+                type="button"
+                key={q}
+                className="plain"
+                style={{ marginBlock: 6, overflowWrap: 'anywhere', maxWidth: '100%' }}
+                aria-label={`${remove} ${q}`}
+                onClick={() => setConversation(conversation.filter((_, i) => i !== index))}
+              >
+                {q} ×
+              </button>
             ))}
-          </div>
-        ) : (
-          children(ordered)
-        )
-      ) : (
-        <p>{t.empty}</p>
-      )}
+            {conversation.length > 0 && (
+              <div role="status" style={{ overflowWrap: 'anywhere' }}>
+                {count} · {filtered.length}
+                {best && (
+                  <div>
+                    {lowest} · {best.title} {best.variant} · ¥{formatCny(BigInt(best.price))} · {t.stock}{' '}
+                    {best.available}
+                  </div>
+                )}
+              </div>
+            )}
+            <form
+              className="inline"
+              style={{ paddingBottom: 12, flexWrap: 'wrap' }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                const value = String(new FormData(e.currentTarget).get('prompt')).trim();
+                if (value && !conversation.includes(value)) setConversation([...conversation, value]);
+                e.currentTarget.reset();
+              }}
+            >
+              <input
+                required
+                name="prompt"
+                maxLength={128}
+                aria-label={finder}
+                disabled={conversation.length >= 6}
+              />
+              <button type="submit" disabled={conversation.length >= 6}>
+                {add}
+              </button>
+            </form>
+          </details>
+        }
+        filters={
+          <>
+            {' '}
+            {availableTags.length > 0 && (
+              <fieldset aria-label={tagsLabel} style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {availableTags.slice(0, 6).map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    aria-pressed={tags.includes(tag)}
+                    className={tags.includes(tag) ? '' : 'plain'}
+                    onClick={() =>
+                      setTags(tags.includes(tag) ? tags.filter((v) => v !== tag) : [...tags, tag])
+                    }
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </fieldset>
+            )}
+            {(items.length > 1 || kind || stock || featured || sort) && (
+              <details className="more-filters">
+                <summary>{recommended}</summary>
+                <div className="inline" style={{ flexWrap: 'wrap' }}>
+                  {availableTags.slice(6).map((tag) => (
+                    <button
+                      type="button"
+                      key={tag}
+                      aria-pressed={tags.includes(tag)}
+                      onClick={() =>
+                        setTags(tags.includes(tag) ? tags.filter((v) => v !== tag) : [...tags, tag])
+                      }
+                    >
+                      {tag}
+                    </button>
+                  ))}
+                  <select aria-label={t.kind} value={kind} onChange={(e) => setKind(e.target.value)}>
+                    <option value="">{all}</option>
+                    <option value="card">{t.card}</option>
+                    <option value="license">{t.license}</option>
+                  </select>
+                  <select aria-label={recommended} value={sort} onChange={(e) => setSort(e.target.value)}>
+                    <option value="">{recommended}</option>
+                    <option value="asc">{asc}</option>
+                    <option value="desc">{desc}</option>
+                  </select>
+                  <button
+                    type="button"
+                    className={stock ? '' : 'plain'}
+                    aria-pressed={stock}
+                    onClick={() => setStock(!stock)}
+                  >
+                    {stockLabel}
+                  </button>
+                  {(featured || items.some((i) => i.featured)) && (
+                    <button
+                      type="button"
+                      className={featured ? '' : 'plain'}
+                      aria-pressed={featured}
+                      onClick={() => setFeatured(!featured)}
+                    >
+                      ★ {featuredLabel}
+                    </button>
+                  )}
+                </div>
+              </details>
+            )}
+            {(find || kind || selected || stock || sort || tags.length > 0 || conversation.length > 0) && (
+              <button
+                type="button"
+                className="plain"
+                onClick={() => {
+                  setFind('');
+                  setKind('');
+                  setCategory('');
+                  setFeatured(false);
+                  setStock(false);
+                  setSort('');
+                  setTags([]);
+                  setConversation([]);
+                }}
+              >
+                {clear}
+              </button>
+            )}
+          </>
+        }
+      >
+        {ordered.length ? children(ordered) : <p>{t.empty}</p>}
+      </CatalogFrame>{' '}
     </FxProvider>
   );
 }
@@ -466,38 +432,15 @@ export function PublicShop({ slug, t, select }: { slug: string; t: Text; select:
   return (
     <section aria-label={t.offers}>
       {data.paused && <p role="alert">{t.PAUSED}</p>}
-      {data.brand && <h2 style={{ overflowWrap: 'anywhere' }}>{data.brand}</h2>}
-      {data.announcement && (
-        <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{data.announcement}</p>
-      )}
-      <Articles slug={slug} />
-      <h2>{t.offers}</h2>
+      <Notice>{data.announcement || data.brand || t.marketIntro}</Notice>
       <FilterOffers items={data.offers} t={t}>
-        {(items) => (
-          <div className="grid">
-            {items.map((item) => (
-              <article key={item.sku}>
-                <div className="between">
-                  <h3 style={{ fontSize: 'inherit', margin: 0 }}>{item.title}</h3>
-                  <strong>
-                    ¥{formatCny(BigInt(item.price))}
-                    <FxPrice cents={item.price} />
-                  </strong>
-                </div>
-                {item.options}
-                <Term days={item.serviceDays} />
-                {item.description && <div style={{ whiteSpace: 'pre-wrap' }}>{item.description}</div>}
-                <small>{item.available ? `${t.stock} · ${item.available}` : t.SOLD_OUT}</small>
-                {item.available > 0 && !data.paused && (
-                  <button type="button" onClick={() => select(item)}>
-                    {t.buy}
-                  </button>
-                )}
-              </article>
-            ))}
-          </div>
-        )}
+        {(items) =>
+          items.map((item) => (
+            <ProductRow key={item.sku} item={item} t={t} blocked={data.paused} buy={() => select(item)} />
+          ))
+        }
       </FilterOffers>
+      <Articles slug={slug} />
     </section>
   );
 }

@@ -22,7 +22,9 @@ export async function browserCheck(origin) {
     }
     const openRole = async (role, tab, endpoint) => {
       await page.click('#logout');
+      await page.click('.sign');
       await page.click(`#demo-${role}`);
+      await page.click('.demo-banner summary');
       await expect(page.locator('#demo-Stripe')).toBeEnabled({ timeout: 15000 });
       await page.waitForLoadState('networkidle');
       const [response] = await Promise.all([
@@ -33,6 +35,7 @@ export async function browserCheck(origin) {
       await response.finished();
       await page.waitForLoadState('networkidle');
     };
+    await page.click('.sign');
     await page.click('#demo-member');
     const offer = page.locator('article[id^=offer-]').filter({ hasText: 'Studio' });
     await offer.getByRole('button', { name: '购买', exact: true }).click();
@@ -45,6 +48,7 @@ export async function browserCheck(origin) {
     ]);
     assert.equal(purchase.ok(), true, `浏览器下单返回 ${purchase.status()}`);
     await expect(page.locator('article[data-order]')).toHaveCount(1, { timeout: 15000 });
+    await page.click('.demo-banner summary');
     await page.click('#demo-Stripe');
     await expect(page.locator('#demo-Stripe')).toContainText('已到账');
     await page.click('#demo-voucher');
@@ -54,6 +58,7 @@ export async function browserCheck(origin) {
     await openRole('agent', '#nav-agent', '/api/agent/key');
     page.once('dialog', (dialog) => dialog.accept());
     await page.click('#demo-reset');
+    await page.click('.sign');
     await page.click('#demo-member');
     await expect(offer).toBeVisible();
     await expect(page.locator('article[data-order]')).toHaveCount(0);

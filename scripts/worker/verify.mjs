@@ -26,7 +26,7 @@ export async function verify(origin, revision) {
   assert.equal(role, 'member');
   const state = await call('/api/store', null, member);
   assert.equal(state.balance, '5000');
-  assert.equal(state.offers.length, 2);
+  assert.equal(state.offers.length, 13);
   const { sku, price } = state.offers.find((item) => item.title === 'Studio');
   const cmd = { sku, expectedCents: price, requestId: randomUUID() };
   const { id } = await call('/api/orders', cmd, member);

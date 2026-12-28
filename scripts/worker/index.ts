@@ -11,6 +11,7 @@ import { issueSession, type SignedIn, session } from '../../packages/identity/in
 import { processNext } from '../../packages/jobs/timeline.ts';
 import { post } from '../../packages/ledger/index.ts';
 import { configure } from '../../packages/pricing/index.ts';
+import { products } from './products.ts';
 
 type Env = { DEMO_DATABASE_URL: string; DEMO_REVISION?: string };
 const login = z.strictObject({
@@ -21,7 +22,7 @@ const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosnif
 const reply = (value: unknown, status = 200) => Response.json(value, { status, headers });
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 export function actorFor(seed: string, day: string) {
-  const hex = digest(`market2|${day}|${seed}`);
+  const hex = digest(`market4|${day}|${seed}`);
   return hex.slice(0, 32).replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12})$/, '$1-$2-4$3-8$4-$5');
 }
 export function database(raw: string) {
@@ -103,12 +104,28 @@ async function openShop(root: PostgresJsDatabase, input: z.infer<typeof login>) 
         const owner = accounts.find((a) => a.role === 'admin');
         if (!owner) throw new Error('缺少演示商家');
         const admin = { tenant, buyer: owner.buyer, role: 'admin' as const };
-        const studio = crypto.randomUUID(),
-          notes = crypto.randomUUID(),
-          flash = crypto.randomUUID();
-        await tx.execute(sql`insert into offers(tenant,sku,title,price,cost,available) values
-        (${tenant},${studio},'Studio',1290,500,6),(${tenant},${notes},'Notes',890,300,6),(${tenant},${flash},'Canvas',990,200,3)`);
-        await post(tx, tenant, 'opening', 'inventory', 'equity', 5400n);
+        const studio = products.find((p) => p.title === 'Studio')?.sku;
+        const notes = products.find((p) => p.title === 'Notes')?.sku;
+        if (!studio || !notes) throw new Error('演示商品不完整');
+        const flash = crypto.randomUUID();
+        const rows = products.map(
+          (p) =>
+            sql`(${tenant},${p.sku},${p.title},${p.price},200,${p.available},${p.category},${p.description},${p.featured},${p.priority},${JSON.stringify(p.tags)}::jsonb,${JSON.stringify(p.translations)}::jsonb)`
+        );
+        await tx.execute(
+          sql`insert into offers(tenant,sku,title,price,cost,available,category,description,featured,priority,tags,translations) values ${sql.join(rows, sql`,`)}`
+        );
+        await tx.execute(
+          sql`insert into offers(tenant,sku,title,price,cost,available) values (${tenant},${flash},'Canvas',990,200,3)`
+        );
+        await post(
+          tx,
+          tenant,
+          'opening',
+          'inventory',
+          'equity',
+          BigInt(products.reduce((sum, p) => sum + p.available, 3)) * 200n
+        );
         await tx.execute(
           sql`insert into vouchers(tenant,digest,cents,issued_by) values(${tenant},${digest(voucher(tenant))},1000,${owner.buyer})`
         );

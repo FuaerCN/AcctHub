@@ -1,13 +1,14 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Copy, RefreshCw, Ticket } from 'lucide-react';
+import { Copy, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { checkout, pricePreview, type priceSnapshot } from '../../packages/contracts/store';
 import { formatCny, MAX_CENTS } from '../../packages/money';
 import Assets, { Favorite } from './Assets';
+import { BrandBadge } from './BrandIcon';
+import { icon, Notice, ProductRow } from './Catalog';
 import { Articles, StockAlert } from './Content';
 import { type FormHandle, PurchaseForm } from './Forms';
-import { FxPrice } from './Fx';
 import { post, type Text } from './fields';
 import { Group } from './Group';
 import { HoldClock } from './HoldClock';
@@ -371,8 +372,8 @@ export default function Shop({
     });
   }
   return (
-    <main>
-      <div className="between">
+    <main className="market">
+      <div className="between shop-actions">
         <h1 style={{ overflowWrap: 'anywhere' }}>{site.data?.brand || t.market}</h1>
         <button
           type="button"
@@ -411,7 +412,31 @@ export default function Shop({
       )}
       {data && !store.error && (
         <>
-          <section className="cover">
+          <Notice>{site.data?.announcement || site.data?.brand || t.marketIntro}</Notice>
+          <FilterOffers items={data.offers} t={t}>
+            {(items) =>
+              items.map((item) => (
+                <ProductRow
+                  key={item.sku}
+                  item={item}
+                  t={t}
+                  blocked={blocked || site.data?.paused}
+                  buy={() => ask({ kind: 'buy', item, requestId: crypto.randomUUID() })}
+                  extra={
+                    <>
+                      <Favorite session={session} lang={lang} t={t} sku={item.sku} />
+                      <small>
+                        {supplyLabels(lang)(item.instant ? 'instant' : 'manual')} ·{' '}
+                        {supplyLabels(lang)('warranty')} {item.warrantyDays} · {t.stock} {item.available}
+                      </small>
+                      {!item.available && <StockAlert t={t} session={session} lang={lang} sku={item.sku} />}
+                    </>
+                  }
+                />
+              ))
+            }
+          </FilterOffers>
+          <section className="wallet-line" id="wallet">
             <span>{t.wallet}</span>
             <strong>{price(data.balance)}</strong>
             <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
@@ -522,9 +547,6 @@ export default function Shop({
             </>
           )}
           <Articles slug={slug} />
-          <h2 tabIndex={-1} id="offers-title">
-            {t.offers}
-          </h2>
           <Assets
             due={data.due}
             onSupport={onSupport}
@@ -534,47 +556,6 @@ export default function Shop({
             lang={lang}
             onBuy={(item) => ask({ kind: 'buy', item, requestId: crypto.randomUUID() })}
           />
-          <FilterOffers items={data.offers} t={t}>
-            {(items) => (
-              <section className="grid">
-                {items.map((item) => (
-                  <article key={item.sku} id={`offer-${item.sku}`} tabIndex={-1}>
-                    <Ticket />
-                    <h3>{item.title}</h3>
-                    {item.options}
-                    <Favorite session={session} lang={lang} t={t} sku={item.sku} />
-                    <Term days={item.serviceDays} />
-                    <small>
-                      {supplyLabels(lang)(item.instant ? 'instant' : 'manual')} ·{' '}
-                      {supplyLabels(lang)('warranty')} {item.warrantyDays}
-                    </small>
-                    {item.category && <small>{item.category}</small>}
-                    {item.description && (
-                      <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.description}</p>
-                    )}
-                    <small>
-                      {t[item.kind]} · {t.stock} · {item.available}
-                    </small>
-                    <div className="between">
-                      <b>
-                        {item.retail && item.retail !== item.price && <del>{price(item.retail)} </del>}
-                        {price(item.price)}
-                        <FxPrice cents={item.price} />
-                      </b>
-                      <button
-                        type="button"
-                        disabled={blocked || site.data?.paused || item.available <= 0}
-                        onClick={() => ask({ kind: 'buy', item, requestId: crypto.randomUUID() })}
-                      >
-                        {item.available ? t.buy : t.SOLD_OUT}
-                      </button>
-                    </div>
-                    {!item.available && <StockAlert t={t} session={session} lang={lang} sku={item.sku} />}
-                  </article>
-                ))}
-              </section>
-            )}
-          </FilterOffers>
           <h2 id="orders-title" tabIndex={-1}>
             {t.orders}
           </h2>
@@ -666,6 +647,7 @@ export default function Shop({
         </>
       )}
       <dialog
+        className={cmd?.kind === 'buy' ? 'detail-sheet' : undefined}
         ref={dialog}
         aria-labelledby="confirm"
         onClose={() => {
@@ -677,254 +659,288 @@ export default function Shop({
       >
         {cmd && (
           <>
-            <h2 id="confirm">
-              {cmd.kind === 'claim' && cmd.item.kind === 'card' ? t.claimCard : t[cmd.kind]} ·{' '}
-              {cmd.item.title}
-            </h2>
-            {cmd.kind !== 'buy' && (
-              <div>
-                {t.orderNumber}
-                <code id="confirm-order-id">{cmd.item.id}</code>
-              </div>
-            )}
-            {cmd.kind === 'buy' ? (
-              <>
-                {cmd.item.hasForm && !resuming && !unknown && (
-                  <PurchaseForm
-                    key={cmd.requestId}
-                    ref={form}
-                    sku={cmd.item.sku}
-                    t={t}
-                    session={session}
-                    lang={lang}
-                  />
-                )}
-                <form
-                  className="inline"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!blocked && coupon.trim()) check.mutate({ sku: cmd.item.sku, coupon: coupon.trim() });
-                  }}
-                >
-                  <input
-                    name="coupon"
-                    value={coupon}
-                    disabled={resuming || blocked || check.isPending || !!cmd.coupon || !!cmd.promoCents}
-                    aria-label={t.coupon}
-                    placeholder={t.couponHint}
-                    maxLength={32}
-                    onChange={(e) => {
-                      setRedeem('');
-                      setCoupon(e.target.value);
-                      check.reset();
-                    }}
-                  />
-                  <button
-                    id="coupon-apply"
-                    type="submit"
-                    className="plain"
-                    disabled={
-                      !coupon.trim() ||
-                      check.isPending ||
-                      resuming ||
-                      blocked ||
-                      !!cmd.coupon ||
-                      !!cmd.promoCents
-                    }
-                  >
-                    {t.apply}
-                  </button>
-                </form>
-                {cmd.promoCents ? (
-                  <p>
-                    {t.promo} · {price(cmd.promoCents)}
-                  </p>
-                ) : (
-                  !blocked &&
-                  (maxCredit !== '0' || redeem) && (
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={!!redeem}
-                        onChange={(e) => setRedeem(e.currentTarget.checked ? maxCredit : '')}
-                      />
-                      {t.promo} · {price(redeem || maxCredit)}
-                    </label>
-                  )
-                )}
-                {check.error && <p role="alert">{t[issue(check.error)]}</p>}
-                {applied && !cmd.coupon && check.data ? (
-                  <PriceLines t={t} lang={lang} net={due} info={check.data.pricing} />
-                ) : (
-                  cmd.item.retail && (
-                    <PriceLines
-                      t={t}
-                      lang={lang}
-                      net={due}
-                      info={{
-                        kind: cmd.item.retail === cmd.item.price ? 'retail' : 'member',
-                        retail: cmd.item.retail,
-                        premium: '0',
-                        discount: String(BigInt(cmd.item.price) - BigInt(due)),
-                      }}
-                    />
-                  )
-                )}
-                <b>
-                  {t.totalDue} {price(cash)}
-                  <p>
-                    {supplyLabels(lang)(cmd.item.instant ? 'instant' : 'manual')}
-                    {!!cmd.item.warrantyDays && (
-                      <>
-                        {' '}
-                        · {supplyLabels(lang)('warranty')} {cmd.item.warrantyDays}
-                      </>
-                    )}
-                  </p>
-                </b>
-              </>
-            ) : (
-              <b>
-                {cmd.kind === 'refund' && cmd.item.external && (
-                  <p>
-                    {cmd.item.external.provider.toUpperCase()} · {price(cmd.item.external.cents)} · {t.wallet}{' '}
-                    ·{' '}
-                    {price(
-                      String(
-                        BigInt(cmd.item.price) -
-                          BigInt(cmd.item.promoCents ?? 0) -
-                          BigInt(cmd.item.external.cents)
-                      )
-                    )}
-                  </p>
-                )}
-                {cmd.kind === 'refund' && t.refundWallet}{' '}
-                {price((BigInt(cmd.item.price) - BigInt(cmd.item.promoCents ?? '0')).toString())}{' '}
-                {cmd.item.promoCents && cmd.item.promoCents !== '0' && (
-                  <>
-                    + {t.promo} {price(cmd.item.promoCents)}
-                  </>
-                )}
-              </b>
-            )}
-            {validating && (
-              <section id="preflight">
-                <b>{w('preflight')}</b>
-                {audit.error || stale ? (
-                  <p role="alert">
-                    {audit.error ? t[issue(audit.error)] : t.STALE}{' '}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (stale) {
-                          dialog.current?.close();
-                          void refresh();
-                        } else void audit.refetch();
-                      }}
-                    >
-                      {t.refresh}
-                    </button>
-                  </p>
-                ) : !inspection ? (
-                  <p>{t.busy}</p>
-                ) : (
-                  <>
-                    <small>
-                      {t.stock} {inspection.available} · {t.wallet} {price(balance)}{' '}
-                      {inspection.days > 0 && <Term days={inspection.days} />}
-                    </small>
-                    <small>{[t.redeem, ...(inspection.reservable ? channels : [])].join(' · ')}</small>
-                    {!inspection.reservable && <p>{w('limited')}</p>}
-                    {inspection.review && <p>{t.reviewLabel}</p>}
-                  </>
-                )}
+            {cmd.kind === 'buy' && (
+              <section className="product-sheet paper-card">
+                <div className="classic">
+                  <BrandBadge icon={icon(cmd.item.title)} size="lg" />
+                  <div>
+                    <small>{cmd.item.category || t[cmd.item.kind]}</small>
+                    <h2>{cmd.item.title}</h2>
+                  </div>
+                </div>
+                <div className="specs">
+                  <div>
+                    {t.kind}
+                    <strong>{t[cmd.item.kind]}</strong>
+                  </div>
+                  <div>
+                    {supplyLabels(lang)('warranty')}
+                    <strong>{cmd.item.warrantyDays ?? 0}</strong>
+                  </div>
+                  <div>
+                    {t.stock}
+                    <strong>{cmd.item.available}</strong>
+                  </div>
+                </div>
+                <p>
+                  {supplyLabels(lang)(cmd.item.instant ? 'instant' : 'manual')} ·{' '}
+                  <Term days={cmd.item.serviceDays} />
+                  {t.marketIntro}
+                </p>
+                <div>{cmd.item.description}</div>
               </section>
             )}
-            {estimate !== null && estimate >= 0n && estimate <= MAX_CENTS && (
-              <p id="wallet-estimate">
-                {t.afterBalance} · {price(estimate.toString())}
-              </p>
-            )}
-            {reserve.error && <p role="alert">{t[issue(reserve.error)]}</p>}
-            <p>
-              {cmd.kind === 'buy'
-                ? cmd.item.instant
-                  ? null
-                  : t.purchaseNote
-                : cmd.kind === 'claim'
-                  ? cmd.item.kind === 'card'
-                    ? t.cardNote
-                    : t.confirmClaim
-                  : t.confirmRefund}
-            </p>
-            {shortfall > 0n && (
-              <p>
-                {t.shortfall} · {price(shortfall.toString())}
-                <br />
-                {import.meta.env.MODE === 'demo' ? t.INSUFFICIENT : t.fundNote}
-              </p>
-            )}
-            {otherHold && (
-              <button
-                type="button"
-                onClick={() => {
-                  dialog.current?.close();
-                  document.getElementById('funding')?.scrollIntoView({ block: 'center' });
-                }}
-              >
-                {t.finishHold}
-              </button>
-            )}
-            {unknown && <p role="alert">{t.unknown}</p>}
-            <div className="buttons">
-              <button
-                type="button"
-                className="plain"
-                disabled={action.isPending || reserve.isPending}
-                onClick={() => dialog.current?.close()}
-              >
-                {unknown ? t.hide : t.cancel}
-              </button>
-              {cmd.kind === 'buy' &&
-                !unknown &&
-                !held &&
-                online &&
-                inspection?.reservable &&
-                shortfall <= 0n && (
-                  <button
-                    type="button"
-                    className="plain"
-                    disabled={stop || blocked || needsQuote || site.data?.paused}
-                    onClick={() => submit(true)}
+            <div className="detail-action">
+              <h2 id="confirm">
+                {cmd.kind === 'claim' && cmd.item.kind === 'card' ? t.claimCard : t[cmd.kind]} ·{' '}
+                {cmd.item.title}
+              </h2>
+              {cmd.kind !== 'buy' && (
+                <div>
+                  {t.orderNumber}
+                  <code id="confirm-order-id">{cmd.item.id}</code>
+                </div>
+              )}
+              {cmd.kind === 'buy' ? (
+                <>
+                  {cmd.item.hasForm && !resuming && !unknown && (
+                    <PurchaseForm
+                      key={cmd.requestId}
+                      ref={form}
+                      sku={cmd.item.sku}
+                      t={t}
+                      session={session}
+                      lang={lang}
+                    />
+                  )}
+                  <form
+                    className="inline"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!blocked && coupon.trim())
+                        check.mutate({ sku: cmd.item.sku, coupon: coupon.trim() });
+                    }}
                   >
-                    {t.onlinePay}
-                  </button>
-                )}
-              <button
-                type="button"
-                disabled={
-                  action.isPending ||
-                  reserve.isPending ||
-                  stop ||
-                  (import.meta.env.MODE === 'demo' && shortfall > 0n) ||
-                  otherHold ||
-                  needsQuote ||
-                  (!unknown && cmd.kind === 'buy' && site.data?.paused)
-                }
-                onClick={() => submit()}
-              >
-                {action.isPending || reserve.isPending
-                  ? t.busy
-                  : shortfall > 0n
-                    ? import.meta.env.MODE === 'demo'
-                      ? t.INSUFFICIENT
-                      : t.fund
-                    : unknown
-                      ? t.retry
-                      : cmd.kind === 'claim' && cmd.item.kind === 'card'
-                        ? t.claimCard
-                        : t[cmd.kind]}
-              </button>
+                    <input
+                      name="coupon"
+                      value={coupon}
+                      disabled={resuming || blocked || check.isPending || !!cmd.coupon || !!cmd.promoCents}
+                      aria-label={t.coupon}
+                      placeholder={t.couponHint}
+                      maxLength={32}
+                      onChange={(e) => {
+                        setRedeem('');
+                        setCoupon(e.target.value);
+                        check.reset();
+                      }}
+                    />
+                    <button
+                      id="coupon-apply"
+                      type="submit"
+                      className="plain"
+                      disabled={
+                        !coupon.trim() ||
+                        check.isPending ||
+                        resuming ||
+                        blocked ||
+                        !!cmd.coupon ||
+                        !!cmd.promoCents
+                      }
+                    >
+                      {t.apply}
+                    </button>
+                  </form>
+                  {cmd.promoCents ? (
+                    <p>
+                      {t.promo} · {price(cmd.promoCents)}
+                    </p>
+                  ) : (
+                    !blocked &&
+                    (maxCredit !== '0' || redeem) && (
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={!!redeem}
+                          onChange={(e) => setRedeem(e.currentTarget.checked ? maxCredit : '')}
+                        />
+                        {t.promo} · {price(redeem || maxCredit)}
+                      </label>
+                    )
+                  )}
+                  {check.error && <p role="alert">{t[issue(check.error)]}</p>}
+                  {applied && !cmd.coupon && check.data ? (
+                    <PriceLines t={t} lang={lang} net={due} info={check.data.pricing} />
+                  ) : (
+                    cmd.item.retail && (
+                      <PriceLines
+                        t={t}
+                        lang={lang}
+                        net={due}
+                        info={{
+                          kind: cmd.item.retail === cmd.item.price ? 'retail' : 'member',
+                          retail: cmd.item.retail,
+                          premium: '0',
+                          discount: String(BigInt(cmd.item.price) - BigInt(due)),
+                        }}
+                      />
+                    )
+                  )}
+                  <b>
+                    {t.totalDue} {price(cash)}
+                    <p>
+                      {supplyLabels(lang)(cmd.item.instant ? 'instant' : 'manual')}
+                      {!!cmd.item.warrantyDays && (
+                        <>
+                          {' '}
+                          · {supplyLabels(lang)('warranty')} {cmd.item.warrantyDays}
+                        </>
+                      )}
+                    </p>
+                  </b>
+                </>
+              ) : (
+                <b>
+                  {cmd.kind === 'refund' && cmd.item.external && (
+                    <p>
+                      {cmd.item.external.provider.toUpperCase()} · {price(cmd.item.external.cents)} ·{' '}
+                      {t.wallet} ·{' '}
+                      {price(
+                        String(
+                          BigInt(cmd.item.price) -
+                            BigInt(cmd.item.promoCents ?? 0) -
+                            BigInt(cmd.item.external.cents)
+                        )
+                      )}
+                    </p>
+                  )}
+                  {cmd.kind === 'refund' && t.refundWallet}{' '}
+                  {price((BigInt(cmd.item.price) - BigInt(cmd.item.promoCents ?? '0')).toString())}{' '}
+                  {cmd.item.promoCents && cmd.item.promoCents !== '0' && (
+                    <>
+                      + {t.promo} {price(cmd.item.promoCents)}
+                    </>
+                  )}
+                </b>
+              )}
+              {validating && (
+                <section id="preflight">
+                  <b>{w('preflight')}</b>
+                  {audit.error || stale ? (
+                    <p role="alert">
+                      {audit.error ? t[issue(audit.error)] : t.STALE}{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (stale) {
+                            dialog.current?.close();
+                            void refresh();
+                          } else void audit.refetch();
+                        }}
+                      >
+                        {t.refresh}
+                      </button>
+                    </p>
+                  ) : !inspection ? (
+                    <p>{t.busy}</p>
+                  ) : (
+                    <>
+                      <small>
+                        {t.stock} {inspection.available} · {t.wallet} {price(balance)}{' '}
+                        {inspection.days > 0 && <Term days={inspection.days} />}
+                      </small>
+                      <small>{[t.redeem, ...(inspection.reservable ? channels : [])].join(' · ')}</small>
+                      {!inspection.reservable && <p>{w('limited')}</p>}
+                      {inspection.review && <p>{t.reviewLabel}</p>}
+                    </>
+                  )}
+                </section>
+              )}
+              {estimate !== null && estimate >= 0n && estimate <= MAX_CENTS && (
+                <p id="wallet-estimate">
+                  {t.afterBalance} · {price(estimate.toString())}
+                </p>
+              )}
+              {reserve.error && <p role="alert">{t[issue(reserve.error)]}</p>}
+              <p>
+                {cmd.kind === 'buy'
+                  ? cmd.item.instant
+                    ? null
+                    : t.purchaseNote
+                  : cmd.kind === 'claim'
+                    ? cmd.item.kind === 'card'
+                      ? t.cardNote
+                      : t.confirmClaim
+                    : t.confirmRefund}
+              </p>
+              {shortfall > 0n && (
+                <p>
+                  {t.shortfall} · {price(shortfall.toString())}
+                  <br />
+                  {import.meta.env.MODE === 'demo' ? t.INSUFFICIENT : t.fundNote}
+                </p>
+              )}
+              {otherHold && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    dialog.current?.close();
+                    document.getElementById('funding')?.scrollIntoView({ block: 'center' });
+                  }}
+                >
+                  {t.finishHold}
+                </button>
+              )}
+              {unknown && <p role="alert">{t.unknown}</p>}
+              <div className="buttons">
+                <button
+                  type="button"
+                  className="plain"
+                  disabled={action.isPending || reserve.isPending}
+                  onClick={() => dialog.current?.close()}
+                >
+                  {unknown ? t.hide : t.cancel}
+                </button>
+                {cmd.kind === 'buy' &&
+                  !unknown &&
+                  !held &&
+                  online &&
+                  inspection?.reservable &&
+                  shortfall <= 0n && (
+                    <button
+                      type="button"
+                      className="plain"
+                      disabled={stop || blocked || needsQuote || site.data?.paused}
+                      onClick={() => submit(true)}
+                    >
+                      {t.onlinePay}
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  disabled={
+                    action.isPending ||
+                    reserve.isPending ||
+                    stop ||
+                    (import.meta.env.MODE === 'demo' && shortfall > 0n) ||
+                    otherHold ||
+                    needsQuote ||
+                    (!unknown && cmd.kind === 'buy' && site.data?.paused)
+                  }
+                  onClick={() => submit()}
+                >
+                  {action.isPending || reserve.isPending
+                    ? t.busy
+                    : shortfall > 0n
+                      ? import.meta.env.MODE === 'demo'
+                        ? t.INSUFFICIENT
+                        : t.fund
+                      : unknown
+                        ? t.retry
+                        : cmd.kind === 'claim' && cmd.item.kind === 'card'
+                          ? t.claimCard
+                          : t[cmd.kind]}
+                </button>
+              </div>
             </div>
           </>
         )}

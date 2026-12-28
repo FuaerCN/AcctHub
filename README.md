@@ -18,6 +18,16 @@
 
 用模拟账号体验买家、商家和分销商视角。演示站支持四渠道模拟充值、兑换码、双人拼团、套餐和限时秒杀，全程使用测试余额，按 UTC 日期隔离数据。自托管版使用独立的正式登录、完整 API、任务进程和自有 PostgreSQL 数据库，安装时不会生成演示账号。
 
+## 界面预览
+
+下面的截图来自当前版本在独立演示库上的浏览器实测。演示商品、标签和余额只用于体验，不代表实际服务或可交付的第三方账号。
+
+| 商城首页 · 暖色列表                                                                     | 英文商城 · 深色卡片                                                                       |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| [![商城首页](docs/assets/shot-storefront.png)](docs/assets/shot-storefront.png)         | [![深色卡片](docs/assets/shot-storefront-dark.png)](docs/assets/shot-storefront-dark.png) |
+| 商品详情与购买确认                                                                      | 商家经营工作台                                                                            |
+| [![商品详情](docs/assets/shot-product-detail.png)](docs/assets/shot-product-detail.png) | [![经营工作台](docs/assets/shot-admin-overview.png)](docs/assets/shot-admin-overview.png) |
+
 ## 版本与安装方式
 
 本分支提供 PostgreSQL 16 版，当前候选版本为 `v1.0.0-rc.1`。已发布的 `v0.1.0-beta.2` 使用旧架构。两者的账户、资金、订单和部署方式不互通。首次使用请从同一标签或提交获取应用与文档。已有店铺先阅读[切换与回退指南](docs/release.md)。

@@ -1,14 +1,28 @@
 .demo-banner {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  justify-content: center;
-  padding: 10px 5%;
-  background: #e6f4f2;
-  color: #16483d;
-  font-size: 14px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  margin-top: 8px;
 }
+.demo-banner > summary {
+  cursor: pointer;
+  width: fit-content;
+  margin-left: auto;
+  color: var(--accent);
+}
+.demo-banner[open] {
+  background: var(--bg-surface);
+  padding-block: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+}
+.demo-banner:where([open]) > span {
+  display: inline-block;
+  margin-right: 12px;
+}
+.demo-banner #demo-reset {
+  display: inline-flex;
+}
+
 .demo-cashier {
   width: min(100%, 1000px);
   overflow-wrap: anywhere;
@@ -25,20 +39,19 @@
   max-width: 100%;
 }
 .demo-login {
-  display: block;
   max-width: 620px;
-  margin: 5vh auto;
+  margin: auto;
   padding: 0 18px;
 }
 .demo-login section {
   padding: clamp(18px, 5vw, 40px);
-  background: white;
-  border: 1px solid #dbe6e3;
+  background: var(--bg-surface);
+  border: none;
   border-radius: 20px;
 }
 .demo-login small {
   letter-spacing: 0.12em;
-  color: #126b54;
+  color: var(--accent);
 }
 .demo-login button {
   display: flex;
@@ -57,4 +70,16 @@
 }
 .demo-login p {
   line-height: 1.6;
+}
+
+.demo-login .close-auth {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 32px;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
 }
