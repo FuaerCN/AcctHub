@@ -1,6 +1,7 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
+import type { Registration } from '../../packages/branches/collection.ts';
 import {
   customization,
   customize,
@@ -18,6 +19,7 @@ import { apply, priceInput, styleInput } from '../../packages/branches/prices.ts
 import { allowance } from '../../packages/identity/index.ts';
 import { hosts, mappedSlug } from '../../packages/sites/index.ts';
 import { agreement, authorizeSupply, deliverSupply } from '../../packages/store/consignment.ts';
+import { operatingFunds } from '../../packages/store/funds.ts';
 import type { Actor } from '../../packages/store/index.ts';
 import { installGovernance } from './governance.ts';
 import { installPrepurchase } from './prepurchase.ts';
@@ -39,10 +41,12 @@ function storefront(request: string) {
 export function installBranches(
   app: Hono<{ Variables: { actor: Actor } }>,
   db: PostgresJsDatabase,
-  scoped: PostgresJsDatabase
+  scoped: PostgresJsDatabase,
+  registrations?: Registration[]
 ) {
-  installGovernance(app, db, scoped);
+  installGovernance(app, db, scoped, undefined, registrations);
   installPrepurchase(app, db);
+  app.get('/api/branches/funds', async (c) => c.json(await operatingFunds(db, c.get('actor'))));
   app.post('/api/branches/consignments', async (c) => {
     const actor = c.get('actor');
     if (actor.role !== 'agent') return c.json({ code: 'FORBIDDEN' }, 403);

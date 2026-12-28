@@ -25,6 +25,7 @@ export const FloatingSupport = lazy(() =>
 export const ProductDetailPage = lazy(() =>
   import('./features/storefront/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage }))
 );
+export const CartPage = lazy(() => import('./pages/CartPage').then((m) => ({ default: m.CartPage })));
 export const OrdersPage = lazy(() => import('./pages/OrdersPage').then((m) => ({ default: m.OrdersPage })));
 export const TwoFactorPage = lazy(() =>
   import('./features/totp/TwoFactorPage').then((m) => ({ default: m.TwoFactorPage }))

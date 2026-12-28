@@ -27,6 +27,9 @@ export function authorizeSupply(db: Db, actor: Actor, input: z.infer<typeof agre
       await tx.execute(sql`insert into consignment_offers(tenant,sku,parent,agent,source,cents,max_units)
  select ${pair.branch}::uuid,${input.sku}::uuid,${actor.tenant}::uuid,${actor.buyer}::uuid,${input.source}::uuid,${input.cents}::bigint,${input.units}::int
  where not exists(select 1 from purchases where tenant=${pair.branch} and sku=${input.sku})
+ and not exists(select 1 from supply_agreements where (retailer=${pair.branch} and sku=${input.sku})
+    or (retailer=${actor.tenant} and sku=${input.source})
+    or (supplier=${pair.branch} and source=${input.sku} and state<>'ended'))
  and not exists(select 1 from checkouts where tenant=${pair.branch} and sku=${input.sku} and state='pending')
  on conflict do nothing returning sku`);
     if (!rows.length) throw new Conflict('CONFLICT');

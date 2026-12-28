@@ -5,6 +5,7 @@ import type { BootstrapPayload, PaymentIntentInfo } from './types';
 // 仅由受信构建入口安装。订单、支付金额、角色与交付结果始终由服务端判定。
 export interface HostedCheckout {
   methods: BootstrapPayload['payment_methods'];
+  collectorMethods?: readonly string[];
   channel(name: string): string;
   prepare(id: string, method: string | undefined, title: string): void;
   Cashier: ComponentType<{

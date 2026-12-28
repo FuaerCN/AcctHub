@@ -28,7 +28,7 @@ export async function dailyReport(
           ('alipay_refund_pending','alipay_clearance'),('epay_refund_pending','epay_clearance'),('usdt_refund_pending','usdt_clearance')) THEN cents ELSE 0 END) AS returned,
         sum(CASE WHEN debit='payout_pending' AND credit='cash' THEN cents ELSE 0 END) AS payouts,
         sum(CASE WHEN credit='upstream_wallet' THEN cents ELSE 0 END) AS procurement,
-        sum(CASE WHEN debit IN ('unearned','sales') AND credit LIKE 'wallet:%' THEN cents ELSE 0 END) AS refunds
+        sum(CASE WHEN (debit IN ('unearned','sales') AND credit LIKE 'wallet:%') OR split_part(event,':',1)='partial_channel' THEN cents ELSE 0 END) AS refunds
       FROM ledger_entries WHERE tenant=${tenant}
         AND posted_at >= (${from}::date::timestamp AT TIME ZONE 'UTC')
         AND posted_at < (${to}::date::timestamp AT TIME ZONE 'UTC')
@@ -114,7 +114,9 @@ export function reconciliation(db: PostgresJsDatabase, tenant: string, days: num
         commission_overflow: mismatches(/^commission(_invalid)?:/),
         refund_reversal:
           orders.filter((row) => row.event.startsWith('refund:')).length +
-          mismatches(/^(reversal|invalid_reversal|overpaid|clawback|offset|return_\w+|route_\w+):/),
+          mismatches(
+            /^(reversal|invalid_reversal|overpaid|clawback|offset|return_\w+|route_\w+|partial_\w+):/
+          ),
         negative_balance: negative.count,
         async_payment_sync: mismatches(/^(topup|epay|alipay|usdt|tier_fee|route_invalid):/),
         promo_ledger_conservation:

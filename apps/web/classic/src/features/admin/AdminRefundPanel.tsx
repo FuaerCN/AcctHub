@@ -8,6 +8,7 @@ import {
   type RefundView,
 } from '../../api/admin-refund.api';
 import { openConfirm } from '../../components/ConfirmDialog';
+import { PartialRefunds } from '../../components/PartialRefunds';
 import { fmt, useI18n } from '../../i18n';
 import { useAdminCoreI18n } from '../../i18n/namespaces/admin-core';
 import {
@@ -268,11 +269,12 @@ export function AdminRefundPanel({ orderNo, view, onClose, onComplete }: RefundP
           {ac.refClose}
         </button>
       </div>
-      <p role="status">{status}</p>
+      {info.state !== 'claimed' && <p role="status">{status}</p>}
       <p className="font-mono-num">
         {ac.refRouteWallet} {amount(info.wallet)} · {words[4]} {amount(info.promo)}{' '}
         {info.provider && `· ${info.provider} ${amount(info.external)} · ${info.receipt}`}
       </p>
+      {info.state === 'claimed' && <PartialRefunds id={orderNo} admin />}
       {(start || query || cancel) && (
         <form
           className="flex flex-wrap items-end gap-3"

@@ -5,6 +5,7 @@ import { ApiRequestError, getCurrentHostScope } from '../../api/http';
 import { type CheckoutResult, ordersApi } from '../../api/orders.api';
 import { fmt, useI18n } from '../../i18n';
 import { useStorefrontI18n } from '../../i18n/namespaces/storefront';
+import { cartItems, cartKey, readCart, updateCart } from '../../lib/cart';
 import { toast } from '../../lib/toast';
 import { useCreateOrderMutation, useRecoverCheckoutMutation } from '../../queries/orders.queries';
 import type { BootstrapPayload, OrderRecord, PaymentIntentInfo, Product, UserProfile } from '../../types';
@@ -82,11 +83,13 @@ export function useProductCheckout({
   contactEmailRef.current = contactEmail;
   const [queryPassword, setQueryPassword] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<string>('');
-  const [usePromoBalance, setUsePromoBalance] = useState(false);
+  const [promoSelected, setUsePromoBalance] = useState(false);
+  const usePromoBalance = !product.collector && promoSelected;
   const [customInputs, setCustomInputs] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
-  const checkoutKey = `accthub.checkout.${getCurrentHostScope()}.${user?.buyer ?? 'guest'}.${product.slug}`;
+  const cart = cartKey(bootstrap?.tenant.slug, user);
+  const checkoutKey = `accthub.checkout.${getCurrentHostScope()}.${cart}.${product.slug}`;
   const checkoutBusy = useRef(false);
   const checkoutSeqRef = useRef(0);
   const [turnstileToken, setTurnstileToken] = useState('');
@@ -413,8 +416,11 @@ export function useProductCheckout({
         if (!result.found) saveCheckoutProof(reqScope, null);
         return;
       }
-      if (result.found) acceptCheckout(result);
-      else {
+      if (result.found) {
+        if (!result.requires_payment)
+          updateCart(cart, product.slug, 'paid', proof.idempotency_key.replace(/^ord_/, ''));
+        acceptCheckout(result);
+      } else {
         resetCheckoutProof();
         setSubmitError(sf.checkoutNotFound);
         toast.error(sf.checkoutNotFound, { alertRole: false });
@@ -466,10 +472,20 @@ export function useProductCheckout({
     if (!user) proof.guestSecret ??= crypto.randomUUID();
     const groupId = pricing.effectiveGroupBuyMode ? product.sale_id : undefined;
     if (groupId && !existingProof) proof.idempotency_key = `ord_${groupId}`;
+    const requestId = proof.idempotency_key.replace(/^ord_/, '');
+    const line = groupId ? undefined : cartItems(readCart(cart)).find((row) => row.sku === product.slug);
     try {
+      if (line?.requestId) {
+        void navigate(`/cart?shop=${bootstrap?.tenant.slug}`);
+        return 'settled';
+      }
       persistProof(proof);
       if (readCheckoutProof(checkoutKey)?.idempotency_key !== proof.idempotency_key)
         throw new Error(sf.errOrderFailed);
+      if (line && !updateCart(cart, product.slug, 'pending', requestId)) {
+        void navigate(`/cart?shop=${bootstrap?.tenant.slug}`);
+        return 'settled';
+      }
       if (!user) {
         if (
           !proof.guestSecret ||
@@ -485,6 +501,7 @@ export function useProductCheckout({
           command: {
             requestId: proof.idempotency_key.replace(/^ord_/, ''),
             sku: product.slug,
+            collector: product.collector?.id,
             expectedCents: String(Math.round(pricing.totalAmount * 100)),
             instant: product.delivery_type === 'auto',
             coupon: appliedCoupon?.code,
@@ -506,6 +523,7 @@ export function useProductCheckout({
         product_id: product.id,
         instant: product.delivery_type === 'auto',
         sku: product.slug,
+        collector: product.collector?.id,
         expectedCents: String(Math.round(pricing.totalAmount * 100)),
         saleId: groupId,
         spec_id: activeSpec?.id,
@@ -530,6 +548,7 @@ export function useProductCheckout({
       const res = form
         ? await ordersApi.createOrder(payload)
         : await createOrderMutation.mutateAsync(payload);
+      if (line && !res.requires_payment) updateCart(cart, product.slug, 'paid', requestId);
       if (latestScopeRef.current !== reqScope || checkoutSeqRef.current !== reqSeq) {
         if (!res.payment_intent || !['pending', 'paid'].includes(res.payment_intent.status)) {
           saveCheckoutProof(reqScope, null);
@@ -544,6 +563,13 @@ export function useProductCheckout({
         else saveCheckoutProof(reqScope, null);
       }
       if (latestScopeRef.current !== reqScope || checkoutSeqRef.current !== reqSeq) return 'settled';
+      if (
+        line &&
+        ((!user && !guestReceipts().some((r) => r.requestId === requestId)) ||
+          (err instanceof Error &&
+            ['INVALID', 'FORBIDDEN', 'STORAGE', 'OUT_OF_STOCK', 'INSUFFICIENT'].includes(err.message)))
+      )
+        updateCart(cart, product.slug, 'release', requestId);
       const msg = user
         ? err instanceof Error
           ? err.message

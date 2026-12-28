@@ -48,7 +48,7 @@ export async function storefront(db: Db, slug: string) {
   const [row] = await db.execute(sql`
  SELECT coalesce((SELECT presentation FROM storefront_preferences WHERE tenant=t.tenant),'{}'::jsonb) AS presentation,(select sections from shop_navigation where tenant=t.tenant) as sections,slug,brand,announcement,theme,seo_title AS "seoTitle",seo_description AS "seoDescription",paused,
  COALESCE((SELECT jsonb_agg(jsonb_build_object('sku',sku,'kind',kind,'title',title,'price',price::text,
- 'instant',o.instant,'available',available,'category',category,'tags',tags,'description',description,'translations',o.translations,
+ 'collector',collection_target(o.tenant,o.sku),'instant',o.instant,'available',available,'category',category,'tags',tags,'description',description,'translations',o.translations,
  'family',family,'variant',variant,'priority',priority,'featured',featured,'serviceDays',service_days) ORDER BY featured DESC,priority,title,sku)
  FROM offers o WHERE o.tenant=t.tenant AND o.published AND o.price>=o.cost AND NOT o.restricted),'[]'::jsonb) AS offers
  FROM tenants t WHERE slug=${slug}`);

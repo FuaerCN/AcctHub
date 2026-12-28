@@ -333,6 +333,47 @@ dialog.acct-dialog.acct-drawer[open]:where(:not([data-closing])) {
    ========================================================================== */
 
 @layer components {
+  .acct-btn-primary,
+  .acct-btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    max-width: 100%;
+    gap: 0.4rem;
+    padding: 0.55rem 0.875rem;
+    border-radius: 0.75rem;
+    border: 1px solid transparent;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.45;
+    cursor: pointer;
+    transition: background-color 150ms ease;
+  }
+
+  .acct-btn-primary {
+    color: var(--bg-canvas-light);
+    background-color: var(--accent);
+  }
+
+  .acct-btn-secondary {
+    color: var(--ink-primary);
+    background-color: var(--bg-surface);
+    border-color: var(--border-strong);
+  }
+
+  .acct-btn-primary:enabled:hover {
+    background-color: var(--accent-hover);
+  }
+
+  .acct-btn-secondary:enabled:hover {
+    background-color: var(--bg-hover);
+  }
+
+  :is(.acct-btn-primary, .acct-btn-secondary):disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
   .acct-input {
     width: 100%;
     border-radius: 0.75rem;

@@ -9,10 +9,12 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { resolveLocalizedField } from '../../../shared/domain/i18n';
 import { formatYuanPrice } from '../../../shared/domain/money';
 import { invalidateOuterStorefrontQueries } from '../../app/query-client';
+import { CartLink } from '../../components/CartLink';
 import { useI18n } from '../../i18n';
 import { useCommerceI18n } from '../../i18n/namespaces/commerce';
 import { useCommonModalsI18n } from '../../i18n/namespaces/common-modals';
 import { useStorefrontI18n } from '../../i18n/namespaces/storefront';
+import { cartKey, updateCart } from '../../lib/cart';
 import { useDisplayCurrency } from '../../lib/currency';
 import { prefetchProductCheckoutChunk } from '../../lib/routePrefetch';
 import { trapContainerTabFocus } from '../../lib/uiHelpers';
@@ -250,7 +252,7 @@ export function ProductDetailPage({
       {/* 面包屑导航 */}
       <nav
         aria-label="Breadcrumb"
-        className="flex items-center justify-between gap-3 mb-6 text-xs"
+        className="flex flex-wrap items-center justify-between gap-3 mb-6 text-xs"
         style={{ color: 'var(--ink-muted)' }}
       >
         <div className="flex items-center gap-2 flex-wrap">
@@ -284,7 +286,10 @@ export function ProductDetailPage({
             {product.title}
           </span>
         </div>
-        <span className="font-mono-num hidden sm:inline">ITEM #{product.id}</span>
+        <div className="flex items-center gap-3 flex-wrap">
+          <span className="font-mono-num hidden sm:inline">ITEM #{product.id}</span>
+          <CartLink user={user} bootstrap={bootstrap} product={product} />
+        </div>
       </nav>
 
       {isSoldOut && product.category?.slug && (
@@ -435,6 +440,13 @@ export function ProductDetailPage({
             onPaid={({ order, balance }) => {
               setPaidResetSignal((n) => n + 1);
               if (order) {
+                if (activePaymentIntent.biz_ref)
+                  updateCart(
+                    cartKey(bootstrap?.tenant.slug, user),
+                    product.slug,
+                    'paid',
+                    activePaymentIntent.biz_ref
+                  );
                 notifyOrderCompletionToast(order, {
                   isSignedIn: Boolean(user),
                   sf,

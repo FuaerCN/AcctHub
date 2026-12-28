@@ -11,15 +11,16 @@ import { useAgentI18n } from '../../i18n/namespaces/agent';
 import { orderMailStatusText, useMailI18n } from '../../i18n/namespaces/mail';
 import { useSaasI18n } from '../../i18n/namespaces/saas';
 import {
+  useAgentWithdrawalsQuery,
   useResendAgentOrderEmailMutation,
   useRetryAgentOrderDeliveryMutation,
 } from '../../queries/agent-ops.queries';
 import type { AgentInfo, AgentTierInfo } from '../../types';
+import { AgentOperatingFunds } from './AgentOperatingFunds';
 import { AgentWithdrawalSection } from './AgentWithdrawalSection';
 
 interface AgentOverviewTabProps {
   agent: AgentInfo;
-  balance: number;
   receivableAmount?: number;
   totalRecharged: number;
   nextTier: AgentTierInfo | null;
@@ -38,7 +39,6 @@ interface AgentOverviewTabProps {
 
 export function AgentOverviewTab({
   agent,
-  balance,
   receivableAmount = 0,
   totalRecharged,
   nextTier,
@@ -60,25 +60,27 @@ export function AgentOverviewTab({
   const retryDeliveryMutation = useRetryAgentOrderDeliveryMutation();
   const resendEmailMutation = useResendAgentOrderEmailMutation();
   const [busyOrderNo, setBusyOrderNo] = useState<string | null>(null);
-  const maxWithdrawable = Math.max(0, Number((balance - receivableAmount).toFixed(2)));
+  const withdrawal = useAgentWithdrawalsQuery();
+  const maxWithdrawable = withdrawal.isError ? undefined : withdrawal.data?.balance;
+  const debt = withdrawal.data?.receivable_amount ?? receivableAmount;
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="paper-card rounded-2xl p-5">
           <div className="text-xs" style={{ color: 'var(--ink-muted)' }}>
             {ag.ovWalletBalanceLabel}
           </div>
           <div className="font-mono-num text-2xl font-bold mt-1" style={{ color: 'var(--success)' }}>
-            ¥{balance.toFixed(2)}
+            {maxWithdrawable == null ? '—' : `¥${maxWithdrawable.toFixed(2)}`}
           </div>
           <div className="text-[11px] mt-1" style={{ color: 'var(--ink-muted)' }}>
             {ag.ovWalletBalanceHint}
           </div>
-          {receivableAmount > 0 && (
+          {debt > 0 && maxWithdrawable != null && (
             <div className="text-[11px] font-medium mt-1" style={{ color: 'var(--warning)' }}>
               {fmt(ag.ovWalletReceivableBadge, {
-                amount: receivableAmount.toFixed(2),
+                amount: debt.toFixed(2),
                 net: maxWithdrawable.toFixed(2),
               })}
             </div>
@@ -121,6 +123,8 @@ export function AgentOverviewTab({
           </div>
         </div>
       </div>
+
+      <AgentOperatingFunds agentId={agent.id} />
 
       {nextTier && (
         <div

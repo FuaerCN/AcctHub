@@ -138,7 +138,7 @@ export async function scopedReceipt(
   const target = path.slice('/api/'.length);
   if (
     method === 'GET' &&
-    /^(guest\/receipt|orders\/[\da-f-]+(\/card)?|checkout(\/(intents\/[\da-f-]+|results|methods))?|assets|topups|epay|alipay|usdt|refunds|support(\/tickets(\/\d+)?)?)$/.test(
+    /^(guest\/receipt|orders\/[\da-f-]+(\/(card|partial-refunds))?|checkout(\/(intents\/[\da-f-]+|results|methods))?|assets|topups|epay|alipay|usdt|refunds|support(\/tickets(\/\d+)?)?)$/.test(
       target
     )
   )

@@ -4,6 +4,7 @@ import { resolveFlashSaleSpecUnitPrice } from '../../../shared/domain/commerce-m
 import { roundCurrency } from '../../../shared/domain/money';
 import { computePaymentFee } from '../../../shared/domain/payment-plugin-settings';
 import { normalizeTierPricingRules, resolveEffectiveUnitPrice } from '../../../shared/domain/pricing';
+import { host } from '../../host';
 import { useCheckoutPreviewMutation } from '../../queries/storefront.queries';
 import type { BootstrapPayload, Product, UserProfile } from '../../types';
 import { getStorefrontAgentRate } from './agent-pricing';
@@ -302,7 +303,22 @@ export function useCheckoutPricingPreview(params: {
   const totalSaved = Math.max(0, Number(((retailUnitPrice - unitPrice) * quantity + couponOff).toFixed(2)));
 
   const hasSignedInUser = Boolean(user);
-  const availablePayments = useMemo(() => {
+  const availablePayments = useMemo<BootstrapPayload['payment_methods']>(() => {
+    if (product.collector) {
+      if (effectiveGroupBuyMode || selectedCardId) return [];
+      // 代收商户的支付能力独立于分店自有渠道，禁止回退到本店余额。
+      if (host.checkout) {
+        const channel = host.checkout;
+        return channel.methods.filter(
+          (m) =>
+            m.enabled &&
+            m.id !== 'balance' &&
+            (!channel.collectorMethods || channel.collectorMethods.includes(m.id)) &&
+            channel.channel(m.id) === 'alipay'
+        );
+      }
+      return [{ id: 'alipay', name: 'Alipay', enabled: 1, description: '' }];
+    }
     if (isPrivateProduct) {
       const own = bootstrap?.tenant_payment_methods ?? [];
       const available =
@@ -325,6 +341,7 @@ export function useCheckoutPricingPreview(params: {
   }, [
     bootstrap?.payment_methods,
     bootstrap?.tenant_payment_methods,
+    product.collector,
     hasSignedInUser,
     isPrivateProduct,
     effectiveGroupBuyMode,

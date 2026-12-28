@@ -1,0 +1,204 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
+import { z } from 'zod';
+import { Conflict } from './conflict.ts';
+import type { Actor } from './index.ts';
+
+const amount = z.string().regex(/^[1-9]\d{0,11}$/);
+export const invitation = z.strictObject({
+  retailer: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9][a-z0-9-]{0,47}$/),
+  source: z.uuid().toLowerCase(),
+  cents: amount,
+  units: z.int().min(1).max(10000),
+  depth: z.int().min(0).max(8).default(0),
+  expires: z.iso.datetime({ offset: true }),
+  terms: z.string().trim().max(500).default(''),
+});
+export const decision = z.strictObject({ version: z.int().positive() });
+export const acceptance = decision.extend({ title: z.string().trim().min(1).max(120), price: amount });
+
+async function merchant(tx: Db, a: Actor, write = false) {
+  if (a.role !== 'admin' || a.duty) throw new Conflict('FORBIDDEN');
+  const [shop] = await tx.execute<{ slug: string; balance: string; paused: boolean }>(sql`
+   select t.slug,t.paused,coalesce(w.cents,0)::text as balance
+   from tenants t join accounts u using(tenant)
+   left join branches b on b.branch=t.tenant
+   left join ledger_balances w on w.tenant=coalesce(b.parent,t.tenant)::text and w.account='wallet:'||coalesce(b.agent,u.buyer)
+   where t.tenant=${a.tenant} and u.buyer=${a.buyer} and u.role='admin' and not u.suspended
+    and (b.branch is null or b.administrator=u.buyer) ${write ? sql`for share of u,t` : sql``}`);
+  if (!shop) throw new Conflict('FORBIDDEN');
+  return shop;
+}
+
+// 真实可售量逐级取最小值。同一来源即使授权多个店铺，也只在成交时占用一次。
+export async function partnershipList(db: Db, a: Actor) {
+  return db.transaction(
+    async (tx) => {
+      const { slug: shop, balance } = await merchant(tx, a);
+      const products =
+        await tx.execute(sql`select o.sku,o.title,o.category,o.price::text,o.cost::text,o.warranty_days as warranty,o.available
+   from offers o where o.tenant=${a.tenant} and o.kind='license' and o.instant and o.published and not o.restricted
+   and not exists(select from consignment_offers c where c.tenant=o.tenant and c.sku=o.sku)
+   and not exists(select from asset_rules r where r.tenant=o.tenant and r.sku=o.sku)
+   order by o.title,o.sku`);
+      const contracts = await tx.execute(sql`with recursive history as (
+     select * from supply_agreements where supplier=${a.tenant} or retailer=${a.tenant}
+   ), chain(id,shop,product,remaining,hop) as (
+     select id,supplier,source,case when state='ended' or expires<=now() then 0 else units-used end,0 from history
+     union all
+     select c.id,r.supplier,r.source,case when r.state='active' and r.expires>now() and o.published then least(c.remaining,o.available,r.units-r.used) else 0 end,c.hop+1
+     from chain c join supply_agreements r on r.retailer=c.shop and r.sku=c.product
+     join offers o on o.tenant=c.shop and o.sku=c.product where c.hop<8
+   ), stock as (
+     select c.id,min(case when o.published and not t.paused then least(c.remaining,o.available) else 0 end)::int as units
+     from chain c join offers o on o.tenant=c.shop and o.sku=c.product join tenants t on t.tenant=o.tenant group by c.id
+   )
+   select r.id,r.version,s.slug as supplier,t.slug as retailer,r.source,o.title,o.category,r.sku,r.cents::text,
+   r.units,r.used,r.depth,r.warranty,r.expires,r.state,r.terms,r.retailer=${a.tenant} as incoming,k.units as stock,
+   case when d.published then 'published' else d.listing_state end as "listingState"
+   from history r join tenants s on s.tenant=r.supplier join tenants t on t.tenant=r.retailer
+   join offers o on o.tenant=r.supplier and o.sku=r.source join stock k on k.id=r.id
+   left join offers d on d.tenant=r.retailer and d.sku=r.sku and d.tenant=${a.tenant}
+   order by r.proposed_at desc,r.id`);
+      return { shop, balance, products, contracts };
+    },
+    { isolationLevel: 'repeatable read', accessMode: 'read only' }
+  );
+}
+
+// 授权深度只可逐级减少。每条新边在确认时再次核对全链状态，绝不修改代理归属。
+async function validateChain(
+  tx: Db,
+  supplier: string,
+  source: string,
+  retailer: string,
+  depth: number,
+  expires: string
+) {
+  const visited = new Set([retailer]);
+  let shop = supplier,
+    sku = source;
+  for (let level = 1; ; level++) {
+    if (visited.has(shop)) throw new Conflict('INVALID');
+    visited.add(shop);
+    const [upstream] = await tx.execute<{ supplier: string; source: string; allowed: boolean }>(sql`
+     select supplier,source,state='active' and expires>=${expires}::timestamptz and depth>=${depth + level} as allowed
+     from supply_agreements where retailer=${shop} and sku=${sku} for share`);
+    if (!upstream) return;
+    if (!upstream.allowed) throw new Conflict('FORBIDDEN');
+    shop = upstream.supplier;
+    sku = upstream.source;
+  }
+}
+
+async function sourceItem(tx: Db, supplier: string, source: string, cents: string, units: number) {
+  const [item] = await tx.execute<{
+    warranty: number;
+    variant: string;
+    family: string;
+    description: string;
+    category: string;
+  }>(sql`
+   select warranty_days as warranty,variant,family,description,category from offers o
+   where tenant=${supplier} and sku=${source} and kind='license' and instant and published and not restricted
+   and cost<=${cents} and available>=${units}
+   and not exists(select from consignment_offers c where c.tenant=o.tenant and c.sku=o.sku)
+   and not exists(select from asset_rules r where r.tenant=o.tenant and r.sku=o.sku)
+   and not exists(select from tenants t where t.tenant=o.tenant and t.paused)
+   for update of o`);
+  if (!item) throw new Conflict('STALE');
+  return item;
+}
+
+export function propose(db: Db, a: Actor, input: z.infer<typeof invitation>) {
+  return db.transaction(async (tx) => {
+    if ((await merchant(tx, a, true)).paused) throw new Conflict('PAUSED');
+    const [other] = await tx.execute<{
+      tenant: string;
+    }>(sql`select tenant from tenants where slug=${input.retailer} and not paused
+    and tenant<>${a.tenant} and ${input.expires}::timestamptz>clock_timestamp()`);
+    if (!other) throw new Conflict('INVALID');
+    const { source, cents, units, depth, expires, terms } = input;
+    const item = await sourceItem(tx, a.tenant, source, cents, units);
+    await validateChain(tx, a.tenant, source, other.tenant, depth, expires);
+    const [inserted] =
+      await tx.execute(sql`insert into supply_agreements(supplier,source,proposer,retailer,version,cents,units,depth,warranty,variant,expires,terms)
+    select ${a.tenant}::uuid,${source}::uuid,${a.buyer}::uuid,${other.tenant}::uuid,coalesce(max(version),0)+1,${cents}::bigint,${units}::int,${depth}::int,${item.warranty}::int,${item.variant},${expires}::timestamptz,${terms}
+    from supply_agreements where supplier=${a.tenant} and source=${source} and retailer=${other.tenant}
+    on conflict do nothing returning id`);
+    if (!inserted) throw new Conflict('CONFLICT');
+    return { ok: true };
+  });
+}
+
+export function accept(db: Db, a: Actor, id: string, input: z.infer<typeof acceptance>) {
+  return db.transaction(async (tx) => {
+    if ((await merchant(tx, a, true)).paused) throw new Conflict('PAUSED');
+    const [row] = await tx.execute<{
+      supplier: string;
+      source: string;
+      state: string;
+      cents: string;
+      units: number;
+      depth: number;
+      warranty: number;
+      variant: string;
+      expires: string;
+      valid: boolean;
+      accepted_price: string | null;
+      accepted_title: string | null;
+    }>(sql`select supplier,source,state,cents::text,units,depth,warranty,variant,expires,expires>clock_timestamp() as valid,accepted_price::text,accepted_title
+    from supply_agreements where id=${id} and retailer=${a.tenant} and version=${input.version} for update`);
+    if (!row) throw new Conflict('NOT_FOUND');
+    if (row.state === 'active' && row.accepted_price === input.price && row.accepted_title === input.title)
+      return { ok: true };
+    if (!row.valid || row.state !== 'pending') throw new Conflict('STALE');
+    if (BigInt(row.cents) > BigInt(input.price)) throw new Conflict('BELOW_COST');
+    const item = await sourceItem(tx, row.supplier, row.source, row.cents, row.units);
+    if (item.warranty !== row.warranty || item.variant !== row.variant) throw new Conflict('STALE');
+    await validateChain(tx, row.supplier, row.source, a.tenant, row.depth, row.expires);
+    const sku = randomUUID();
+    // 此处的 available 为销售配额，实际采购成交后才入账，不虚增自有库存估值。
+    await tx.execute(sql`insert into offers(tenant,sku,title,price,cost,available,kind,instant,published,warranty_days,category,description,family,variant)
+    values(${a.tenant},${sku},${input.title},${input.price},${row.cents},${row.units},'license',true,true,${row.warranty},${item.category},${item.description},${item.family ? sku : ''},${item.variant})`);
+    await tx.execute(sql`update supply_agreements set sku=${sku},recipient=${a.buyer},accepted_title=${input.title},
+   accepted_price=${input.price},decided_at=clock_timestamp(),state='active' where id=${id}`);
+    return { ok: true };
+  });
+}
+
+export function terminate(db: Db, a: Actor, id: string, input: z.infer<typeof decision>) {
+  return db.transaction(async (tx) => {
+    await merchant(tx, a, true);
+    const [row] =
+      await tx.execute(sql`select id from supply_agreements where id=${id} and version=${input.version}
+   and ${a.tenant}::uuid in (retailer,supplier)`);
+    if (!row) throw new Conflict('NOT_FOUND');
+    // 按下游到上游的次序锁住在售商品，再终止新交易；已预留订单继续按冻结条款核销。
+    const linked = await tx.execute<{ id: string; retailer: string; sku: string | null }>(sql`
+    with recursive related as (select id,retailer,sku,0 as level from supply_agreements where id=${id}
+    union all select s.id,s.retailer,s.sku,r.level+1 from related r join supply_agreements s
+      on s.supplier=r.retailer and s.source=r.sku where s.state<>'ended' and r.level<8)
+    select id,retailer,sku from related order by level desc,id`);
+    for (const r of linked) {
+      if (r.sku)
+        await tx.execute(
+          sql`update offers set published=false,version=version+1 where tenant=${r.retailer} and sku=${r.sku} and published`
+        );
+      const [ended] = await tx.execute<{ sku: string | null }>(
+        sql`update supply_agreements set state='ended',ended_at=clock_timestamp() where id=${r.id} and state<>'ended' returning sku`
+      );
+      // 读取待签记录后，另一事务可能刚确认并生成商品。
+      if (!r.sku && ended?.sku)
+        await tx.execute(
+          sql`update offers set published=false,version=version+1 where tenant=${r.retailer} and sku=${ended.sku}`
+        );
+    }
+    return { ok: true };
+  });
+}

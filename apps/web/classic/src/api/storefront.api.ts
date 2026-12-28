@@ -60,7 +60,7 @@ export const storefrontApi = {
     const product = (await loadDirectory()).items.find((p) => p.slug === slug);
     if (!product) throw new Error('NOT_FOUND');
     const token = getAuthToken();
-    if (!token) return { product };
+    if (!token || product.collector) return { product };
     const { items } = await api(
       z.object({
         items: z.array(

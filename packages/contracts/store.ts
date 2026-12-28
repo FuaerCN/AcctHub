@@ -15,6 +15,7 @@ const product = z.object({
   price: cents,
 });
 const offer = product.extend({
+  collector: z.object({ id: z.uuid(), name: z.string() }).nullish(),
   instant: z.boolean().optional(),
   warrantyDays: z.number().optional(),
   hasForm: z.boolean().optional(),
@@ -57,6 +58,7 @@ export const order = product.extend({
   state: z.enum(['reserved', 'claimed', 'refunded', 'revoked', 'forming']),
 });
 export const checkout = product.omit({ price: true }).extend({
+  collector: z.uuid().nullish(),
   requestId: z.uuid(),
   expectedCents: cents,
   promoCents: cents.nullable(),
@@ -85,6 +87,7 @@ export const coupon = z
   .regex(/^[A-Z0-9-]{4,32}$/);
 
 export const command = z.strictObject({
+  collector: uuid.optional(),
   instant: z.boolean().optional(),
   form: formAnswers.optional(),
   sku: uuid,

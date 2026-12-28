@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { z } from 'zod';
 import { order } from '../../../../../packages/contracts/store';
@@ -11,6 +11,7 @@ import { session } from '../api/orders.api';
 import { useI18n } from '../i18n';
 import { useDisplayCurrency } from '../lib/currency';
 import { dictionary } from './commerce-copy';
+import { PartialRefunds } from './PartialRefunds';
 import './commerce-tools.css';
 
 const detail = order.extend({
@@ -32,6 +33,7 @@ function History({ id, state, token }: Input) {
   const t = dictionary[lang],
     w = journey(lang);
   const actor = token ?? session();
+  const client = useQueryClient();
   const q = useQuery({
     queryKey: ['progress', id, state],
     queryFn: ({ signal }) => api(detail, actor, `/orders/${id}`, { signal }),
@@ -56,7 +58,14 @@ function History({ id, state, token }: Input) {
   }
   return (
     <div className="acct-commerce" data-order-progress={id}>
-      <button type="button" disabled={q.isFetching} onClick={() => void q.refetch()}>
+      <button
+        type="button"
+        disabled={q.isFetching}
+        onClick={async () => {
+          await q.refetch();
+          await client.invalidateQueries({ queryKey: ['partial-refunds', id] });
+        }}
+      >
         {q.isFetching ? t.busy : t.refresh}
       </button>
       {q.error ? (
@@ -79,6 +88,7 @@ function History({ id, state, token }: Input) {
                 {w('compensation')} · {formatMoneyFixed(Number(o.compensation) / 100)}
               </p>
             )}
+            {o.state === 'claimed' && <PartialRefunds id={id} token={actor} />}
             <Delivery info={o.delivery} lang={lang} />
             {!token && o.state === 'claimed' && o.kind === 'card' && <Card id={id} session={actor} t={t} />}
             {!token && o.external && <RefundQueue checkout={o.requestId} session={actor} t={t} lang={lang} />}

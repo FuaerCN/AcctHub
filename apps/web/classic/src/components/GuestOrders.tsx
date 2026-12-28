@@ -13,6 +13,7 @@ import {
 import { getAuthToken } from '../api/http';
 import { shop } from '../api/platform';
 import { useI18n } from '../i18n';
+import { cartKey, updateCart } from '../lib/cart';
 import { useDisplayCurrency } from '../lib/currency';
 import { toast } from '../lib/toast';
 import { openConfirm } from './ConfirmDialog';
@@ -292,6 +293,9 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
         setAsset(undefined);
       }
       const id = result.requestId ?? entry.requestId;
+      if (id && result.orders.length) updateCart(cartKey(result.slug, null), result.sku, 'paid', id);
+      else if (id && (result.checkout?.state === 'cancelled' || result.checkout?.state === 'expired'))
+        updateCart(cartKey(result.slug, null), result.sku, 'release', id);
       if (
         result.checkout?.state === 'pending' &&
         !result.orders.length &&

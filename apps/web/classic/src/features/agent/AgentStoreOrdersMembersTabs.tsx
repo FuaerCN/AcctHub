@@ -8,6 +8,7 @@ import { Loader2, Search, Users } from 'lucide-react';
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { PaginationBar } from '../../components/ui/PaginationBar';
+import { useMarketText } from '../../i18n/market';
 import { useAccountI18n } from '../../i18n/namespaces/account';
 import { useAdminCoreI18n } from '../../i18n/namespaces/admin-core';
 import { useAgentI18n } from '../../i18n/namespaces/agent';
@@ -71,6 +72,7 @@ export function AgentStoreOrdersTab({ onRefreshUser }: { onRefreshUser?: () => v
   const rf = useRiskControlI18n();
   const ac = useAdminCoreI18n();
   const ss = useSaasI18n();
+  const market = useMarketText();
   const cm = useCommerceI18n();
   const acc = useAccountI18n();
   const ag = useAgentI18n();
@@ -141,7 +143,10 @@ export function AgentStoreOrdersTab({ onRefreshUser }: { onRefreshUser?: () => v
     <div className="paper-card rounded-2xl p-6 space-y-4 text-xs">
       {
         <details>
-          <summary className="cursor-pointer font-bold">{ss.supplyTitle}</summary>
+          <summary className="cursor-pointer font-bold">{market.existing}</summary>
+          <p className="mt-2" style={{ color: 'var(--ink-muted)' }}>
+            {ss.supplyTitle}
+          </p>
           <form
             className="mt-3 grid gap-3 sm:grid-cols-2"
             onSubmit={(event) => {

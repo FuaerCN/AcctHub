@@ -81,6 +81,15 @@ export async function submit(
       sql`SELECT 1 FROM order_reversals WHERE tenant=${tenant} AND order_id=${id}`
     );
     if (reversed.length) throw new SupportError('CONFLICT');
+    if (
+      decision &&
+      (
+        await tx.execute(
+          sql`select from partial_refunds where tenant=${tenant} and order_id=${id} and state<>'failed'`
+        )
+      ).length
+    )
+      throw new SupportError('CONFLICT');
     const staff = order.buyer !== buyer;
     const [prev] = await tx.execute<{
       revision: number;
@@ -146,6 +155,7 @@ export async function ticketOrder(db: Db, tenant: string, id: number) {
     open: boolean;
   }>(sql`select p.sku,p.cost::text,(p.price-p.cost
  - coalesce((select sum(s.replacement_cost) from support_events s where s.tenant=p.tenant and s.order_id=p.id),0)
+ - coalesce((select sum(r.cents) from partial_refunds r where r.tenant=p.tenant and r.order_id=p.id and r.state='succeeded'),0)
  - coalesce((select sum(c.cents) from support_credits c where c.tenant=p.tenant and c.order_id=p.id),0))::text as profit,(e.action='message' and e.opened_at<p.finished_at+p.warranty_days*interval '24 hours') as open
  from support_tickets t join purchases p on p.tenant=t.tenant and t.order_id=p.id
  join lateral(select action,opened_at from support_events where tenant=t.tenant and order_id=t.order_id order by revision desc limit 1)e on true

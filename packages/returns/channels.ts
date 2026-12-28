@@ -11,7 +11,8 @@ import { ReturnConflict } from './index.ts';
 
 type Provider = 'alipay' | 'epay';
 type Actor = { tenant: string; buyer: string };
-type Row = Actor & {
+export type Row = Actor & {
+  originalCents?: string;
   provider: Provider;
   merchant: string;
   topup: string;
@@ -20,7 +21,8 @@ type Row = Actor & {
   request_no: string;
   state: string;
 };
-type Source = {
+export type Source = {
+  partialRefunds?: boolean;
   tenant: string;
   provider: Provider;
   merchant: string;
@@ -39,6 +41,7 @@ export function alipaySource(g: Merchant): Source {
   return {
     tenant: g.tenant,
     provider: 'alipay',
+    partialRefunds: true,
     merchant: g.merchant,
     platform: g.app,
     payee: g.seller,
@@ -62,7 +65,8 @@ export function alipaySource(g: Merchant): Source {
         .parse(value);
       if (
         parseCny(data.refund_amount) !== BigInt(row.cents) ||
-        (data.total_amount !== undefined && parseCny(data.total_amount) !== BigInt(row.cents))
+        (data.total_amount !== undefined &&
+          parseCny(data.total_amount) !== BigInt(row.originalCents ?? row.cents))
       )
         return null;
       return { receipt: row.request_no, state: 'succeeded' };
@@ -95,6 +99,7 @@ export function epaySource(g: Gateway): Source {
   return {
     tenant: g.tenant,
     provider: 'epay',
+    partialRefunds: g.partialRefunds === true,
     merchant: g.merchant,
     platform: g.origin,
     payee: g.pid,

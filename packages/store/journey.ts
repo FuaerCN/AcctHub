@@ -31,7 +31,7 @@ export async function orderDetail(db: Db, { tenant, buyer }: Actor, id: string) 
 
 export async function paymentResults(db: Db, { tenant, buyer }: Actor, page: number, id?: string) {
   const rows =
-    await db.execute(sql`select c.request_id as id,c.title,c.price::text,c.promo_cents::text as promo,c.created_at as created,c.order_id as "orderId",
+    await db.execute(sql`select c.request_id as id,c.title,case when c.collector is not null then jsonb_build_object('id',c.collector,'name',c.collector_name) end as collector,c.price::text,c.promo_cents::text as promo,c.created_at as created,c.order_id as "orderId",
  case when c.state='pending' and c.expires_at<=clock_timestamp() then 'expired' else c.state end as state,
  coalesce((select jsonb_agg(jsonb_build_object('provider',p.provider,'method',p.method,'state',p.state,'cents',p.cents::text,'at',p.received_at,'id',p.request_id)
  order by p.created_at desc,p.request_id) from checkout_payments p

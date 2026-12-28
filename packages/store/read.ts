@@ -15,7 +15,7 @@ export async function snapshot(db: PostgresJsDatabase, { tenant, buyer }: Actor)
             and not exists(select 1 from order_reversals r where r.tenant=s.tenant and r.order_id=s.order_id)) as due`
       );
       const offers = await tx.execute<{ sku: string; title: string; price: string; available: number }>(
-        sql`select sku,kind,title,coalesce((select jsonb_array_length(f.fields)>0 from purchase_forms f where f.tenant=offers.tenant and f.sku=offers.sku order by f.revision desc limit 1),false) as "hasForm",retail_price(tenant,${buyer},price,cost,member_bps)::text as price,price::text as retail,category,tags,description,translations,family,variant,featured,priority,instant,warranty_days as "warrantyDays",service_days as "serviceDays",available from offers where published and price>=cost and not restricted and tenant=${tenant} order by featured desc,priority,title,sku`
+        sql`select sku,kind,title,collection_target(tenant,sku) as collector,coalesce((select jsonb_array_length(f.fields)>0 from purchase_forms f where f.tenant=offers.tenant and f.sku=offers.sku order by f.revision desc limit 1),false) as "hasForm",retail_price(tenant,${buyer},price,cost,member_bps)::text as price,price::text as retail,category,tags,description,translations,family,variant,featured,priority,instant,warranty_days as "warrantyDays",service_days as "serviceDays",available from offers where published and price>=cost and not restricted and tenant=${tenant} order by featured desc,priority,title,sku`
       );
       const orders = await tx.execute<Purchase>(
         sql`select ${orderFields} from purchases where channel='store' and tenant=${tenant} and buyer=${buyer} order by (state='reserved') desc,created_at desc,id desc limit 100`

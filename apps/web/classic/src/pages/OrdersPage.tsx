@@ -1,6 +1,7 @@
 import { Check, Copy, Headphones, Loader2, Lock, ReceiptText, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { CartLink } from '../components/CartLink';
 import { CredentialCard } from '../components/CredentialCard';
 import { GuestOrders } from '../components/GuestOrders';
 import { OrderActions } from '../components/OrderActions';
@@ -147,6 +148,9 @@ export function OrdersPage({
     return (
       <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-10">
         <h1 className="font-editorial text-3xl sm:text-4xl font-semibold mb-6">{t.ordersTitle}</h1>
+        <div className="mb-4">
+          <CartLink user={user} bootstrap={bootstrap} />
+        </div>
         <GuestOrders />
       </main>
     );
@@ -165,6 +169,9 @@ export function OrdersPage({
         </p>
       </div>
 
+      <div className="mb-4">
+        <CartLink user={user} bootstrap={bootstrap} />
+      </div>
       <GuestOrders key={user.id} member />
       <form
         onSubmit={(event) => void submitLookup(event)}

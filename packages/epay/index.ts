@@ -20,6 +20,7 @@ type Row = Owner & {
   trade_no: string | null;
 };
 export type Gateway = {
+  partialRefunds?: boolean;
   tenant: string;
   merchant: string;
   active: boolean;
@@ -50,6 +51,7 @@ const https = z
   .string()
   .refine((value) => URL.canParse(value) && value.startsWith('https://') && new URL(value).origin === value);
 const settings = z.strictObject({
+  partialRefunds: z.boolean().optional(),
   tenant: z.uuid().toLowerCase(),
   merchant: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/),
   active: z.boolean().default(true),
@@ -80,6 +82,7 @@ export function gateways(env: NodeJS.ProcessEnv = process.env): Gateway[] {
   }
 }
 function build({
+  partialRefunds,
   tenant,
   merchant,
   active,
@@ -97,7 +100,17 @@ function build({
     )
   )
     throw new Error('易支付需要有效的商户私钥和平台公钥');
-  return { tenant, merchant, active, origin, pid, store, privateKey, publicKey };
+  return {
+    tenant,
+    merchant,
+    active,
+    origin,
+    pid,
+    store,
+    privateKey,
+    publicKey,
+    partialRefunds: partialRefunds === true,
+  };
 }
 function canonical(params: Params) {
   return Buffer.from(

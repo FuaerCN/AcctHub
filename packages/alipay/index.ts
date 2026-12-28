@@ -7,6 +7,7 @@ import { receive } from '../store/tenders.ts';
 type Db = PostgresJsDatabase;
 type Owner = { tenant: string; buyer: string };
 export type Merchant = {
+  platform?: string;
   tenant: string;
   merchant: string;
   active: boolean;

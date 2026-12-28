@@ -144,6 +144,7 @@ export function directory(
     return {
       id: key(offer.sku),
       slug: offer.sku,
+      collector: offer.collector,
       max_quantity: 1,
       hasForm: offer.hasForm,
       require_login: !!offer.selection,
@@ -245,7 +246,7 @@ export async function loadDirectory() {
       methods: z.array(z.string()),
     }),
     '',
-    `/guest/policy?slug=${encodeURIComponent(await shop())}`
+    `/guest/policy?slug=${encodeURIComponent(result.bootstrap.tenant.slug ?? (await shop()))}`
   );
   for (const item of result.items)
     item.require_login = !!item.require_login || !(policy.overrides[item.slug] ?? policy.enabled);
@@ -294,10 +295,12 @@ async function readDirectory() {
       info.sections ?? [],
       info.presentation
     );
+    result.bootstrap.tenant.slug = slug;
     if (!host.checkout)
       result.bootstrap.payment_methods.push(...(await directMethods(session).catch(() => [])));
     return result;
   }
+  const slug = await shop();
   const data = await api(
     z.object({
       offers: catalog.shape.offers,
@@ -308,15 +311,17 @@ async function readDirectory() {
       presentation: z.record(z.string(), z.string()).optional(),
     }),
     '',
-    `/shops/${await shop()}`
+    `/shops/${slug}`
   );
-  return directory(
+  const result = directory(
     data.paused ? [] : data.offers,
     data.brand,
     data.announcement,
     data.sections ?? [],
     data.presentation
   );
+  result.bootstrap.tenant.slug = slug;
+  return result;
 }
 export function icon(title: string) {
   if (/api/i.test(title)) return 'cpu';

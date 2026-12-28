@@ -1,0 +1,151 @@
+import { randomUUID } from 'node:crypto';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import postgres from 'postgres';
+import { expect, it } from 'vitest';
+import { platformDatabase, tenantDatabase, withTenant } from '../database/scope.ts';
+import { inspect } from '../finance/reconcile.ts';
+import { balance, post } from '../ledger/index.ts';
+import { cancelCheckout, openCheckout } from './checkout.ts';
+import { buy } from './index.ts';
+import { accept, invitation, partnershipList, propose, terminate } from './partnerships.ts';
+
+async function setup() {
+  if (!process.env.ACCT_TEST_URL) throw new Error('缺少隔离测试库');
+  const client = postgres(process.env.ACCT_TEST_URL, { max: 2 });
+  const target = new URL(process.env.ACCT_TEST_URL);
+  target.username = 'accthub_runtime';
+  target.password = process.env.STORE_RUNTIME_PASSWORD ?? '';
+  const runtime = postgres(target.href, { max: 3 });
+  const db = platformDatabase(drizzle(runtime));
+  const scoped = tenantDatabase(drizzle(runtime));
+  const close = async () => {
+    await runtime.end();
+    await client.end();
+  };
+  const shop = () => ({
+    tenant: randomUUID(),
+    buyer: randomUUID(),
+    role: 'admin' as const,
+    agent: randomUUID(),
+  });
+  const root = shop(),
+    a = shop(),
+    b = shop();
+  const customer = { tenant: root.tenant, buyer: randomUUID() },
+    source = randomUUID();
+  const expires = new Date(Date.now() + 86400000).toISOString();
+  try {
+    for (const s of [root, a, b]) {
+      await client`insert into tenants(tenant,slug) values(${s.tenant},${s.tenant})`;
+      await client`insert into accounts(tenant,buyer,email,role,password_hash) values(${s.tenant},${s.buyer},'owner@example.org','admin','-')`;
+      if (s !== root) {
+        await client`insert into accounts(tenant,buyer,email,role,password_hash) values(${root.tenant},${s.agent},${`${s.agent}@example.org`},'agent','-')`;
+        await client`insert into branches(parent,agent,branch,administrator) values(${root.tenant},${s.agent},${s.tenant},${s.buyer})`;
+        await client`insert into listing_policies(tenant,branch,mode,actor,version) values(${root.tenant},${s.tenant},'auto',${root.buyer},1)`;
+      }
+    }
+    await client`insert into accounts(tenant,buyer,email,password_hash) values(${root.tenant},${customer.buyer},'shopper@example.org','-')`;
+    await client`insert into offers(tenant,sku,title,instant,available,price,cost) values(${a.tenant},${source},'供货',true,2,6000,3000)`;
+    async function sign(
+      s: typeof a,
+      t: typeof a,
+      sku: string,
+      cents: string,
+      price: string,
+      depth = 0,
+      version = 1
+    ) {
+      const contract = invitation.parse({ retailer: t.tenant, source: sku, units: 1, cents, depth, expires });
+      await propose(db, s, contract);
+      const [row] =
+        await client`select id from supply_agreements where supplier=${s.tenant} and retailer=${t.tenant} and state='pending'`;
+      const input = { version, title: '销售', price };
+      await expect(accept(db, s, row.id, input)).rejects.toThrow('NOT_FOUND');
+      await Promise.all([accept(db, t, row.id, input), accept(db, t, row.id, input)]);
+      const [offer] = await client`select sku from supply_agreements where id=${row.id} and state='active'`;
+      return { id: String(row.id), sku: String(offer.sku), version };
+    }
+    return { client, db, scoped, close, root, a, b, customer, source, sign };
+  } catch (e) {
+    await close();
+    throw e;
+  }
+}
+
+it('同级签约与主站反向采购，50、65、90 逐层核算，撤权后继续完成原预留且仅有一笔交付', async () => {
+  const { client, db, scoped, close, root, a, b, customer, source, sign } = await setup();
+  try {
+    const first = await sign(a, b, source, '5000', '6500', 1);
+    const second = await sign(b, root, first.sku, '6500', '9000');
+    const cmd = { sku: second.sku, instant: true, expectedCents: '9000', requestId: randomUUID() };
+    const call = <T>(fn: () => Promise<T>) => withTenant(root.tenant, fn);
+    const fund = (id: string, n: bigint) => post(db, root.tenant, `fund:${id}`, 'cash', `wallet:${id}`, n);
+    await fund(root.buyer, 6500n);
+    await fund(customer.buyer, 9000n);
+    await expect(call(() => openCheckout(scoped, customer, cmd))).rejects.toThrow();
+    expect(await balance(db, root.tenant, `wallet:${root.buyer}`)).toBe(6500n);
+    expect(await client`select id from supply_steps where tenant=${root.tenant}`).toHaveLength(0);
+    await fund(b.agent, 5000n);
+    await call(() => openCheckout(scoped, customer, cmd));
+    await call(() => cancelCheckout(scoped, customer, cmd.requestId));
+    expect(await balance(db, root.tenant, `wallet:${b.agent}`)).toBe(5000n);
+    expect(
+      await client`select available from offers where tenant=${a.tenant} and sku=${source}`
+    ).toMatchObject([{ available: 2 }]);
+    const active = { ...cmd, requestId: randomUUID() };
+    await call(() => openCheckout(scoped, customer, active));
+    expect(await balance(db, root.tenant, `wallet:${b.agent}`)).toBe(0n);
+    expect(await balance(db, root.tenant, `wallet:${root.buyer}`)).toBe(0n);
+    expect((await partnershipList(db, b)).contracts.every((r) => r.stock === 0)).toBe(true);
+    await terminate(db, a, first.id, { version: 1 });
+    const [one, two] = await call(() =>
+      Promise.all([buy(scoped, customer, active), buy(scoped, customer, active)])
+    );
+    expect(one.id).toEqual(two.id);
+    expect(one.state).toBe('claimed');
+    await expect(
+      call(() => openCheckout(scoped, customer, { ...cmd, requestId: randomUUID() }))
+    ).rejects.toThrow('SOLD_OUT');
+    expect(
+      await client`select available from offers where tenant=${a.tenant} and sku=${source}`
+    ).toMatchObject([{ available: 1 }]);
+    expect(
+      await client`select id from purchases where tenant in (${a.tenant},${b.tenant},${root.tenant})`
+    ).toHaveLength(1);
+    expect(
+      await client`select id from supply_steps where tenant=${root.tenant} and state='earned'`
+    ).toHaveLength(2);
+    expect(await client`select branch from branches where parent=${root.tenant}`).toHaveLength(2);
+    for (const [tenant, profit] of [
+      [a.tenant, 2000n],
+      [b.tenant, 1500n],
+      [root.tenant, 2500n],
+    ] as const) {
+      expect((await balance(db, tenant, 'sales')) + (await balance(db, tenant, 'cost_of_sales'))).toBe(
+        profit
+      );
+      expect(await inspect(db, tenant)).toMatchObject({ count: 0 });
+    }
+  } finally {
+    await close();
+  }
+});
+
+it('默认禁止二次转供，重新签约不覆盖旧版本，循环、越级、异店撤约均拒绝', async () => {
+  const { db, close, root, a, b, source, sign } = await setup();
+  try {
+    const first = await sign(a, b, source, '5000', '6500');
+    await expect(sign(b, root, first.sku, '6500', '9000')).rejects.toThrow('FORBIDDEN');
+    await expect(terminate(db, root, first.id, { version: 1 })).rejects.toThrow('NOT_FOUND');
+    await terminate(db, b, first.id, { version: 1 });
+    const next = await sign(a, b, source, '5000', '6500', 1, 2);
+    await expect(sign(b, a, next.sku, '6500', '9000')).rejects.toThrow('INVALID');
+    await expect(sign(b, root, next.sku, '6500', '9000', 1)).rejects.toThrow('FORBIDDEN');
+    expect((await partnershipList(db, a)).contracts.map((r) => [r.version, r.state])).toEqual([
+      [2, 'active'],
+      [1, 'ended'],
+    ]);
+  } finally {
+    await close();
+  }
+});

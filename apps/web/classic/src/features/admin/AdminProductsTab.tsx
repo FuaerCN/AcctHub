@@ -8,6 +8,7 @@ import { formatWarrantyTypeShort } from '../../../shared/domain/warranty';
 import { BrandBadge } from '../../components/BrandIcon';
 import { openConfirm } from '../../components/ConfirmDialog';
 import { ListingDesk } from '../../components/ListingDesk';
+import { SupplyMarket } from '../../components/SupplyMarket';
 import { PaginationBar } from '../../components/ui/PaginationBar';
 import { fmt } from '../../i18n';
 import { useAdminAgentsI18n } from '../../i18n/namespaces/admin-agents';
@@ -85,6 +86,7 @@ export function AdminProductsTab({
 
   return (
     <div className="paper-card rounded-2xl overflow-hidden">
+      <SupplyMarket />
       <ListingDesk />
       <PrepurchasePolicy />
       <div

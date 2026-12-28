@@ -5,6 +5,7 @@
 
 import { matchSupportedLocale } from '../../shared/domain/i18n';
 import { getStoredLocale, resolveZhHttpStatusFallback, type SupportedLocale } from '../i18n';
+import { resetCarts } from '../lib/cart';
 
 interface ApiErrorPayload {
   error?: string;
@@ -104,7 +105,10 @@ export function setAuthToken(token: string | null): void {
   } catch (err) {
     console.warn('[AcctHub] sessionStorage unavailable when saving auth token:', err);
   }
-  if (getAuthToken() !== previous) announceAuthChange();
+  if (getAuthToken() !== previous) {
+    resetCarts();
+    announceAuthChange();
+  }
 }
 
 /** 发起强类型 JSON API 请求 */

@@ -5,6 +5,7 @@
 import { ChevronsUpDown, Loader2, Save, Tag } from 'lucide-react';
 import { lazy, Suspense } from 'react';
 import { discountDisplay } from '../../../../shared/domain/money';
+import { SupplyMarket } from '../../../components/SupplyMarket';
 import { PaginationBar } from '../../../components/ui/PaginationBar';
 import { fmt } from '../../../i18n';
 import { useAgentPricingI18n } from '../../../i18n/namespaces/agent-pricing';
@@ -30,6 +31,9 @@ export function AgentPricingPanel({ tenantSlug, storeName }: AgentPricingPanelPr
 
   return (
     <section className="space-y-4">
+      <div className="paper-card rounded-2xl overflow-hidden">
+        <SupplyMarket branch />
+      </div>
       <div className="paper-card rounded-2xl p-5 sm:p-6 space-y-4">
         <div
           className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b"

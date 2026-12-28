@@ -194,6 +194,14 @@ export async function renew(db: Db, a: Actor, id: string, input: z.infer<typeof 
       ON p.tenant=t.tenant AND p.id=t.order_id WHERE p.tenant=${tenant} AND p.buyer=${buyer} AND p.id=${id}
       AND p.kind='license' AND p.state='claimed' AND p.channel='store' FOR UPDATE OF p`);
     if (!source) throw new Conflict('NOT_FOUND');
+    if (
+      (
+        await tx.execute(
+          sql`SELECT FROM partial_refunds WHERE tenant=${tenant} AND order_id=${id} AND state='pending'`
+        )
+      ).length
+    )
+      throw new Conflict('ORDER_FINAL');
     if ((await tx.execute(sql`SELECT FROM order_reversals WHERE tenant=${tenant} AND order_id=${id}`)).length)
       throw new Conflict('ORDER_FINAL');
     await tx.execute(sql`SELECT FROM offers WHERE tenant=${tenant} AND sku=${source.sku} FOR UPDATE`);

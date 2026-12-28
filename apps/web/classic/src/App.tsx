@@ -9,6 +9,7 @@ import {
   AnnouncementDrawer,
   ApiDocsPage,
   AuthModal,
+  CartPage,
   ConfirmDialogHost,
   FloatingSupport,
   FormValidationHost,
@@ -262,6 +263,12 @@ function AppShell() {
                         onRefreshUser={() => void actions.refreshMe()}
                         onOpenAuth={() => setAuthOpen(true)}
                       />
+                    }
+                  />
+                  <Route
+                    path="/cart"
+                    element={
+                      <CartPage user={user} bootstrap={bootstrap} onPaid={() => void actions.refreshMe()} />
                     }
                   />
                   <Route path="/orders" element={<OrdersPage user={user} bootstrap={bootstrap} />} />

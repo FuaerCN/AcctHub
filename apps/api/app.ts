@@ -1,10 +1,12 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { Hono } from 'hono';
 import { z } from 'zod';
+import type { Registration } from '../../packages/branches/collection.ts';
 import { catalog, command, coupon, uuid } from '../../packages/contracts/store.ts';
 import { unavailable } from '../../packages/database/availability.ts';
 import { platformDatabase, tenantDatabase } from '../../packages/database/scope.ts';
 import { grantAgent } from '../../packages/identity/agents.ts';
+import { channelGateways } from '../../packages/returns/channels.ts';
 import { cancelCheckout, currentCheckout, openCheckout, preflight } from '../../packages/store/checkout.ts';
 import { type Actor, buy, Conflict, finish } from '../../packages/store/index.ts';
 import { orderDetail, paymentIntent, paymentResults } from '../../packages/store/journey.ts';
@@ -38,6 +40,8 @@ import { clientAddress } from './network.ts';
 import { installNotifications } from './notifications.ts';
 import { installOidc } from './oidc.ts';
 import { installOperations } from './operations.ts';
+import { installPartialRefunds } from './partial-refunds.ts';
+import { installPartnerships } from './partnerships.ts';
 import { installPayments, installWebhook } from './payments.ts';
 import { installPricing } from './pricing.ts';
 import { installPromotions } from './promotions.ts';
@@ -53,7 +57,11 @@ import { installSupport } from './support.ts';
 import { installTiers } from './tiers.ts';
 import { installUpstream } from './upstream.ts';
 import { installUsdt } from './usdt.ts';
-export function createApp(root: PostgresJsDatabase) {
+export function createApp(
+  root: PostgresJsDatabase,
+  channels = channelGateways(),
+  registrations?: Registration[]
+) {
   const platform = platformDatabase(root);
   const db = tenantDatabase(root);
   const app = new Hono<{ Variables: { actor: Actor } }>();
@@ -86,10 +94,12 @@ export function createApp(root: PostgresJsDatabase) {
   installOperations(app, db);
   installHooks(app, db);
   installContent(app, db);
-  installBranches(app, platform, db);
+  installBranches(app, platform, db, registrations);
+  installPartnerships(app, platform);
   installListings(app, platform, db);
   installLocales(app, db);
-  installReturns(app, db);
+  installReturns(app, db, undefined, channels);
+  installPartialRefunds(app, db, undefined, channels);
   installReferrals(app, db);
   installUsdt(app, db);
   installSites(app, db);
@@ -129,6 +139,12 @@ export function createApp(root: PostgresJsDatabase) {
             : 409
       );
     const cause = err.cause;
+    if (
+      cause instanceof Error &&
+      'constraint_name' in cause &&
+      (cause.constraint_name === 'partnership_stale' || cause.constraint_name === 'collector_changed')
+    )
+      return c.json({ code: 'STALE' }, 409);
     if (cause instanceof Error && 'constraint_name' in cause && cause.constraint_name === 'renewal_active')
       return c.json({ code: 'CONFLICT' }, 409);
     if (cause instanceof Error && 'constraint_name' in cause && cause.constraint_name === 'trading_paused')

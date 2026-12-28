@@ -3,6 +3,8 @@ import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { merchants } from '../../packages/alipay/gateway.ts';
+import type { Registration } from '../../packages/branches/collection.ts';
+import { collectionInput, collectionSettings, setCollector } from '../../packages/branches/collection.ts';
 import { assignPlan, feeInput, feeSettings, planInput, saveFee } from '../../packages/branches/fees.ts';
 import {
   bind,
@@ -48,7 +50,7 @@ function installed(tenant: string) {
   return {
     stripe: stripe().some((g) => g.tenant === tenant),
     epay: epay().some((g) => g.tenant === tenant && g.active),
-    alipay_f2f: merchants().some((g) => g.tenant === tenant && g.active),
+    alipay_f2f: merchants().some((g) => g.tenant === tenant && g.active && !g.platform),
     usdt_trc20: !!networks().length,
   };
 }
@@ -60,7 +62,24 @@ const ids: Record<string, string> = {
   alipay: 'alipay_f2f',
   usdt: 'usdt_trc20',
 };
-export function installGovernance(app: App, platform: Db, db: Db, lookup = resolveTxt) {
+export function installGovernance(
+  app: App,
+  platform: Db,
+  db: Db,
+  lookup = resolveTxt,
+  registrations?: Registration[]
+) {
+  const registry =
+    registrations ??
+    merchants().map(({ tenant, merchant, platform, active }) => ({ tenant, merchant, platform, active }));
+  app.get('/api/branches/collection', async (c) =>
+    c.json(await collectionSettings(db, platform, c.get('actor'), registry))
+  );
+  app.post('/api/branches/collection', async (c) => {
+    const v = collectionInput.safeParse(await c.req.json().catch(() => null));
+    if (!v.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await setCollector(db, platform, c.get('actor'), v.data, registry));
+  });
   app.get('/api/branches/fees', async (c) => {
     const a = c.get('actor');
     if (a.role !== 'admin' || a.duty) return c.json({ code: 'FORBIDDEN' }, 403);

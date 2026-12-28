@@ -14,6 +14,7 @@ import {
 import { uuid } from '../../packages/contracts/store.ts';
 import { allowance } from '../../packages/identity/index.ts';
 import type { Actor } from '../../packages/store/index.ts';
+import { paymentCollector } from '../../packages/store/tenders.ts';
 
 type App = Hono<{ Variables: { actor: Actor } }>;
 type Db = PostgresJsDatabase;
@@ -53,18 +54,26 @@ export function installAlipayWebhook(app: App, db: Db, all: Merchant[] = merchan
 export function installAlipay(app: App, db: Db, all: Merchant[] = merchants()) {
   app.get('/api/alipay', async (c) =>
     c.json({
-      enabled: all.some((entry) => entry.tenant === c.get('actor').tenant && entry.active),
+      enabled: all.some((entry) => entry.tenant === c.get('actor').tenant && entry.active && !entry.platform),
       items: await list(db, c.get('actor')),
     })
   );
   app.post('/api/alipay', async (c) => {
     const actor = c.get('actor');
-    const g = all.find((entry) => entry.tenant === actor.tenant && entry.active);
-    if (!g) return c.notFound();
     const data = input.safeParse(await c.req.json().catch(() => null));
     if (!data.success) return c.json({ code: 'INVALID' }, 400);
     if (!(await allowance(db, `alipay:${actor.tenant}:${actor.buyer}`, 12)))
       return c.json({ code: 'RATE_LIMITED' }, 429);
+    const route = await paymentCollector(db, actor, data.data.requestId);
+    const g = all.find(
+      (entry) =>
+        entry.tenant === actor.tenant &&
+        entry.active &&
+        (route?.collector
+          ? entry.platform === route.collector && entry.merchant === route.merchant
+          : !entry.platform)
+    );
+    if (!g) return c.json({ code: 'UNAVAILABLE' }, 409);
     return attempt(() => create(db, g, actor, data.data.requestId, data.data.cents));
   });
   app.post('/api/alipay/:id/check', async (c) => {

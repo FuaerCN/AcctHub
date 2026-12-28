@@ -8,7 +8,7 @@ export function createCheckoutMethods() {
   const stripes = new Set(stripeGateways().map((g) => g.tenant));
   const alipay = new Set(
     merchants()
-      .filter((g) => g.active)
+      .filter((g) => g.active && !g.platform)
       .map((g) => g.tenant)
   );
   const epay = new Set(

@@ -125,6 +125,7 @@ export function useCreateAgentWithdrawalMutation() {
       agentApi.createWithdrawal(payload),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.agentWithdrawals() });
+      void qc.invalidateQueries({ queryKey: ['agent', 'funds'] });
       void qc.invalidateQueries({ queryKey: queryKeys.agentMe() });
       void invalidateOuterStorefrontQueries({ me: true, catalog: false, bootstrap: false });
     },

@@ -11,6 +11,7 @@ import { handleRovingTabKeyDown } from '../../lib/uiHelpers';
 import { useAdminSaasPolicyQuery } from '../../queries/admin-ops.queries';
 import type { AgentWithdrawalRecord } from '../../types';
 import { AdminAgentsListTable } from './AdminAgentsListTable';
+import { CollectionRules } from './CollectionRules';
 
 const preloadAgentOpsExtras = () => import('../../components/AdminAgentOpsExtras');
 const preloadTiersCard = () => import('./AdminTiersCard');
@@ -192,6 +193,7 @@ export function AdminAgentsTab({
 
         {subTab === 'policy' && (
           <div className="space-y-6">
+            <CollectionRules />
             <AdminSaasGovernanceCard showToast={showToast} onPolicyLoaded={handlePolicyLoaded} />
             <AdminAgentOpsExtras
               saasConfig={saasConfig}

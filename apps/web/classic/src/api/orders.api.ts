@@ -61,6 +61,7 @@ export const ordersApi = {
     ),
   createOrder: async (payload: {
     sku: string;
+    collector?: string;
     saleId?: string;
     expectedCents: string;
     product_id: number;
@@ -82,6 +83,7 @@ export const ordersApi = {
     group_buy_code?: string;
     selected_card_id?: number;
   }): Promise<CheckoutResult> => {
+    if (payload.collector && payload.payment_method === 'balance') throw new Error('FORBIDDEN');
     if (payload.selected_card_id) {
       if (
         payload.quantity !== 1 ||
@@ -134,6 +136,7 @@ export const ordersApi = {
         session(),
         {
           sku: payload.sku,
+          collector: payload.collector,
           instant: payload.instant,
           form: payload.form,
           coupon: payload.coupon_code,

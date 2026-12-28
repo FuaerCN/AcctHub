@@ -281,7 +281,6 @@ export function AgentPortalPage({
   const currentTier = meData?.tier ?? null;
   const nextTier = meData?.next_tier ?? null;
   const myDownlineTiers = meData?.my_downline_tiers ?? [];
-  const balance = meData?.balance ?? user?.balance ?? 0;
   const receivableAmount = Number(meData?.receivable_amount ?? 0);
   const subAgents = meData?.sub_agents ?? [];
   const totalDownlineCount = meData?.total_downline_count ?? 0;
@@ -417,7 +416,6 @@ export function AgentPortalPage({
             <Suspense fallback={loadingFallback(ag.loadingProducts)}>
               <LazyAgentOverviewTab
                 agent={agent}
-                balance={balance}
                 receivableAmount={receivableAmount}
                 totalRecharged={totalRecharged}
                 nextTier={nextTier}

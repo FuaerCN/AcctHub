@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { expect, it, vi } from 'vitest';
+import { collectionSettings, setCollector } from '../branches/collection.ts';
 import { assignPlan, saveFee } from '../branches/fees.ts';
 import { platformDatabase, tenantDatabase, withTenant } from '../database/scope.ts';
 import { inspect } from '../finance/reconcile.ts';
@@ -20,10 +21,11 @@ import { submit } from '../support/index.ts';
 import { cancelCheckout, currentCheckout, expireCheckouts, openCheckout, preflight } from './checkout.ts';
 import { authorizeSupply, deliverSupply } from './consignment.ts';
 import { configureLimit } from './fulfillment.ts';
+import { operatingFunds } from './funds.ts';
 import { buy, finish } from './index.ts';
 import { orderDetail, paymentIntent, paymentResults } from './journey.ts';
 import { history } from './promotions.ts';
-import { preparePayment, receive } from './tenders.ts';
+import { paymentCollector, preparePayment, receive } from './tenders.ts';
 
 if (!process.env.ACCT_TEST_URL) throw new Error('需要隔离测试库');
 async function fixture() {
@@ -454,6 +456,12 @@ it.each(['双击重试交付', '重试交付与退款', '自动供货', '取消�
           );
           expect(outcomes.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
           expect(await balance(db, parent, `fee_pending:${agent}`)).toBe(200n);
+          expect(await operatingFunds(platformDatabase(drizzle(runtime)), owner)).toMatchObject({
+            available: '0',
+            procurement: '7000',
+            fees: '200',
+            shops: [{ branch: tenant, procurement: '7000', fees: '200' }],
+          });
           expect(await balance(db, parent, `wallet:${agent}`)).toBe(0n);
           expect(await client`select available from offers where tenant=${parent}`).toMatchObject([
             { available: 1 },
@@ -466,6 +474,11 @@ it.each(['双击重试交付', '重试交付与退款', '自动供货', '取消�
           );
           expect(await balance(db, parent, `wallet:${agent}`)).toBe(7200n);
           expect(await balance(db, parent, `fee_pending:${agent}`)).toBe(0n);
+          expect(await operatingFunds(platformDatabase(drizzle(runtime)), owner)).toMatchObject({
+            available: '7200',
+            procurement: '0',
+            fees: '0',
+          });
           return;
         }
         await withTenant(tenant, () => openCheckout(scoped, actor, input));
@@ -611,6 +624,68 @@ it('服务费优先级与实付快照覆盖预留、重复取消、交付和跨�
     expect(await balance(db, parent, 'fee_income')).toBe(0n);
     expect(await inspect(db, parent)).toMatchObject({ count: 0 });
   } finally {
+    await client.end();
+  }
+});
+
+it('分店代收按成交商户锁定，后续切回本店不影响既有交易', async () => {
+  const { db, client, tenant, buyer, actor, input } = await fixture();
+  const parent = randomUUID(),
+    agent = randomUUID(),
+    admin = { tenant: parent, buyer: randomUUID(), role: 'admin' as const };
+  const channel = { merchant: 'contracted-a', tenant, platform: parent, active: true };
+  const rule = { branch: tenant, sku: null, merchant: channel.merchant, revision: 0 };
+  const url = new URL(process.env.ACCT_TEST_URL ?? '');
+  url.username = 'accthub_runtime';
+  url.password = process.env.STORE_RUNTIME_PASSWORD ?? '';
+  const runtime = postgres(url.href, { max: 2 });
+  const scoped = tenantDatabase(drizzle(runtime)),
+    platform = platformDatabase(drizzle(runtime));
+  try {
+    await client`insert into tenants(tenant,slug) values(${parent},${parent})`;
+    await client`insert into accounts(tenant,buyer,email,password_hash,role) values(${parent},${agent},'agent@example.test','-','agent'),(${parent},${admin.buyer},'admin@example.test','-','admin')`;
+    await client`insert into branches(parent,agent,branch,administrator) values(${parent},${agent},${tenant},${buyer})`;
+    await withTenant(parent, async () => {
+      await expect(setCollector(scoped, platform, admin, rule, [])).rejects.toThrow('INVALID');
+      await setCollector(scoped, platform, admin, rule, [channel]);
+      await expect(setCollector(scoped, platform, admin, rule, [channel])).rejects.toThrow('STALE');
+      expect(await collectionSettings(scoped, platform, admin, [channel])).toMatchObject({
+        shops: [{ branch: tenant, merchant: channel.merchant }],
+      });
+    });
+    const payment = await withTenant(tenant, async () => {
+      await expect(openCheckout(scoped, actor, input)).rejects.toThrow();
+      expect(await currentCheckout(scoped, actor)).toBeNull();
+      const held = await openCheckout(scoped, actor, { ...input, collector: parent });
+      expect(held?.collector).toBe(parent);
+      await expect(buy(scoped, actor, input)).rejects.toThrow('INVALID');
+      await expect(
+        preparePayment(scoped, actor, input.requestId, { provider: 'stripe', cents: '400' })
+      ).rejects.toThrow('INVALID');
+      return preparePayment(scoped, actor, input.requestId, { provider: 'alipay', cents: '400' });
+    });
+    await withTenant(parent, () =>
+      setCollector(scoped, platform, admin, { ...rule, merchant: null, revision: 1 }, [channel])
+    );
+    expect(await paymentCollector(db, actor, payment.requestId)).toMatchObject({
+      collector: parent,
+      merchant: channel.merchant,
+    });
+    const topup = randomUUID();
+    await client`insert into alipay_topups(id,tenant,buyer,request_id,merchant,app_id,seller_id,cents,state,trade_no,paid_at)
+ values(${topup},${tenant},${buyer},${payment.requestId},${channel.merchant},'2026888838000001','2088888838000001',400,'paid',${topup},clock_timestamp())`;
+    await platform.transaction((tx) =>
+      receive(tx, 'alipay', { tenant, buyer, id: topup, request_id: payment.requestId, cents: '400' })
+    );
+    expect(await balance(db, parent, `due_to:${tenant}`)).toBe(400n);
+    expect(await balance(db, tenant, `due_from:${parent}`)).toBe(-400n);
+    expect(
+      await client`select state from checkout_payments where request_id=${payment.requestId}`
+    ).toMatchObject([{ state: 'applied' }]);
+    expect(await inspect(db, parent)).toMatchObject({ count: 0 });
+    expect(await inspect(db, tenant)).toMatchObject({ count: 0 });
+  } finally {
+    await runtime.end();
     await client.end();
   }
 });

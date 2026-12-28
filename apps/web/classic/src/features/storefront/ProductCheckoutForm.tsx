@@ -10,6 +10,7 @@ import { discountDisplay, formatYuanPrice } from '../../../shared/domain/money';
 import { openConfirm } from '../../components/ConfirmDialog';
 import { fmt, useI18n } from '../../i18n';
 
+import { collectionText } from '../../i18n/collection';
 import { useExtensionsI18n } from '../../i18n/namespaces/extensions';
 import { useRiskControlI18n } from '../../i18n/namespaces/risk-control';
 import { useStorefrontI18n } from '../../i18n/namespaces/storefront';
@@ -71,6 +72,8 @@ export function ProductCheckoutForm({
 }: ProductCheckoutFormProps) {
   const { locale } = useI18n();
   const sf = useStorefrontI18n();
+  const parties = collectionText[locale],
+    seller = bootstrap?.tenant?.brandName || parties.own;
 
   const pc = useExtensionsI18n();
   const rf = useRiskControlI18n();
@@ -323,7 +326,7 @@ export function ProductCheckoutForm({
           quantity={c.quantity}
           appliedBulkTier={appliedBulkTier}
           nextBulkTier={c.unitEval.nextBulkTier}
-          user={user}
+          user={product.collector ? null : user}
           usePromoBalance={c.usePromoBalance}
           promoUsedPreview={c.promoUsedPreview}
           onSelectQty={handleSelectBulkQty}
@@ -464,6 +467,18 @@ export function ProductCheckoutForm({
             </div>
           </>
         )}
+        <section
+          data-collector={product.collector?.id ?? 'self'}
+          className="rounded-xl p-3 space-y-1 text-xs break-words bg-[var(--bg-subtle)]"
+        >
+          <p>
+            {parties.seller} · <strong>{seller}</strong>
+          </p>
+          <p>
+            {parties.collector} · <strong>{product.collector?.name || seller}</strong>
+          </p>
+          {product.collector && <p className="text-[var(--ink-muted)]">{parties.channel}</p>}
+        </section>
         <ProductPaymentSection
           availablePayments={c.availablePayments}
           paymentMethod={c.paymentMethod}

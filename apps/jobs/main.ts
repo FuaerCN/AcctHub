@@ -21,6 +21,7 @@ import { gateways } from '../../packages/payments/index.ts';
 import { recoverTopups } from '../../packages/payments/recover.ts';
 import { channelGateways, channelReturn, recoverChannelReturns } from '../../packages/returns/channels.ts';
 import { recoverReturns, start } from '../../packages/returns/index.ts';
+import { recoverPartialRefunds } from '../../packages/returns/partial.ts';
 import { dispatchExpiry } from '../../packages/seats/index.ts';
 import { expireCheckouts } from '../../packages/store/checkout.ts';
 import { purgeForms } from '../../packages/store/forms.ts';
@@ -88,6 +89,7 @@ const loops = [
   schedule('statements', 3600000, controller.signal, () => pullStatements(db)),
   schedule('usdt', 30000, controller.signal, () => pollUsdt(db)),
   schedule('alerts', 30000, controller.signal, () => queueAlerts(db)),
+  schedule('partial-returns', 60000, controller.signal, () => recoverPartialRefunds(db, providers, channels)),
   schedule('channel-returns', 60000, controller.signal, () => recoverChannelReturns(db, channels)),
   schedule('expiry', 60000, controller.signal, () => dispatchExpiry(db)),
   schedule('hooks', 5000, controller.signal, () => dispatchHooks(db)),

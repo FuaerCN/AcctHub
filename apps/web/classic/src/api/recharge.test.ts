@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { inspectPayment, startCheckout } from './direct-payment';
+import { inspectPayment, resumeCheckout, startCheckout } from './direct-payment';
 import { currentReceipt, type RechargeInput, recharge, rechargeHistory } from './recharge.api';
 
 vi.mock('./orders.api', () => ({ session: () => 'test' }));
@@ -154,4 +154,35 @@ it('商品直接支付先锁价，核单后按支付分配结果区分履约与�
     orderId: null,
   });
   await expect(inspectPayment('test', id)).rejects.toThrow('CONFLICT');
+});
+
+it('平台代收不得切换其他渠道，锁价与恢复时核对原支付主体', async () => {
+  const command = {
+    sku: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+    collector: crypto.randomUUID(),
+    expectedCents: '600',
+  };
+  const held = {
+    ...command,
+    kind: 'license',
+    title: '授权',
+    promoCents: null,
+    retail: null,
+    discount: '0',
+    coupon: null,
+    expiresAt: new Date().toISOString(),
+    secondsLeft: 120,
+    instant: true,
+    warrantyDays: 0,
+  };
+  const calls = endpoint([
+    { ...held, collector: null },
+    held,
+    { items: [{ payments: [{ provider: 'stripe', method: '', state: 'pending' }] }] },
+  ]);
+  await expect(startCheckout('test', command, 'stripe')).rejects.toThrow('FORBIDDEN');
+  await expect(startCheckout('test', command, 'alipay')).rejects.toThrow('CONFLICT');
+  await expect(resumeCheckout('test', command.requestId)).rejects.toThrow('CONFLICT');
+  expect(calls).toEqual(['/api/checkout', '/api/checkout', `/api/checkout/results?id=${command.requestId}`]);
 });

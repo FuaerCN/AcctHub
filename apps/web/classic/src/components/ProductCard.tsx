@@ -5,6 +5,7 @@ import { BUSINESS_LIMITS } from '../../shared/constants/limits';
 import { resolveLocalizedField } from '../../shared/domain/i18n';
 import { discountDisplay, formatYuanPrice } from '../../shared/domain/money';
 import { fmt, useI18n } from '../i18n';
+import { collectionText } from '../i18n/collection';
 import { useCommerceI18n } from '../i18n/namespaces/commerce';
 import { useExtensionsI18n } from '../i18n/namespaces/extensions';
 import { useStorefrontI18n } from '../i18n/namespaces/storefront';
@@ -96,6 +97,14 @@ export const ProductCard = memo(function ProductCard({
       })
     : sf.cardAgentWholesale;
 
+  const collectorBadge = product.collector && (
+    <span
+      className="max-w-full truncate text-[11px] px-2 py-0.5 rounded-md font-medium bg-[var(--accent-soft)] text-[var(--accent)]"
+      title={product.collector.name}
+    >
+      {collectionText[locale].platform} · {product.collector.name}
+    </span>
+  );
   const isOut = product.available_stock <= 0;
   const isPreorder = product.delivery_type === 'preorder';
   const stockColor = isOut
@@ -179,6 +188,7 @@ export const ProductCard = memo(function ProductCard({
                 {cm.badgeGroupBuy}
               </span>
             )}
+            {collectorBadge}
             {product.tags.slice(0, 4).map((tag) => {
               const st = getTagStyle(tag);
               return (
@@ -289,6 +299,7 @@ export const ProductCard = memo(function ProductCard({
                 {cm.badgeGroupBuy}
               </span>
             )}
+            {collectorBadge}
             {product.tags.map((tag) => {
               const st = getTagStyle(tag);
               return (

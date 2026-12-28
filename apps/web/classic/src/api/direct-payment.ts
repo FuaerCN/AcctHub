@@ -38,11 +38,13 @@ function method(name: string): Method {
 }
 export async function startCheckout(token: string, command: BuyCommand, name: string) {
   const selected = channel.parse(host.checkout?.channel(name) ?? name);
+  if (command.collector && selected !== 'alipay') throw new Error('FORBIDDEN');
   if (selected === 'stripe' && BigInt(command.expectedCents) < 500n) throw new Error('INVALID');
   const held = await api(checkout, token, '/checkout', post(command));
   if (
     held.requestId !== command.requestId ||
     held.expectedCents !== command.expectedCents ||
+    (held.collector ?? undefined) !== command.collector ||
     held.sku !== command.sku
   )
     throw new Error('CONFLICT');
@@ -55,6 +57,7 @@ async function payHeld(
   selected: z.infer<typeof channel>,
   methodName?: string
 ) {
+  if (held.collector && selected !== 'alipay') throw new Error('CONFLICT');
   const [type, variant] = selected.split('_');
   const provider = source.parse(type);
   const network = method(selected);
@@ -190,11 +193,21 @@ export async function resumeCheckout(token: string, id: string) {
 const entry = z.object({
   id: z.uuid(),
   title: z.string(),
+  collector: z.object({ id: z.uuid(), name: z.string() }).nullish(),
   state: payment.shape.checkout,
   orderId: z.uuid().nullable(),
   price: z.string(),
   payments: z.array(payment.pick({ provider: true, state: true, id: true })),
 });
+export async function cartPayment(token: string, id: string, signal: AbortSignal) {
+  const { items } = await api(
+    z.object({ items: z.array(entry) }),
+    token,
+    `/checkout/results?id=${z.uuid().parse(id)}`,
+    { signal }
+  );
+  return items.find((item) => item.id === id);
+}
 export function checkoutHistory(token: string, page: number, signal: AbortSignal) {
   return api(
     z.object({ items: z.array(entry), more: z.boolean() }),

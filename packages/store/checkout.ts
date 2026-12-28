@@ -11,6 +11,7 @@ import type { Actor } from './index.ts';
 import { previewSale, resolveSale } from './promotions.ts';
 
 type Hold = {
+  collector: string | null;
   tenant: string;
   buyer: string;
   request_id: string;
@@ -35,7 +36,7 @@ export function lockRequest(db: Db, { tenant, buyer }: Actor, id: string) {
 }
 export async function lockedCheckout(tx: Db, { tenant, buyer }: Actor, input: BuyCommand) {
   const [hold] =
-    await tx.execute<Hold>(sql`select tenant,buyer,request_id,sku,title,kind,list_price::text as retail,price::text,cost::text,discount::text,
+    await tx.execute<Hold>(sql`select collector,tenant,buyer,request_id,sku,title,kind,list_price::text as retail,price::text,cost::text,discount::text,
     promo_cents::text,instant,warranty_days,coupon,state,expires_at<=clock_timestamp() as elapsed
     from checkouts where tenant=${tenant} and buyer=${buyer} and request_id=${input.requestId} for update`);
   if (!hold) return;
@@ -53,7 +54,7 @@ export async function lockedCheckout(tx: Db, { tenant, buyer }: Actor, input: Bu
 }
 export async function currentCheckout(tx: Db, { tenant, buyer }: Actor) {
   const [row] =
-    await tx.execute(sql`select request_id as "requestId",sku,title,kind,list_price::text as retail,discount::text,price::text as "expectedCents",
+    await tx.execute(sql`select collector,request_id as "requestId",sku,title,kind,list_price::text as retail,discount::text,price::text as "expectedCents",
     instant,coupon,nullif(promo_cents,0)::text as "promoCents",warranty_days as "warrantyDays",expires_at as "expiresAt",
     greatest(0,ceil(extract(epoch from expires_at-clock_timestamp())))::int as "secondsLeft"
     from checkouts where tenant=${tenant} and buyer=${buyer} and state='pending' and expires_at>clock_timestamp()`);
@@ -112,7 +113,9 @@ export async function openCheckout(db: Db, actor: Actor, input: BuyCommand, addr
       if (!bound) throw new Conflict('FORBIDDEN');
     }
     if (await lockedCheckout(tx, actor, input)) {
-      return currentCheckout(tx, actor);
+      const current = await currentCheckout(tx, actor);
+      if (current?.collector !== (input.collector ?? null)) throw new Conflict('REQUEST_CHANGED');
+      return current;
     }
     if (
       (
@@ -157,8 +160,8 @@ export async function openCheckout(db: Db, actor: Actor, input: BuyCommand, addr
     if (price !== input.expectedCents) throw new Conflict('PRICE_CHANGED');
     await captureForm(tx, actor, input, false);
     const supply = await reserveSupply(tx, tenant, input.sku, item.cost, item.instant);
-    await tx.execute(sql`insert into checkouts(supply_order,source_address,instant,list_price,tenant,buyer,request_id,sku,title,kind,price,cost,discount,coupon,promo_cents,warranty_days)
-      values(${supply},${address ?? null},${item.instant},${item.retail},${tenant},${buyer},${input.requestId},${input.sku},${item.title},${item.kind},${price},${item.cost},${discount},${input.coupon ?? null},${input.promoCents ?? '0'},${item.warranty_days})`);
+    await tx.execute(sql`insert into checkouts(collector,supply_order,source_address,instant,list_price,tenant,buyer,request_id,sku,title,kind,price,cost,discount,coupon,promo_cents,warranty_days)
+      values(${input.collector ?? null},${supply},${address ?? null},${item.instant},${item.retail},${tenant},${buyer},${input.requestId},${input.sku},${item.title},${item.kind},${price},${item.cost},${discount},${input.coupon ?? null},${input.promoCents ?? '0'},${item.warranty_days})`);
     await tx.execute(
       sql`update offers set available=available-1,version=version+1 where tenant=${tenant} and sku=${input.sku}`
     );

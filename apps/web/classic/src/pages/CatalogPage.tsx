@@ -6,6 +6,7 @@ const AnnouncementTicker = lazy(() =>
   import('../components/AnnouncementTicker').then((m) => ({ default: m.AnnouncementTicker }))
 );
 
+import { CartLink } from '../components/CartLink';
 import { CategorySidebar } from '../components/CategorySidebar';
 import { ProductCard } from '../components/ProductCard';
 import { getStorefrontAgentRate } from '../features/storefront/agent-pricing';
@@ -37,7 +38,9 @@ export function CatalogPage({
 }: CatalogPageProps) {
   const { locale, messages: t } = useI18n();
   const sf = useStorefrontI18n();
-  const [activeCategory, setActiveCategory] = useState<string>('featured');
+  const [selectedCategory, setActiveCategory] = useState<string>();
+  // 没有推荐商品的店铺默认展示全部，保留顾客后续主动选择的筛选项。
+  const activeCategory = selectedCategory ?? (bootstrap?.counts.featured === 0 ? 'all' : 'featured');
   const [viewMode, setViewMode] = useState<'list' | 'grid'>(() => {
     try {
       if (typeof localStorage !== 'undefined') {
@@ -241,6 +244,7 @@ export function CatalogPage({
 
                 {/* 搜索框与视图模式切换 */}
                 <div className="flex flex-wrap items-center gap-2.5">
+                  <CartLink user={user} bootstrap={bootstrap} />
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();

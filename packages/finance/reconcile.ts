@@ -138,7 +138,7 @@ export async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     UNION ALL
     SELECT 'reversal:'||r.order_id,'sales','wallet:'||p.buyer,p.price-p.promo_cents
     FROM order_reversals r JOIN purchases p ON p.tenant=r.tenant AND p.id=r.order_id
-    WHERE r.tenant=${tenant} AND p.state='claimed'
+    WHERE r.tenant=${tenant} AND p.state='claimed' AND NOT r.via_parts
     UNION ALL
     SELECT 'clawback:'||order_id||':'||beneficiary,'receivable:'||beneficiary,'commission',cents
     FROM commission_debts WHERE tenant=${tenant}
@@ -168,11 +168,17 @@ export async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     ) v(kind,debit,credit,applied) WHERE f.tenant=${tenant} AND v.applied AND f.cents>0
     UNION ALL
     SELECT event,debit,credit,cents FROM prepurchase_ledger WHERE tenant=${tenant}
+    UNION ALL SELECT event,debit,credit,cents FROM collection_ledger WHERE tenant=${tenant}
+    UNION ALL SELECT event,debit,credit,cents FROM partnership_ledger WHERE tenant=${tenant}
+    UNION ALL SELECT event,debit,credit,cents FROM portable_ledger WHERE tenant=${tenant}
+    UNION ALL SELECT event,debit,credit,cents FROM partial_ledger WHERE tenant=${tenant}
   ), actual AS (
     SELECT event,debit,credit,cents FROM ledger_entries WHERE tenant=${tenant}
     AND split_part(event,':',1) NOT IN ('reserve','sale','cost','refund','promo_spend','promo_refund')
     AND (split_part(event,':',1) IN ('route_hold','route_release','service_credit','commission','withdraw','reject','paid','voucher','warranty','topup','reversal','clawback','offset','upstream','restock','stock','alipay','epay','usdt','return_hold','return_paid','return_release','adjust','tier_fee','tier_reward','promo_reward','promo_revoke','promo_reverse','alipay_hold','alipay_paid','alipay_release','epay_hold','epay_paid','epay_release','usdt_hold','usdt_paid','usdt_release')
     OR split_part(event,':',1) IN ('fee_hold','fee_earned','fee_released','fee_reversed','procure','wholesale','wholesale_cost')
+    OR split_part(event,':',1) in ('partnership','collection')
+    OR split_part(event,':',1) IN ('partial_hold','partial_release','partial_wallet','partial_channel','partial_paid','partial_fee')
     OR ARRAY[debit,credit] && ARRAY['unearned','sales','cost_of_sales','commission','payout_pending',
       'tier_income','voucher_expense','promo_expense','warranty_cost','service_cost','wallet_adjustments','upstream_wallet',
       'stripe_clearance','epay_clearance','alipay_clearance','usdt_clearance','stripe_refund_pending',
@@ -186,7 +192,7 @@ export async function checkFinance(db: PostgresJsDatabase, tenant: string) {
   SELECT 'route_invalid:'||cp.request_id FROM checkout_payments cp
   JOIN checkouts c ON c.tenant=cp.tenant AND c.buyer=cp.buyer AND c.request_id=cp.checkout_id
   LEFT JOIN purchases p ON p.tenant=c.tenant AND p.id=c.order_id
-  LEFT JOIN order_reversals rev ON rev.tenant=c.tenant AND rev.order_id=c.order_id
+  LEFT JOIN order_reversals rev ON rev.tenant=c.tenant AND rev.order_id=c.order_id AND NOT rev.via_parts
   LEFT JOIN checkout_refunds r ON r.tenant=cp.tenant AND r.payment=cp.request_id
   WHERE cp.tenant=${tenant} AND (
     (cp.state='unallocated' OR (cp.state='applied' AND (p.state='refunded' OR rev.order_id IS NOT NULL))) IS DISTINCT FROM (r.payment IS NOT NULL)
@@ -194,6 +200,19 @@ export async function checkFinance(db: PostgresJsDatabase, tenant: string) {
       IS DISTINCT FROM (r.buyer,r.cents,r.provider,r.receipt_id)))
   UNION ALL
   SELECT 'commission_invalid:'||purchase FROM (${allocationCheck(tenant)}) invalid
+  UNION ALL
+  SELECT 'partial_invalid:'||p.id FROM purchases p JOIN (
+    SELECT tenant,order_id,sum(cents) AS committed,sum(channel) AS routed,
+      coalesce(sum(cents) FILTER(WHERE state='succeeded'),0) AS returned
+    FROM partial_refunds WHERE tenant=${tenant} AND state<>'failed' GROUP BY tenant,order_id
+  ) a ON a.tenant=p.tenant AND a.order_id=p.id
+  LEFT JOIN checkout_payments x ON x.tenant=p.tenant AND x.buyer=p.buyer AND x.checkout_id=p.request_id AND x.state='applied'
+  LEFT JOIN order_reversals v ON v.tenant=p.tenant AND v.order_id=p.id
+  WHERE p.tenant=${tenant} AND (p.state<>'claimed' OR a.committed>p.price-p.promo_cents
+    OR a.routed<>div(a.committed*coalesce(x.cents,0),p.price-p.promo_cents)
+    OR (a.returned=p.price-p.promo_cents) IS DISTINCT FROM coalesce(v.via_parts,false)
+    OR v.via_parts=false OR EXISTS(SELECT FROM support_credits c WHERE c.tenant=p.tenant AND c.order_id=p.id)
+    OR EXISTS(SELECT FROM partial_refunds r WHERE r.tenant=p.tenant AND r.order_id=p.id AND r.payment IS DISTINCT FROM x.request_id))
   UNION ALL
   SELECT 'invalid_reversal:'||r.order_id FROM order_reversals r JOIN purchases p
     ON p.tenant=r.tenant AND p.id=r.order_id WHERE r.tenant=${tenant} AND (p.state<>'claimed' OR p.buyer=r.actor)
@@ -216,6 +235,7 @@ export async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     SELECT topup,created_at,resolved_at FROM stripe_returns WHERE tenant=${tenant}
     UNION ALL SELECT topup,created_at,resolved_at FROM channel_returns WHERE tenant=${tenant}
     UNION ALL SELECT topup,created_at,resolved_at FROM usdt_returns WHERE tenant=${tenant}
+    UNION ALL SELECT id,created_at,resolved_at FROM partial_refunds WHERE tenant=${tenant}
     ) unresolved WHERE resolved_at IS NULL AND created_at<now()-interval '24 hours'`);
 }
 

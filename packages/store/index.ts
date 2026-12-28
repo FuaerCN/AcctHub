@@ -93,6 +93,7 @@ export async function buy(
     }
     await checkLimit(tx, tenant, 'reserve');
     const hold = await lockedCheckout(tx, actor, input);
+    if (hold?.collector && !input.confirmedTender) throw new Conflict('INVALID');
     if (hold && !ordinary) throw new Conflict('REQUEST_CHANGED');
     if (hold)
       await tx.execute(sql`select 1 from offers where tenant=${tenant} and sku=${input.sku} for update`);
