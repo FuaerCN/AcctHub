@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createApp } from '../../apps/api/app.ts';
 import { balance } from '../ledger/index.ts';
+import { approve, configureLimit } from './fulfillment.ts';
 import { receive } from './tenders.ts';
 
 it('游客按单隔离，支付与查单口令、交付退款及邮箱关联保留原始账本', async () => {
@@ -37,6 +38,25 @@ it('游客按单隔离，支付与查单口令、交付退款及邮箱关联保�
     await client`insert into offers(tenant,sku,title,price,cost,available) values(${tenant},${sku},'游客许可',500,200,4)`;
     expect(await ok(`/guest/policy?slug=${slug}`)).toMatchObject({ enabled: true });
     expect(await ok('/guest/quote', '', { slug, sku })).toMatchObject({ price: '500' });
+    const cancelled = randomUUID(),
+      reservation = randomUUID();
+    await ok('/guest/start', '', { slug, sku, email: 'cancel@example.org', secret: cancelled });
+    await ok('/checkout', cancelled, { sku, requestId: reservation, expectedCents: '500' });
+    await ok(`/checkout/${reservation}/cancel`, cancelled, {});
+    expect(await ok('/guest/receipt', cancelled)).toMatchObject({
+      checkout: { state: 'cancelled' },
+      orders: [],
+    });
+    const admin = { tenant, buyer: randomUUID(), role: 'admin' as const };
+    await client`insert into accounts(tenant,buyer,email,role,password_hash) values(${tenant},${admin.buyer},'approver@example.org','admin','-')`;
+    expect(
+      await configureLimit(drizzle(client), admin, {
+        version: 0,
+        minutes: 60,
+        capacity: 0,
+        reviewCents: '100',
+      })
+    ).toBe(true);
     const password = randomUUID();
     for (const action of ['refund', 'claim']) {
       const secret = randomUUID(),
@@ -49,6 +69,10 @@ it('游客按单隔离，支付与查单口令、交付退款及邮箱关联保�
       expect(await ok('/checkout', secret, input)).toMatchObject({ requestId });
       expect(await ok('/checkout', secret, input)).toMatchObject({ requestId });
       expect((await call('/checkout', secret, { ...input, requestId: randomUUID() })).status).toBe(403);
+      expect(await ok('/guest/receipt', secret)).toMatchObject({
+        checkout: { requestId, state: 'pending', cents: '500' },
+        orders: [],
+      });
       const payment = z
         .object({ requestId: z.uuid() })
         .parse(await ok(`/checkout/${requestId}/payments`, secret, { provider: 'alipay', cents: '500' }));
@@ -68,6 +92,13 @@ it('游客按单隔离，支付与查单口令、交付退款及邮箱关联保�
         orders: [row],
       } = z.object({ orders: z.array(z.object({ id: z.uuid() })) }).parse(await ok('/guest/receipt', secret));
       const id = row.id;
+      expect(await ok('/guest/receipt', secret)).toMatchObject({ orders: [{ id, reviewPending: true }] });
+      expect((await call(`/orders/${id}/claim`, secret, {})).ok).toBe(false);
+      expect(await approve(drizzle(client), admin, id)).toBe(true);
+      expect(await ok('/guest/receipt', secret)).toMatchObject({
+        checkout: { state: 'paid' },
+        orders: [{ id, reviewPending: false, state: 'reserved' }],
+      });
       const recovered = z
         .object({ token: z.uuid() })
         .parse(await ok('/guest/recover', '', { slug, email, password, id }));

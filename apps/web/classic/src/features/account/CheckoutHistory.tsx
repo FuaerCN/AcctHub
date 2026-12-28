@@ -3,9 +3,12 @@ import { lazy, Suspense, useState } from 'react';
 import { cancelPayment, checkoutHistory, resumeCheckout } from '../../api/direct-payment';
 import { session } from '../../api/orders.api';
 import { yuan } from '../../api/platform';
+import { openConfirm } from '../../components/ConfirmDialog';
+import { words } from '../../components/guest-words';
 import { useI18n } from '../../i18n';
 import { useAccountI18n } from '../../i18n/namespaces/account';
 import { useCommonModalsI18n } from '../../i18n/namespaces/common-modals';
+import { useDisplayCurrency } from '../../lib/currency';
 import type { PaymentIntentInfo } from '../../types';
 
 const Cashier = lazy(() =>
@@ -39,6 +42,7 @@ export function CheckoutHistory({ refresh }: { refresh: () => void }) {
   const text = labels[locale],
     m = useCommonModalsI18n(),
     acc = useAccountI18n();
+  const { formatMoneyFixed } = useDisplayCurrency();
   const client = useQueryClient();
   const results = useQuery({
     queryKey: ['account', 'checkouts', page],
@@ -88,7 +92,7 @@ export function CheckoutHistory({ refresh }: { refresh: () => void }) {
           >
             <div className="grow min-w-0">
               <strong className="break-all">
-                {row.title} · ¥{yuan(row.price).toFixed(2)}
+                {row.title} · {formatMoneyFixed(yuan(row.price))}
               </strong>
               <p className="break-all font-mono-num">{row.orderId ?? row.id}</p>
             </div>
@@ -115,7 +119,17 @@ export function CheckoutHistory({ refresh }: { refresh: () => void }) {
                   type="button"
                   className="cursor-pointer rounded-xl px-3 py-2 border"
                   disabled={action.isPending}
-                  onClick={() => action.mutate({ id: row.id, cancel: true })}
+                  onClick={async () => {
+                    if (
+                      await openConfirm({
+                        title: text[1],
+                        description: words[locale].cancelHint,
+                        detail: row.title,
+                        confirmLabel: text[1],
+                      })
+                    )
+                      action.mutate({ id: row.id, cancel: true });
+                  }}
                 >
                   {text[1]}
                 </button>

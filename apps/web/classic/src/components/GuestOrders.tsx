@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { api, download } from '../../../shop';
-import { resumeCheckout } from '../api/direct-payment';
+import { cancelPayment, resumeCheckout } from '../api/direct-payment';
 import {
   forgetGuestReceipt,
   type GuestReceipt,
@@ -11,6 +11,7 @@ import {
 import { getAuthToken } from '../api/http';
 import { shop } from '../api/platform';
 import { useI18n } from '../i18n';
+import { useDisplayCurrency } from '../lib/currency';
 import { toast } from '../lib/toast';
 import { openConfirm } from './ConfirmDialog';
 import { GuestCashier } from './GuestCashier';
@@ -18,16 +19,26 @@ import { words } from './guest-words';
 import { orderActionLabels } from './OrderActions';
 
 const post = (body: object) => ({ method: 'POST', body: JSON.stringify(body) });
-const button = 'px-4 py-2 rounded-xl border text-sm font-medium cursor-pointer disabled:opacity-50';
+const button =
+  'px-4 py-2 rounded-xl border border-[var(--border-color)] text-sm font-medium cursor-pointer disabled:opacity-50';
 const primary = { background: 'var(--accent)', color: '#fff', borderColor: 'transparent' };
 const order = z.object({
   id: z.uuid(),
   title: z.string(),
+  reviewPending: z.boolean().optional(),
   kind: z.string().optional(),
   state: z.enum(['reserved', 'claimed', 'refunded', 'revoked']),
   cents: z.string(),
 });
 const receipt = z.object({
+  checkout: z
+    .object({
+      requestId: z.uuid(),
+      title: z.string(),
+      cents: z.string(),
+      state: z.enum(['pending', 'paid', 'cancelled', 'expired', 'unallocated']),
+    })
+    .nullish(),
   sku: z.uuid(),
   slug: z.string(),
   requestId: z.uuid().nullish(),
@@ -261,6 +272,10 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
   const [refund, setRefund] = useState<string>();
   const [n, reload] = useState(0);
   const row = data?.orders[0];
+  const { formatMoneyFixed } = useDisplayCurrency();
+  const held = data?.checkout;
+  const amount = row?.cents ?? held?.cents;
+  const pending = !row && !failure && held?.state === 'pending';
   const refresh = useCallback(() => reload((v) => v + 1), []);
   useEffect(() => {
     let live = true;
@@ -268,12 +283,22 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
       const result = await api(receipt, token, '/guest/receipt');
       if (!live) return;
       setData(result);
+      if (result.checkout?.state !== 'pending') setIntent(undefined);
+      if (result.orders[0]?.state !== 'claimed') {
+        setDetail('');
+        setAsset(undefined);
+      }
       const id = result.requestId ?? entry.requestId;
       if (result.orders[0]?.state === 'refunded' && id) {
         const items = await api(z.array(z.object({ status: z.string() })), token, `/refunds?checkout=${id}`);
         if (live) setRefund(items[0]?.status ?? 'waiting');
       }
-      if (!result.orders.length && id && (n || !entry.payment_intent)) {
+      if (
+        result.checkout?.state === 'pending' &&
+        !result.orders.length &&
+        id &&
+        (n || !entry.payment_intent)
+      ) {
         const held = await resumeCheckout(token, id);
         if (live) setIntent(held?.payment_intent);
       }
@@ -314,20 +339,30 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
     <article className="paper-card rounded-2xl p-5 sm:p-6 space-y-4 [overflow-wrap:anywhere]">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 flex-1 basis-48">
-          <h3 className="font-semibold">{row?.title ?? entry.email}</h3>
-          <p className="text-xs font-mono-num mt-1" style={{ color: 'var(--ink-secondary)' }}>
-            {row?.id ?? entry.requestId}
+          <h3 className="font-semibold">{row?.title ?? held?.title ?? entry.email}</h3>
+          <p className="text-xs break-all font-mono-num mt-1" style={{ color: 'var(--ink-secondary)' }}>
+            {row?.id ?? held?.requestId ?? entry.requestId}
           </p>
         </div>
-        {row && <strong className="font-mono-num">¥{(Number(row.cents) / 100).toFixed(2)}</strong>}
+        {amount && <strong className="font-mono-num">{formatMoneyFixed(Number(amount) / 100)}</strong>}
       </header>
       {failure ? (
         <p role="alert">{w.failed}</p>
       ) : (
-        <p className="text-sm">{row ? w[row.state] : intent ? w.pending : w.unpaid}</p>
+        <p className="text-sm">
+          {row?.reviewPending && row.state === 'reserved'
+            ? w.review
+            : row
+              ? w[row.state]
+              : held
+                ? w[held.state]
+                : data
+                  ? w.unpaid
+                  : '…'}
+        </p>
       )}
       <div className="flex flex-wrap gap-3">
-        {!row && intent && (
+        {pending && intent && (
           <GuestCashier
             autoOpen={intent === entry.payment_intent}
             token={token}
@@ -335,35 +370,68 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
             onRefresh={refresh}
           />
         )}
-        {row?.state === 'reserved' &&
-          (['claim', 'refund'] as const).map((action) => (
-            <button
-              type="button"
-              data-guest-action={action}
-              key={action}
-              className={button}
-              style={action === 'claim' ? primary : undefined}
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  if (
-                    !(await openConfirm({
-                      title: w[action],
-                      description: orderActionLabels[locale][action === 'claim' ? 2 : 3],
-                      detail: `${row.title} · ¥${(Number(row.cents) / 100).toFixed(2)}`,
-                      confirmLabel: w[action],
-                      tone: action === 'claim' ? 'accent' : 'danger',
-                    }))
-                  )
-                    return;
-                  await api(z.object({ state: z.string() }), token, `/orders/${row.id}/${action}`, post({}));
+        {pending && (
+          <button
+            type="button"
+            className={button}
+            disabled={busy}
+            data-guest-action="cancel"
+            onClick={() =>
+              void run(async () => {
+                if (
+                  await openConfirm({
+                    title: w.cancel,
+                    description: w.cancelHint,
+                    detail: held.title,
+                    confirmLabel: w.cancel,
+                  })
+                ) {
+                  await cancelPayment(token, held.requestId);
+                  setIntent(undefined);
                   refresh();
-                })
-              }
-            >
-              {w[action]}
-            </button>
-          ))}
+                }
+              })
+            }
+          >
+            {w.cancel}
+          </button>
+        )}
+        {row?.state === 'reserved' &&
+          (['claim', 'refund'] as const)
+            .filter((action) => action !== 'claim' || !row.reviewPending)
+            .map((action) => (
+              <button
+                type="button"
+                data-guest-action={action}
+                key={action}
+                className={button}
+                style={action === 'claim' ? primary : undefined}
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    if (
+                      !(await openConfirm({
+                        title: w[action],
+                        description: orderActionLabels[locale][action === 'claim' ? 2 : 3],
+                        detail: `${row.title} · ${formatMoneyFixed(Number(row.cents) / 100)}`,
+                        confirmLabel: w[action],
+                        tone: action === 'claim' ? 'accent' : 'danger',
+                      }))
+                    )
+                      return;
+                    await api(
+                      z.object({ state: z.string() }),
+                      token,
+                      `/orders/${row.id}/${action}`,
+                      post({})
+                    );
+                    refresh();
+                  })
+                }
+              >
+                {w[action]}
+              </button>
+            ))}
         {row?.state === 'claimed' && (
           <button
             type="button"
@@ -379,7 +447,7 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
           {w.refresh}
         </button>
       </div>
-      {detail && (
+      {row?.state === 'claimed' && detail && (
         <pre
           className="rounded-xl p-4 whitespace-pre-wrap break-all"
           style={{ background: 'var(--bg-secondary)' }}
@@ -387,7 +455,7 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
           {detail}
         </pre>
       )}
-      {row && asset && (
+      {row?.state === 'claimed' && asset && (
         <div className="space-y-3 text-sm">
           <p>
             {asset.guide || row.title} · {asset.state}
@@ -440,21 +508,7 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
         </div>
       )}
       {row?.state === 'refunded' && data?.requestId && (
-        <button
-          type="button"
-          className={button}
-          disabled={busy}
-          onClick={() =>
-            void run(async () => {
-              const items = await api(
-                z.array(z.object({ status: z.string() })),
-                token,
-                `/refunds?checkout=${data.requestId}`
-              );
-              setRefund(items[0]?.status ?? 'waiting');
-            })
-          }
-        >
+        <button type="button" className={button} disabled={busy} onClick={refresh}>
           {w.refund} ·{' '}
           {refund === 'returned'
             ? w.returned
@@ -467,7 +521,7 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
       )}
       {row && (
         <details
-          className="border-t pt-4"
+          className="border-t border-[var(--border-color)] pt-4"
           onToggle={(e) => {
             if (e.currentTarget.open)
               void run(async () => {
