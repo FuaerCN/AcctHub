@@ -93,7 +93,7 @@ export const saasKo: SaasDict = {
   adminAllowOwnPayGlobal: '전체 테넌트에 자체 결제 채널 설정 허용',
   adminPrivateFeePctLabel: '자체 상품 플랫폼 대행 수수료율 (%)',
   adminPrivateOwnPayRuleHint:
-    '자금 컴플라이언스(자금세탁 방지): 테넌트 자체 상품과 카드 재고는 반드시 해당 스토어의 자체 결제 계좌로 직접 수금해야 하며, 메인 사이트 결제 수단·플랫폼 잔액 결제 및 메인 자금 원장 유입은 엄격히 금지됩니다. 자체 상품을 켜려면 자체 결제를 먼저 허용해야 합니다.',
+    '자체 상품 판매와 자체 결제는 별도로 승인합니다. 상품을 등록하기 전에 수취인과 결제 수단을 확인하세요.',
   adminSavePolicyBtn: 'SaaS 전역 정책 저장',
   adminPolicySavedToast: 'SaaS 전역 정책이 업데이트되었습니다',
 
@@ -150,9 +150,8 @@ export const saasKo: SaasDict = {
 
   payOwnTitle: '자체 결제 채널 설정',
   payOwnDesc:
-    '활성화하면 고객 결제 금액이 가맹점 계좌로 직접 입금됩니다. 플랫폼 공급 상품 판매 시 콜백에서 공급가가 지갑 잔액에서 자동 차감됩니다.',
-  payOwnBalanceWarn:
-    '안내: 플랫폼 지갑 잔액을 충분히 유지하세요. 잔액 부족 시 주문은 "예치금 보충 대기" 상태로 보류되며 충전 후 수동 발송할 수 있습니다.',
+    '자체 결제를 사용하면 판매자가 직접 대금을 받습니다. 위탁 라이선스는 결제 전에 공급처 재고와 매입금을 확보합니다.',
+  payOwnBalanceWarn: '잔액이나 재고가 부족하면 결제할 수 없습니다. 취소 또는 만료 시 예약이 해제됩니다.',
   payOwnEnabledLabel: '채널 활성화',
   payOwnSaveBtn: '결제 설정 저장',
   payOwnSavedToast: '자체 결제 설정이 암호화 저장되었습니다',
@@ -162,14 +161,16 @@ export const saasKo: SaasDict = {
   supplySource: '본점 상품 UUID',
   supplyPrice: '건당 금액(CNY)',
   supplyUnits: '승인 수량(현재 재고와 동일)',
-  supplyConfirm: '대리점 잔액 자동 차감 및 배송 승인',
+  supplyConfirm: '결제 전에 대리점 잔액에서 매입금을 확보하는 데 동의합니다',
+  supplyReserved: '매입금 확보 완료',
+  retryDelivery: '배송 재시도',
+  deliveryDone: '추가 차감 없이 배송을 완료했습니다',
   supplyDone: '판매 승인 완료',
   payRetryFundingToast: '공급가 차감 및 카드 발송이 완료되었습니다',
   payAwaitingFundingBadge: '예치금 보충 대기',
   globalDisabledTag: '전역 비활성화',
   payOwnGoPrivateBtn: '자체 상품 관리로 이동 →',
-  payOwnNeedPrivateHint:
-    '안내: 자체 결제 수단은 스토어의 자체 상품 주문에만 사용됩니다. 현재 자체 상품 권한이 비활성화되어 있어 본사 관리자의 승인이 필요합니다.',
+  payOwnNeedPrivateHint: '자체 상품 판매 권한은 플랫폼 관리자에게 문의하세요.',
   cpnEnableBtn: '활성화',
   cpnDisableBtn: '중지',
   cpnStatusActive: '활성',

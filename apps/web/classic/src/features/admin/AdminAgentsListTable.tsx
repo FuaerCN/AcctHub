@@ -215,11 +215,6 @@ export const AdminAgentsListTable = memo(function AdminAgentsListTable({
                               a.id,
                               {
                                 allow_own_payment_override: nextOwnPay,
-                                ...(nextOwnPay === 0
-                                  ? { allow_private_products_override: 0 }
-                                  : nextOwnPay === 1 && privateGlobalOn
-                                    ? { allow_private_products_override: 1 }
-                                    : {}),
                               },
                               aa.agentsStatusUpdatedToast
                             );
@@ -261,7 +256,6 @@ export const AdminAgentsListTable = memo(function AdminAgentsListTable({
                               a.id,
                               {
                                 allow_private_products_override: nextPriv,
-                                ...(nextPriv === 1 ? { allow_own_payment_override: 1 } : {}),
                               },
                               aa.agentsStatusUpdatedToast
                             );

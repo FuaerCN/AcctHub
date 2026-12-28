@@ -63,7 +63,7 @@ export function AdminAgentsTab({
     const own = Boolean(res.saas_allow_own_payment_global);
     setSaasPolicy({
       allowOwnPayGlobal: own,
-      allowPrivateGlobal: own && Boolean(res.saas_allow_private_products_global),
+      allowPrivateGlobal: Boolean(res.saas_allow_private_products_global),
     });
   }, [saasPolicyQuery.data]);
 
@@ -73,7 +73,7 @@ export function AdminAgentsTab({
 
   const pendingWithdrawalsCount = withdrawals.filter((w) => w.status === 'pending').length;
   const ownPayGlobalOn = saasPolicy.allowOwnPayGlobal;
-  const privateGlobalOn = ownPayGlobalOn && saasPolicy.allowPrivateGlobal;
+  const privateGlobalOn = saasPolicy.allowPrivateGlobal;
 
   const tabs: Array<{
     id: AdminAgentsSubTab;

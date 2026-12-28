@@ -95,7 +95,7 @@ export const saasEn: SaasDict = {
   adminAllowOwnPayGlobal: 'Globally allow tenants to configure own payment gateways',
   adminPrivateFeePctLabel: 'Platform service fee on private products (%)',
   adminPrivateOwnPayRuleHint:
-    'AML & Compliance Rule: Tenant private products and card stock MUST be collected strictly through the tenant’s own payment account and are prohibited from using platform payment gateways, platform wallet balance, or settling into main-site fund ledgers. Enabling Private Products requires Own Payment Gateways.',
+    'Catalog and payment permissions are independent. Verify the merchant and available payment methods before listing products.',
   adminSavePolicyBtn: 'Save SaaS Global Policy',
   adminPolicySavedToast: 'SaaS global policy updated',
 
@@ -152,9 +152,9 @@ export const saasEn: SaasDict = {
 
   payOwnTitle: 'Own Payment Gateway Configuration',
   payOwnDesc:
-    'Customers pay directly into your merchant account. When reselling platform products, wholesale cost is atomically deducted from your platform wallet upon callback.',
+    'Your gateway collects payments directly. Checkout reserves supplier stock and the cost of authorized instant licenses.',
   payOwnBalanceWarn:
-    'Notice: Keep sufficient platform wallet balance. If a customer pays for a platform resale item while your balance is insufficient, the order pauses at "Awaiting Agent Funding" until you top up and trigger delivery.',
+    'Payment requires sufficient stock and agent funds. Cancellation or expiry releases both.',
   payOwnEnabledLabel: 'Enable Channel',
   payOwnSaveBtn: 'Save Payment Settings',
   payOwnSavedToast: 'Own payment configuration encrypted & saved',
@@ -164,14 +164,16 @@ export const saasEn: SaasDict = {
   supplySource: 'Parent SKU UUID',
   supplyPrice: 'Charge per unit (CNY)',
   supplyUnits: 'Units (match current stock)',
-  supplyConfirm: 'Authorize automatic agent wallet charges and delivery',
+  supplyConfirm: 'Reserve the cost from my agent balance before payment',
+  supplyReserved: 'Cost reserved',
+  retryDelivery: 'Retry delivery',
+  deliveryDone: 'Delivered without a second charge',
   supplyDone: 'Resale authorized',
   payRetryFundingToast: 'Wholesale cost deducted and order fulfilled',
   payAwaitingFundingBadge: 'Awaiting Funding',
   globalDisabledTag: 'Disabled Globally',
   payOwnGoPrivateBtn: 'Manage Private Products →',
-  payOwnNeedPrivateHint:
-    'Note: Own payment gateways only collect orders for your private products. Private catalog is not enabled yet—contact platform admin to enable it.',
+  payOwnNeedPrivateHint: 'Contact the platform administrator to enable your own catalog.',
   cpnEnableBtn: 'Enable',
   cpnDisableBtn: 'Disable',
   cpnStatusActive: 'Active',

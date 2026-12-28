@@ -28,7 +28,7 @@ export function AdminTierCapabilitiesInline({
 }: AdminTierCapabilitiesInlineProps) {
   const ss = useSaasI18n();
   const ownPayDisabled = Boolean(disabled) || !globalOwnPayEnabled;
-  const privateDisabled = Boolean(disabled) || !globalOwnPayEnabled || !globalPrivateEnabled;
+  const privateDisabled = Boolean(disabled) || !globalPrivateEnabled;
 
   return (
     <div
@@ -77,15 +77,7 @@ export function AdminTierCapabilitiesInline({
           checked={globalOwnPayEnabled && value.allow_own_payment}
           onChange={(e) => {
             const next = e.target.checked;
-            // 自有收款仅用于收取本店私有商品，开启时若全局私有商品已开则同步开启私有商品入口
-            onChange(
-              next
-                ? {
-                    allow_own_payment: true,
-                    ...(globalPrivateEnabled ? { allow_private_products: true } : {}),
-                  }
-                : { allow_own_payment: false, allow_private_products: false }
-            );
+            onChange({ allow_own_payment: next });
           }}
         />
         <span>{ss.tierAllowOwnPayLabel}</span>
@@ -100,23 +92,19 @@ export function AdminTierCapabilitiesInline({
         className={`inline-flex items-center gap-1.5 select-none ${
           privateDisabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'
         }`}
-        title={!globalOwnPayEnabled || !globalPrivateEnabled ? ss.globalDisabledTag : undefined}
+        title={!globalPrivateEnabled ? ss.globalDisabledTag : undefined}
       >
         <input
           type="checkbox"
           disabled={privateDisabled}
-          checked={globalOwnPayEnabled && globalPrivateEnabled && value.allow_private_products}
+          checked={globalPrivateEnabled && value.allow_private_products}
           onChange={(e) => {
             const next = e.target.checked;
-            onChange(
-              next
-                ? { allow_private_products: true, allow_own_payment: true }
-                : { allow_private_products: false }
-            );
+            onChange({ allow_private_products: next });
           }}
         />
         <span>{ss.tierAllowPrivateLabel}</span>
-        {(!globalOwnPayEnabled || !globalPrivateEnabled) && (
+        {!globalPrivateEnabled && (
           <span className="text-[10px]" style={{ color: 'var(--ink-muted)' }}>
             ({ss.globalDisabledTag})
           </span>

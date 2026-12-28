@@ -87,7 +87,7 @@ export const saasZhTW: SaasDict = {
   adminAllowOwnPayGlobal: '全域開放分站設定自有收款管道',
   adminPrivateFeePctLabel: '分站私有商品平台代收服務費率（%）',
   adminPrivateOwnPayRuleHint:
-    '資金合規硬規則（防二清 / 反洗錢）：分站私有商品與自有卡密強制僅允許透過該分站自己的收款帳戶直收，嚴禁使用主站收款通道、站內餘額或進入主站資金流水結算。因此開啟「私有商品」前必須先開啟「自有收款管道」，且分站上架私有商品前需先啟用至少一個自有收款帳戶。',
+    '自營商品與自有收款分別授權。啟用自營商品不會自動開通收款。上架前請確認收款方與可用管道。',
   adminSavePolicyBtn: '儲存 SaaS 全域策略',
   adminPolicySavedToast: 'SaaS 全域策略已更新',
 
@@ -142,10 +142,8 @@ export const saasZhTW: SaasDict = {
   privCardsAvailable: '可用庫存：{count}',
 
   payOwnTitle: '分站自有收款管道設定',
-  payOwnDesc:
-    '開啟後，顧客在本分站下單可直接付款到您的商戶帳戶；代銷平台商品時，系統將從您的站內餘額原子扣除拿貨底價並自動發卡。',
-  payOwnBalanceWarn:
-    '風險提示：開啟自有收款後請保持站內餘額充足。若顧客已付款但您站內餘額不足以支付平台拿貨底價，訂單將暫停在「待補款履約」狀態，儲值後可一鍵補發。',
+  payOwnDesc: '本店啟用自有管道後，買家直接向本店付款。授權代銷的即時授權商品在結帳時預留母店庫存與採購款。',
+  payOwnBalanceWarn: '代理餘額或母店庫存不足時無法發起付款。取消或逾時會釋放預留。',
   payOwnEnabledLabel: '啟用本通道',
   payOwnSaveBtn: '儲存收款設定',
   payOwnSavedToast: '自有收款設定已加密儲存',
@@ -155,14 +153,16 @@ export const saasZhTW: SaasDict = {
   supplySource: '父店商品 UUID',
   supplyPrice: '每件扣款（元）',
   supplyUnits: '授權件數（須等於目前庫存）',
-  supplyConfirm: '確認從代理餘額自動扣款並交付',
+  supplyConfirm: '同意在買家付款前從代理餘額預留採購款',
+  supplyReserved: '採購款已預留',
+  retryDelivery: '重試交付',
+  deliveryDone: '交付完成，未重複扣款',
   supplyDone: '代銷授權已儲存',
   payRetryFundingToast: '已成功補扣拿貨底價並完成發卡交付',
   payAwaitingFundingBadge: '待補款履約',
   globalDisabledTag: '全域已關閉',
   payOwnGoPrivateBtn: '前往管理本店私有商品 →',
-  payOwnNeedPrivateHint:
-    '提示：自有收款通道僅用於收取本店「私有商品」訂單；目前尚未開啟私有商品權限，請聯絡總控開啟後即可新增自有商品。',
+  payOwnNeedPrivateHint: '本店尚未開通自營商品權限，請聯絡平台管理員。',
   cpnEnableBtn: '啟用',
   cpnDisableBtn: '停用',
   cpnStatusActive: '生效中',

@@ -45,6 +45,8 @@ export function resolveAgentStoreOrderStatusMeta(
       return { label: rf.ordFilterPaid, bg: 'var(--accent-soft)', color: 'var(--accent)' };
     case 'upstream_pending':
       return { label: ac.ordStatusDispatching, bg: 'var(--warning-soft)', color: 'var(--warning)' };
+    case 'supply_reserved':
+      return { label: ss.supplyReserved, bg: 'var(--accent-soft)', color: 'var(--accent)' };
     case 'awaiting_agent_funding':
       return { label: ss.payAwaitingFundingBadge, bg: 'var(--warning-soft)', color: 'var(--warning)' };
     case 'grouping':
@@ -212,6 +214,7 @@ export function AgentStoreOrdersTab({ onRefreshUser }: { onRefreshUser?: () => v
           <option value="delivered">{rf.ordFilterDelivered}</option>
           <option value="pending_payment">{rf.ordFilterPendingPay}</option>
           <option value="paid">{rf.ordFilterPaid}</option>
+          <option value="supply_reserved">{ss.supplyReserved}</option>
           <option value="awaiting_agent_funding">{ss.payAwaitingFundingBadge}</option>
           <option value="grouping">{cm.statusGrouping}</option>
           <option value="risk_review">{rf.ordFilterRiskReview}</option>
@@ -325,7 +328,7 @@ export function AgentStoreOrdersTab({ onRefreshUser }: { onRefreshUser?: () => v
                           >
                             {statusMeta.label}
                           </span>
-                          {o.status === 'awaiting_agent_funding' && (
+                          {(o.status === 'supply_reserved' || o.status === 'awaiting_agent_funding') && (
                             <button
                               type="button"
                               disabled={busyOrderNo !== null}
@@ -333,14 +336,16 @@ export function AgentStoreOrdersTab({ onRefreshUser }: { onRefreshUser?: () => v
                                 void runOrderAction(o.order_no, async () => {
                                   await retryFundingMutation.mutateAsync(o.order_no);
                                   if (!mountedRef.current) return;
-                                  toast.auto(ss.payRetryFundingToast);
+                                  toast.auto(
+                                    o.status === 'supply_reserved' ? ss.deliveryDone : ss.payRetryFundingToast
+                                  );
                                   onRefreshUser?.();
                                 })
                               }
-                              className="px-2 py-0.5 rounded-lg text-[10px] font-semibold cursor-pointer disabled:opacity-50"
+                              className="min-h-8 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
                               style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}
                             >
-                              {ss.payRetryFundingBtn}
+                              {o.status === 'supply_reserved' ? ss.retryDelivery : ss.payRetryFundingBtn}
                             </button>
                           )}
                           {o.status === 'delivered' && o.public_order_no && (

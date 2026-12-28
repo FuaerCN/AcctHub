@@ -90,7 +90,7 @@ export const saasZhCN = {
   adminAllowOwnPayGlobal: '全局开放分站配置自有收款渠道',
   adminPrivateFeePctLabel: '分站私有商品平台代收服务费率（%）',
   adminPrivateOwnPayRuleHint:
-    '资金合规硬规则（反二清 / 反洗钱）：分站私有商品与自有卡密强制仅允许通过该分站自己的收款账户直收，严禁使用主站收款通道、站内余额或进入主站资金流水结算。因此开启「私有商品」前必须先开启「自有收款渠道」，且分站上架私有商品前需先启用至少一个自有收款账户。',
+    '自营商品与自有收款分别授权。启用自营商品不会自动开通收款。请在上架前确认收款方和可用渠道。',
   adminSavePolicyBtn: '保存 SaaS 全局策略',
   adminPolicySavedToast: 'SaaS 全局策略已更新',
 
@@ -148,10 +148,8 @@ export const saasZhCN = {
 
   // 分站自有收款渠道与待补款履约
   payOwnTitle: '分站自有收款渠道配置',
-  payOwnDesc:
-    '配置并启用本店自有收款渠道后，顾客购买本店自建的「私有商品」将直接付款至您的收款账户；主站代销商品仍统一走平台收银台并实时为您结算差价分润。',
-  payOwnBalanceWarn:
-    '资金隔离规则：自有收款渠道仅可用于收取本店自建私有商品订单，绝不介入主站商品收款；请确保至少启用一个可用通道后再上架私有商品。',
+  payOwnDesc: '本店启用自有渠道后，买家直接向本店付款。授权代销的即时许可在结算时预留父店库存和采购款。',
+  payOwnBalanceWarn: '代理余额或父店库存不足时无法发起支付。取消或超时会释放预留。',
   payOwnEnabledLabel: '启用本通道',
   payOwnSaveBtn: '保存收款配置',
   payOwnSavedToast: '自有收款配置已加密保存',
@@ -161,14 +159,16 @@ export const saasZhCN = {
   supplySource: '父店商品 UUID',
   supplyPrice: '每件扣款（元）',
   supplyUnits: '授权件数（须等于当前库存）',
-  supplyConfirm: '确认从代理余额自动扣款并交付',
+  supplyConfirm: '同意在买家付款前从代理余额预留采购款',
+  supplyReserved: '采购款已预留',
+  retryDelivery: '重试交付',
+  deliveryDone: '交付完成，未重复扣款',
   supplyDone: '代销授权已保存',
   payRetryFundingToast: '已成功补扣拿货底价并完成发卡交付',
   payAwaitingFundingBadge: '待补款履约',
   globalDisabledTag: '全局已关闭',
   payOwnGoPrivateBtn: '前往管理本店私有商品 →',
-  payOwnNeedPrivateHint:
-    '提示：自有收款通道仅用于收取本店「私有商品」订单；当前尚未开启私有商品权限，请联系总控开启后即可添加自有商品。',
+  payOwnNeedPrivateHint: '本店尚未开通自营商品权限，请联系平台管理员。',
   cpnEnableBtn: '启用',
   cpnDisableBtn: '停用',
   cpnStatusActive: '生效中',

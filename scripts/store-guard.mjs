@@ -224,7 +224,8 @@ const extraReaders = {
   integration_deliveries: ['packages/store'],
   member_password_changes: ['packages/audit'],
   stock_access_events: ['packages/audit'],
-  branch_controls: ['packages/tiers', 'packages/operations'],
+  branch_policy: ['packages/store'],
+  branch_controls: ['packages/tiers', 'packages/operations', 'packages/store'],
   shop_navigation: ['packages/store'],
   promotion_actions: ['packages/audit'],
   coupons: ['packages/audit'],
@@ -257,6 +258,7 @@ const extraReaders = {
   checkout_payments: ['packages/branches', 'packages/operations', 'packages/finance', 'packages/support'],
   checkouts: [
     'packages/identity',
+    'packages/branches',
     'packages/finance',
     'packages/assets',
     'packages/sites',

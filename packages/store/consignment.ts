@@ -51,7 +51,9 @@ export async function reserveSupply(tx: Db, tenant: string, sku: string, cost: s
   if (used.n >= s.max_units) throw new Conflict('SOLD_OUT');
   return atSupplier(tx, tenant, s.parent, async (db) => {
     const [agent] = await db.execute(
-      sql`select 1 from accounts where tenant=${s.parent} and buyer=${s.agent} and role='agent' and not suspended for share`
+      sql`select 1 from accounts a left join branch_policy p using(tenant) left join branch_controls c using(tenant,buyer)
+where a.tenant=${s.parent} and a.buyer=${s.agent} and a.role='agent' and not a.suspended
+and coalesce((p.rules->>'saas_allow_own_payment_global')::boolean,true) and coalesce(c.allow_payment,true) for share of a`
     );
     if (!agent) throw new Conflict('STALE');
     const order = await buy(

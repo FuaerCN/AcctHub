@@ -44,7 +44,7 @@ export function AdminSaasGovernanceCard({
     if (!pol) return;
     let cancelled = false;
     const ownPayOn = Boolean(pol.saas_allow_own_payment_global);
-    const privOn = ownPayOn && Boolean(pol.saas_allow_private_products_global);
+    const privOn = Boolean(pol.saas_allow_private_products_global);
     if (!cancelled) {
       setMainHostsText(pol.main_hostnames || '');
       setAllowOwnPayGlobal(ownPayOn);
@@ -70,12 +70,10 @@ export function AdminSaasGovernanceCard({
         .split(/[,\s]+/)
         .map((s) => s.trim().toLowerCase())
         .filter(Boolean);
-      const effectivePrivate = allowOwnPayGlobal && allowPrivateGlobal;
       await updatePolicyMutation.mutateAsync({
         main_hostnames: hosts.join(', '),
         saas_allow_own_payment_global: allowOwnPayGlobal,
-        saas_allow_private_products_global: effectivePrivate,
-        private_product_platform_fee_pct: 0,
+        saas_allow_private_products_global: allowPrivateGlobal,
       });
       showToast(ss.adminPolicySavedToast);
     } catch (err) {
@@ -160,7 +158,6 @@ export function AdminSaasGovernanceCard({
               onChange={(e) => {
                 const next = e.target.checked;
                 setAllowOwnPayGlobal(next);
-                if (!next) setAllowPrivateGlobal(false);
               }}
             />
             <span className="font-medium">{ss.adminAllowOwnPayGlobal}</span>
@@ -176,7 +173,6 @@ export function AdminSaasGovernanceCard({
               onChange={(e) => {
                 const next = e.target.checked;
                 setAllowPrivateGlobal(next);
-                if (next) setAllowOwnPayGlobal(true);
               }}
             />
             <span className="font-medium">{ss.adminAllowPrivateGlobal}</span>

@@ -92,6 +92,8 @@ export function registry(
  SELECT p.id,p.title,p.price::text,p.created_at,a.email,p.channel,c.order_id is not null as consigned,
  coalesce((select provider from checkout_payments where tenant=p.tenant and buyer=p.buyer and checkout_id=p.request_id and state='applied'),'balance') AS payment,
  CASE WHEN EXISTS(SELECT 1 FROM order_reversals WHERE tenant=p.tenant AND order_id=p.id) THEN 'revoked'
+ WHEN p.state='reserved' AND EXISTS(SELECT 1 FROM fulfillment_reviews r LEFT JOIN fulfillment_approvals a USING(tenant,order_id) WHERE r.tenant=p.tenant AND r.order_id=p.id AND a.order_id IS NULL) THEN 'risk_review'
+ WHEN p.state='reserved' AND c.order_id is not null AND EXISTS(SELECT 1 FROM checkouts h WHERE h.tenant=p.tenant AND h.buyer=p.buyer AND h.request_id=p.request_id AND h.supply_order IS NOT NULL) THEN 'supply_reserved'
  WHEN p.state='reserved' AND c.order_id is not null THEN 'awaiting_agent_funding' WHEN p.state='reserved' AND EXISTS(SELECT 1 FROM group_sales WHERE tenant=p.tenant AND id=p.group_id AND state='open') THEN 'grouping'
  WHEN p.state='reserved' THEN 'paid' WHEN p.state='claimed' THEN 'delivered' ELSE p.state END AS status,
  CASE WHEN p.state='claimed' AND NOT EXISTS(SELECT 1 FROM order_reversals WHERE tenant=p.tenant AND order_id=p.id)

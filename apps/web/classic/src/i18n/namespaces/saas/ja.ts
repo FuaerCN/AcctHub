@@ -94,7 +94,7 @@ export const saasJa: SaasDict = {
   adminAllowOwnPayGlobal: '全テナントに自社決済チャネル設定を許可',
   adminPrivateFeePctLabel: '自社商品のプラットフォーム代行手数料率（%）',
   adminPrivateOwnPayRuleHint:
-    '資金コンプライアンス（マネロン対策）：テナント自社商品・自社在庫は必ずテナント自身の決済口座での直接収受に限定され、メインサイト決済・プラットフォーム残高・主站資金台帳への流入は一切禁止されます。自社商品の有効化には自社決済の有効化が必須です。',
+    '自店商品の販売と自店決済は個別に許可します。出品前に代金の受取人と利用可能な決済手段を確認してください。',
   adminSavePolicyBtn: '全体ポリシーを保存',
   adminPolicySavedToast: 'SaaS 全体ポリシーを更新しました',
 
@@ -150,9 +150,8 @@ export const saasJa: SaasDict = {
 
   payOwnTitle: '自社決済チャネル設定',
   payOwnDesc:
-    '有効化すると購入代金が直接あなたの決済口座へ入金されます。プラットフォーム仕入れ商品はコールバック時に残高から原価を自動引き落としします。',
-  payOwnBalanceWarn:
-    '注意：仕入れ用のプラットフォーム残高を十分に保ってください。残高不足の場合は「残高補充待ち」で一時停止し、チャージ後に手動再発行できます。',
+    '自店決済では購入者が店舗に直接支払います。即時ライセンスの委託販売では決済前に親店の在庫と仕入代金を確保します。',
+  payOwnBalanceWarn: '残高または在庫が不足すると支払えません。キャンセルや期限切れで確保を解除します。',
   payOwnEnabledLabel: 'このチャネルを有効化',
   payOwnSaveBtn: '決済設定を保存',
   payOwnSavedToast: '自社決済設定を暗号化保存しました',
@@ -162,14 +161,16 @@ export const saasJa: SaasDict = {
   supplySource: '親店商品 UUID',
   supplyPrice: '単価（元）',
   supplyUnits: '承認数（現庫数と同じ）',
-  supplyConfirm: '代理店残高からの自動引き落としと納品を承認',
+  supplyConfirm: '支払い前に代理店残高から仕入代金を確保することに同意します',
+  supplyReserved: '仕入代金確保済み',
+  retryDelivery: '再配送',
+  deliveryDone: '追加の引き落としなしで配送が完了しました',
   supplyDone: '販売を承認しました',
   payRetryFundingToast: '原価の引き落としとカード納品が完了しました',
   payAwaitingFundingBadge: '残高補充待ち',
   globalDisabledTag: '全体無効',
   payOwnGoPrivateBtn: '独自商品を管理する →',
-  payOwnNeedPrivateHint:
-    '注意：自社決済は自店舗の「独自商品」専用です。現在独自商品権限が無効のため、管理者に有効化をご依頼ください。',
+  payOwnNeedPrivateHint: '自店商品の販売を有効にするには管理者にご連絡ください。',
   cpnEnableBtn: '有効化',
   cpnDisableBtn: '停止',
   cpnStatusActive: '有効',
