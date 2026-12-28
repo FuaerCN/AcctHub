@@ -7,6 +7,7 @@ import type { Actor } from '../../packages/store/index.ts';
 import { Conflict } from '../../packages/store/index.ts';
 import { restore } from '../../packages/store/rescue.ts';
 import { ticketOrder } from '../../packages/support/index.ts';
+import { authorized, permission, permissions, permit } from '../../packages/upstream/access.ts';
 import { availability } from '../../packages/upstream/availability.ts';
 import { BudgetExceeded, budgetInput, setBudget } from '../../packages/upstream/budget.ts';
 import {
@@ -22,6 +23,8 @@ import {
   updateItem,
 } from '../../packages/upstream/console.ts';
 import {
+  alternatives,
+  fallback,
   overview,
   products,
   purchase,
@@ -54,8 +57,38 @@ const request = z.strictObject({
 });
 export function installUpstream(app: Hono<{ Variables: { actor: Actor } }>, db: PostgresJsDatabase) {
   app.use('/api/upstream/*', async (c, next) => {
-    if (c.get('actor').role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const path = c.req.path;
+    const history =
+      (c.req.method === 'GET' &&
+        [
+          '/api/upstream',
+          '/api/upstream/console',
+          '/api/upstream/permissions',
+          '/api/upstream/alternatives',
+        ].includes(path)) ||
+      /^\/api\/upstream\/[0-9a-f-]+\/recover$/i.test(path) ||
+      /^\/api\/upstream\/(orders|tickets)\/[0-9a-f-]+\/(manual|refund|mail)$/i.test(path);
+    if (!history && !(await authorized(db, actor.tenant))) return c.json({ code: 'FORBIDDEN' }, 403);
     await next();
+  });
+  app.get('/api/upstream/permissions', async (c) => c.json(await permissions(db, c.get('actor'))));
+  app.post('/api/upstream/permissions', async (c) => {
+    const input = permission.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await permit(db, c.get('actor'), input.data));
+  });
+  app.get('/api/upstream/alternatives', async (c) => c.json(await alternatives(db, c.get('actor').tenant)));
+  app.post('/api/upstream/:requestId/fallback', async (c) => {
+    const input = z.uuid().toLowerCase().safeParse(c.req.param('requestId'));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    try {
+      return c.json(await fallback(db, c.get('actor'), input.data));
+    } catch (error) {
+      if (error instanceof BudgetExceeded) return c.json({ code: 'RATE_LIMITED' }, 429);
+      throw error;
+    }
   });
   const ticket = z.coerce.number().int().positive().max(2147483647);
   async function notify(actor: Actor, order: string, requestId?: string) {

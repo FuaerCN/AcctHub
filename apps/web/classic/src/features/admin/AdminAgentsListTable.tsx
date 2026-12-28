@@ -5,17 +5,16 @@
 import { Check, ExternalLink, Loader2 } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { discountDisplay } from '../../../shared/domain/money';
-import type { SaasConfigState } from '../../components/AdminAgentOpsExtras';
 import { fmt } from '../../i18n';
 import { useAdminAgentsI18n } from '../../i18n/namespaces/admin-agents';
 import { useSaasI18n } from '../../i18n/namespaces/saas';
+import { useShopCopy } from '../../i18n/shop';
 import { useUpdateAdminAgentMutation } from '../../queries/admin.queries';
 import type { AdminAgentRow, AdminAgentTierRow } from './admin.types';
 
 interface AdminAgentsListTableProps {
   agents: AdminAgentRow[];
   agentTiers: AdminAgentTierRow[];
-  saasConfig?: SaasConfigState;
   ownPayGlobalOn: boolean;
   privateGlobalOn: boolean;
   showToast: (msg: string) => void;
@@ -26,17 +25,15 @@ const AGENTS_PAGE_SIZE = 50;
 export const AdminAgentsListTable = memo(function AdminAgentsListTable({
   agents,
   agentTiers,
-  saasConfig,
   ownPayGlobalOn,
   privateGlobalOn,
   showToast,
 }: AdminAgentsListTableProps) {
   const aa = useAdminAgentsI18n();
   const ss = useSaasI18n();
+  const copy = useShopCopy();
   const updateAgentMutation = useUpdateAdminAgentMutation();
-  const [agentRates, setAgentRates] = useState<
-    Record<number, { commission: number; markup: number; tier_id: number }>
-  >({});
+  const [agentRates, setAgentRates] = useState<Record<number, { limit: string; tier_id: number }>>({});
   const [savingAgentId, setSavingAgentId] = useState<number | null>(null);
   const [visibleCount, setVisibleCount] = useState(AGENTS_PAGE_SIZE);
   const visibleAgents = useMemo(() => agents.slice(0, visibleCount), [agents, visibleCount]);
@@ -53,11 +50,10 @@ export const AdminAgentsListTable = memo(function AdminAgentsListTable({
   }, []);
 
   useEffect(() => {
-    const next: Record<number, { commission: number; markup: number; tier_id: number }> = {};
+    const next: Record<number, { limit: string; tier_id: number }> = {};
     for (const a of agents) {
       next[a.id] = {
-        commission: a.commission_rate,
-        markup: a.markup_percent,
+        limit: String(a.shopLimit),
         tier_id: a.tier_id || agentTiers[0]?.id || 1,
       };
     }
@@ -98,7 +94,7 @@ export const AdminAgentsListTable = memo(function AdminAgentsListTable({
               style={{ borderColor: 'var(--border-color)', color: 'var(--ink-muted)' }}
             >
               <th className="py-2 pr-4">{aa.agentsColBrand}</th>
-              <th className="py-2 pr-4">{aa.agentsColDomain}</th>
+              <th className="py-2 pr-4">{copy.used}</th>
               <th className="py-2 pr-4">{aa.agentsColCapabilities}</th>
               <th className="py-2 pr-4">{aa.agentsColTier}</th>
               <th className="py-2 pr-4">{aa.agentsColFee}</th>
@@ -110,12 +106,14 @@ export const AdminAgentsListTable = memo(function AdminAgentsListTable({
             {visibleAgents.map((a) => {
               const persistedTierId = a.tier_id || agentTiers[0]?.id || 1;
               const rate = agentRates[a.id] || {
-                commission: 0,
-                markup: a.markup_percent,
+                limit: String(a.shopLimit),
                 tier_id: persistedTierId,
               };
               const activeTierObj = agentTiers.find((t) => t.id === persistedTierId);
-              const isDirty = Number(rate.tier_id) !== Number(persistedTierId);
+              const tierChanged = rate.tier_id !== persistedTierId;
+              const limitChanged = Number(rate.limit) !== a.shopLimit;
+              const valid = /^([0-9]{1,2}|100)$/.test(rate.limit);
+              const isDirty = tierChanged || limitChanged || !valid;
               const isSaving = savingAgentId === a.id;
               const isJustSaved = Boolean(savedAgentIds[a.id]) && !isDirty;
               const privVal =
@@ -151,22 +149,6 @@ export const AdminAgentsListTable = memo(function AdminAgentsListTable({
                         {fmt(aa.agentsDepthBadge, { depth: a.depth || 1 })}
                       </span>
                       <span>{a.brand_name}</span>
-                      <a
-                        href={
-                          a.primary_domain
-                            ? `https://${a.primary_domain}`
-                            : saasConfig?.neutral_base_domain
-                              ? `https://${a.slug}.${saasConfig.neutral_base_domain}`
-                              : `${window.location.protocol}//${a.slug}.localhost${window.location.port ? `:${window.location.port}` : ''}`
-                        }
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-0.5 font-mono-num text-[11px] underline shrink-0"
-                        style={{ color: 'var(--accent)' }}
-                      >
-                        @{a.slug}
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
                     </div>
                     <div
                       className="text-[11px] mt-0.5 whitespace-nowrap"
@@ -183,15 +165,73 @@ export const AdminAgentsListTable = memo(function AdminAgentsListTable({
                   </td>
 
                   <td className="py-3 pr-4 whitespace-nowrap">
-                    <span className="font-mono-num">{a.primary_domain || aa.domUnbound}</span>
-                    {Number(a.domains_count || 0) > 0 && (
-                      <span
-                        className="ml-1.5 text-[10px] font-mono-num px-1.5 py-0.5 rounded-full"
-                        style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--ink-secondary)' }}
-                      >
-                        ×{a.domains_count}
-                      </span>
-                    )}
+                    <div className="space-y-2">
+                      <label className="inline-flex items-center gap-2 text-xs" title={copy.quotaHint}>
+                        <span style={{ color: 'var(--ink-muted)' }}>{copy.quota}</span>
+                        <span className="font-mono-num">{a.shopsUsed} /</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          required
+                          step={1}
+                          value={rate.limit}
+                          disabled={isSaving}
+                          aria-invalid={!valid}
+                          aria-label={`${copy.quota} · ${a.owner_email}`}
+                          onChange={(event) => {
+                            const limit = event.currentTarget.value;
+                            setAgentRates((prev) => ({ ...prev, [a.id]: { ...rate, limit } }));
+                          }}
+                          className="acct-input py-1 px-2 w-20 text-xs font-mono-num"
+                          style={{
+                            borderColor: !valid
+                              ? 'var(--danger)'
+                              : limitChanged
+                                ? 'var(--accent)'
+                                : undefined,
+                          }}
+                        />
+                      </label>
+                      {(!valid || limitChanged) && (
+                        <p
+                          className="text-[11px] whitespace-normal max-w-52"
+                          style={{ color: valid ? 'var(--ink-muted)' : 'var(--danger)' }}
+                        >
+                          {copy.quotaHint}
+                        </p>
+                      )}
+                      {a.shops.length > 0 && (
+                        <details>
+                          <summary className="cursor-pointer text-xs" style={{ color: 'var(--accent)' }}>
+                            {copy.used} · {a.shops.length}
+                          </summary>
+                          <ul className="space-y-2 mt-2 max-h-52 overflow-y-auto max-w-56">
+                            {a.shops.map((shop) => (
+                              <li key={shop.slug} className="whitespace-normal break-all">
+                                {shop.url ? (
+                                  <a
+                                    href={shop.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 underline"
+                                    style={{ color: 'var(--accent)' }}
+                                  >
+                                    @{shop.slug}
+                                    <ExternalLink className="w-3 h-3 shrink-0" />
+                                  </a>
+                                ) : (
+                                  <span>@{shop.slug}</span>
+                                )}
+                                <p className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                                  {shop.domains.join(' · ') || aa.domUnbound}
+                                </p>
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
+                    </div>
                   </td>
 
                   {/* 低调中性样式单列权限覆写：全局关闭时禁用置灰，避免 UI 跳动 */}
@@ -293,7 +333,7 @@ export const AdminAgentsListTable = memo(function AdminAgentsListTable({
                           }))
                         }
                         className="acct-input py-1 px-2 w-40 text-xs"
-                        style={{ borderColor: isDirty ? 'var(--accent)' : undefined }}
+                        style={{ borderColor: tierChanged ? 'var(--accent)' : undefined }}
                       >
                         {agentTiers.map((t) => (
                           <option key={t.id} value={t.id}>
@@ -328,17 +368,24 @@ export const AdminAgentsListTable = memo(function AdminAgentsListTable({
                     <div className="inline-flex items-center gap-1.5">
                       <button
                         type="button"
-                        disabled={isSaving || (!isDirty && !isJustSaved)}
+                        disabled={savingAgentId !== null || !isDirty || !valid}
                         onClick={async () => {
-                          if (!isDirty) return;
+                          if (!isDirty || !valid) return;
                           setSavingAgentId(a.id);
                           try {
                             await updateAgentMutation.mutateAsync({
                               id: a.id,
-                              payload: { tier_id: rate.tier_id },
+                              payload: {
+                                ...(tierChanged && { tier_id: rate.tier_id }),
+                                ...(limitChanged && { shop_limit: Number(rate.limit) }),
+                              },
                             });
                             markAgentSaved(a.id);
-                            showToast(fmt(aa.agentsTierSavedToast, { brand: a.brand_name }));
+                            showToast(
+                              limitChanged
+                                ? aa.agentsStatusUpdatedToast
+                                : fmt(aa.agentsTierSavedToast, { brand: a.brand_name })
+                            );
                           } catch (err) {
                             showToast(err instanceof Error ? err.message : aa.agentsTierSaveFailErr);
                           } finally {

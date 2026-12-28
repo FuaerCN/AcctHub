@@ -12,6 +12,7 @@ import {
   useAuthorizeDomainMutation,
   useUpdateSaasPolicyMutation,
 } from '../../queries/admin-ops.queries';
+import { AdminFees } from './AdminFees';
 
 export function AdminSaasGovernanceCard({
   showToast,
@@ -202,6 +203,7 @@ export function AdminSaasGovernanceCard({
         </button>
       </div>
 
+      <AdminFees showToast={showToast} />
       {/* 分站独立域名授权中心 */}
       <div className="paper-card rounded-2xl p-6 space-y-4">
         <div

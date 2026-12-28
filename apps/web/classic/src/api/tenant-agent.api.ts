@@ -1,5 +1,5 @@
 import { publish } from './articles';
-import { branchSession } from './branch';
+import { branchSession, branchSlug } from './branch';
 import * as desk from './branch-content';
 import * as products from './branch-products';
 import * as settings from './branch-settings';
@@ -96,7 +96,7 @@ export interface AgentHelpItem {
 export const tenantAgentApi = {
   getMyStoreEntry: async () => settings.entry(),
 
-  listDomains: domains,
+  listDomains: () => domains(branchSlug()),
   bindDomain,
   setPrimaryDomain: (id: number) => changeDomain(id, { action: 'primary' }).then(() => ({ ok: true })),
   verifyDomainById: (id: number) => changeDomain(id, { action: 'verify' }),

@@ -158,10 +158,21 @@ export async function checkFinance(db: PostgresJsDatabase, tenant: string) {
         -coalesce((before_change->>'cost')::numeric*(before_change->>'available')::numeric,0) AS delta
       FROM catalog_changes WHERE tenant=${tenant}
     ) stock WHERE delta<>0
+    UNION ALL
+    SELECT v.kind||':'||f.id,v.debit,v.credit,f.cents
+    FROM shop_fees f CROSS JOIN LATERAL (VALUES
+     ('fee_hold','wallet:'||agent,'fee_pending:'||agent,true),
+     ('fee_earned','fee_pending:'||agent,'fee_income',state IN ('earned','reversed')),
+     ('fee_released','fee_pending:'||agent,'wallet:'||agent,state='released'),
+     ('fee_reversed','fee_income','wallet:'||agent,state='reversed')
+    ) v(kind,debit,credit,applied) WHERE f.tenant=${tenant} AND v.applied AND f.cents>0
+    UNION ALL
+    SELECT event,debit,credit,cents FROM prepurchase_ledger WHERE tenant=${tenant}
   ), actual AS (
     SELECT event,debit,credit,cents FROM ledger_entries WHERE tenant=${tenant}
     AND split_part(event,':',1) NOT IN ('reserve','sale','cost','refund','promo_spend','promo_refund')
     AND (split_part(event,':',1) IN ('route_hold','route_release','service_credit','commission','withdraw','reject','paid','voucher','warranty','topup','reversal','clawback','offset','upstream','restock','stock','alipay','epay','usdt','return_hold','return_paid','return_release','adjust','tier_fee','tier_reward','promo_reward','promo_revoke','promo_reverse','alipay_hold','alipay_paid','alipay_release','epay_hold','epay_paid','epay_release','usdt_hold','usdt_paid','usdt_release')
+    OR split_part(event,':',1) IN ('fee_hold','fee_earned','fee_released','fee_reversed','procure','wholesale','wholesale_cost')
     OR ARRAY[debit,credit] && ARRAY['unearned','sales','cost_of_sales','commission','payout_pending',
       'tier_income','voucher_expense','promo_expense','warranty_cost','service_cost','wallet_adjustments','upstream_wallet',
       'stripe_clearance','epay_clearance','alipay_clearance','usdt_clearance','stripe_refund_pending',

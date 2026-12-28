@@ -1,7 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { closeBranch, connectBranch, createBranch, currentBranch, type Workbench } from '../../api/branch';
+import { getAuthScope } from '../../api/http';
+import { host } from '../../host';
 import { useI18n } from '../../i18n';
+import { useShopCopy } from '../../i18n/shop';
 
 const words = {
   'zh-CN': [
@@ -90,12 +93,20 @@ export function useBranchWords() {
 }
 export function BranchAccess({ data, changed }: { data: Workbench; changed: () => void }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
+  const [choice, setChoice] = useState<string>();
   const w = useBranchWords();
+  const copy = useShopCopy();
   const client = useQueryClient();
-  const enabled = currentBranch();
-  const target = data.branch;
-  if (data.origin !== '')
+  const active = currentBranch();
+  const { shops, shopLimit } = data;
+  const canCreate = shops.length < shopLimit && (data.agent?.depth ?? 0) < 32;
+  // 只有一家店时可直接输入密码。多店时必须明确选择，禁止默认连接列表首项。
+  const target = choice ?? active?.slug ?? (shops.length === 1 ? shops[0].slug : shops.length ? '' : '+');
+  const creating = target === '+' && canCreate;
+  const signingOut = target === active?.slug;
+  const hasTarget = creating || shops.some((item) => item.slug === target);
+  if (data.origin !== '' && !host.branchSession)
     return (
       <div className="paper-card rounded-2xl p-4 text-xs">
         <a href={data.origin ? `${data.origin}/agent` : undefined}>{w[8]}</a>
@@ -104,91 +115,153 @@ export function BranchAccess({ data, changed }: { data: Workbench; changed: () =
   return (
     <form
       className="paper-card rounded-2xl p-4 space-y-3"
+      aria-busy={busy}
       onSubmit={async (e) => {
         e.preventDefault();
-        if (busy) return;
+        if (busy || !hasTarget || host.branchSession) return;
+        const scope = getAuthScope();
         const form = e.currentTarget;
         const input = new FormData(form);
         setBusy(true);
-        setError(false);
+        setError('');
+        let created = false;
         try {
-          if (enabled) {
-            try {
-              await closeBranch();
-            } finally {
-              client.removeQueries({
-                queryKey: ['agent'],
-                predicate: (q) => !['tiers', 'me'].includes(String(q.queryKey[1])),
-              });
-            }
-          } else {
+          if (signingOut) await closeBranch();
+          else {
             const password = String(input.get('password'));
-            if (!target) await createBranch(String(input.get('slug')).trim(), password);
-            await connectBranch(password, String(input.get('code') ?? '').trim());
+            const slug = creating ? await createBranch(String(input.get('slug')).trim(), password) : target;
+            if (scope !== getAuthScope() || active !== currentBranch()) return;
+            if (creating) {
+              created = true;
+              setChoice(slug);
+            }
+            await connectBranch(slug, password, String(input.get('code') ?? '').trim());
           }
+          setChoice(undefined);
           form.reset();
         } catch {
-          setError(true);
+          setError(created ? copy.created : signingOut ? copy.expired : w[7]);
         } finally {
-          changed();
-          await client.invalidateQueries({ queryKey: ['agent'] });
+          if (scope === getAuthScope()) {
+            if (active !== currentBranch()) {
+              client.removeQueries({
+                queryKey: ['agent'],
+                predicate: (q) => !['tiers', 'me', 'withdrawals'].includes(String(q.queryKey[1])),
+              });
+              changed();
+            }
+            await client.invalidateQueries({ queryKey: ['agent', 'me'] });
+          }
           setBusy(false);
         }
       }}
     >
-      <h3 className="font-editorial font-semibold text-base">
-        {w[0]} {target?.slug}
-      </h3>
-      {!target && (
-        <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-          {w[13]}
+      <div className="flex flex-wrap gap-2 items-center justify-between">
+        <h3 className="font-editorial font-semibold text-base break-all">
+          {w[0]} {!active && shops.length === 1 && !creating && `· @${target}`}
+        </h3>
+        <span
+          className="text-xs font-mono-num rounded-full px-3 py-1"
+          style={{ background: 'var(--bg-subtle)', color: 'var(--ink-secondary)' }}
+        >
+          {copy.quota} · {shops.length} / {shopLimit}
+        </span>
+      </div>
+      {active && (
+        <p className="text-xs break-all" style={{ color: 'var(--ink-muted)' }}>
+          {copy.current} · <strong style={{ color: 'var(--accent)' }}>@{active.slug}</strong>
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
-        {!target && (
-          <input
-            name="slug"
-            className="acct-input flex-1 min-w-36"
-            required
-            pattern="[a-z0-9][a-z0-9\\-]{0,47}"
-            aria-label={w[5]}
-            placeholder={w[5]}
-          />
-        )}
-        {!enabled && (
-          <input
-            type="password"
-            name="password"
-            className="acct-input flex-1 min-w-40"
-            required
-            minLength={12}
-            maxLength={128}
-            autoComplete={target ? 'current-password' : 'new-password'}
-            aria-label={w[3]}
-            placeholder={w[3]}
-          />
-        )}
-        {!enabled && target && (
-          <input
-            name="code"
-            autoComplete="one-time-code"
-            className="acct-input flex-1 min-w-40"
-            aria-label={w[4]}
-            placeholder={w[4]}
-          />
-        )}
-        <button
-          type="submit"
-          disabled={busy}
-          className="rounded-xl text-xs font-semibold px-4 py-2 cursor-pointer disabled:opacity-60"
-          style={{ background: 'var(--accent)', color: 'white' }}
-        >
-          {enabled ? w[6] : target ? w[2] : w[1]}
-        </button>
-      </div>
+      {!host.branchSession && (
+        <>
+          {!shops.length && !canCreate && <p className="text-xs">{copy.full}</p>}
+          {(shops.length > 1 || (shops.length > 0 && canCreate)) && (
+            <label className="flex flex-wrap items-center gap-2 text-xs">
+              {copy.choose}
+              <select
+                className="acct-input min-w-0 max-w-full sm:max-w-xs"
+                value={target}
+                disabled={busy}
+                onChange={(event) => {
+                  setChoice(event.target.value);
+                  setError('');
+                }}
+              >
+                <option value="" disabled>
+                  {copy.choose}
+                </option>
+                {shops.map((item) => (
+                  <option key={item.branch} value={item.slug}>
+                    {item.brand || item.slug} · @{item.slug}
+                  </option>
+                ))}
+                {canCreate && <option value="+">+ {w[1]}</option>}
+              </select>
+            </label>
+          )}
+          {creating && (
+            <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+              {w[13]}
+            </p>
+          )}
+          {hasTarget && (
+            <fieldset key={target} disabled={busy} className="flex flex-wrap items-end min-w-0 gap-3">
+              {creating && (
+                <label className="space-y-1.5 text-xs flex-1 min-w-36">
+                  {w[5]}
+                  <input
+                    name="slug"
+                    className="acct-input w-full"
+                    required
+                    maxLength={48}
+                    pattern="[a-z0-9][a-z0-9\-]{0,47}"
+                    autoCapitalize="off"
+                    autoComplete="off"
+                    aria-label={w[5]}
+                  />
+                </label>
+              )}
+              {!signingOut && (
+                <label className="space-y-1.5 text-xs flex-1 min-w-40">
+                  {w[3]}
+                  <input
+                    type="password"
+                    name="password"
+                    className="acct-input w-full"
+                    required
+                    minLength={12}
+                    maxLength={128}
+                    autoComplete={creating ? 'new-password' : 'current-password'}
+                    aria-label={w[3]}
+                  />
+                </label>
+              )}
+              {!signingOut && !creating && (
+                <label className="space-y-1.5 text-xs flex-1 min-w-40">
+                  {w[4]}
+                  <input
+                    name="code"
+                    autoComplete="one-time-code"
+                    className="acct-input w-full"
+                    aria-label={w[4]}
+                  />
+                </label>
+              )}
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-xl text-xs font-semibold px-4 py-2.5 cursor-pointer disabled:opacity-60"
+                style={{ background: 'var(--accent)', color: 'white' }}
+              >
+                {signingOut ? w[6] : creating ? w[1] : active ? copy.change : w[2]}
+              </button>
+            </fieldset>
+          )}
+        </>
+      )}
       {error && (
         <p role="alert" className="text-xs" style={{ color: 'var(--danger)' }}>
-          {w[7]}
+          {error}
         </p>
       )}
     </form>

@@ -88,12 +88,12 @@ export function tickets(db: Db, actor: Actor, page: number, inbox: boolean, id?:
   ORDER BY e.created_at DESC,t.id DESC LIMIT 25 OFFSET ${page * 25}`);
 }
 
-export async function escalate(db: Db, a: Actor, id: number, note: string) {
+export async function escalate(db: Db, a: Actor, slug: string, id: number, note: string) {
   if (a.role !== 'agent') throw new SupportError('FORBIDDEN');
   return db.transaction(async (tx) => {
     const [ticket] = await tx.execute<{ tenant: string }>(sql`
- SELECT t.tenant FROM support_tickets t JOIN branches b ON b.branch=t.tenant
- WHERE b.parent=${a.tenant} AND b.agent=${a.buyer} AND t.id=${id}
+ SELECT t.tenant FROM support_tickets t JOIN branches b ON b.branch=t.tenant JOIN tenants shop ON shop.tenant=b.branch
+ WHERE shop.slug=${slug} AND b.parent=${a.tenant} AND b.agent=${a.buyer} AND t.id=${id}
  FOR UPDATE OF t`);
     if (!ticket) throw new SupportError('NOT_FOUND');
     const [prior] = await tx.execute(

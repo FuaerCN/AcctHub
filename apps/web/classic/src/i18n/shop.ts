@@ -1,0 +1,67 @@
+import { useI18n } from './index';
+
+const copy = {
+  'zh-CN': {
+    quota: '开店额度',
+    used: '已开店铺',
+    choose: '选择店铺',
+    change: '切换店铺',
+    full: '暂无可用开店额度，请联系上级管理员。',
+    created: '店铺已创建，请使用刚设置的密码登录。',
+    current: '当前店铺',
+    expired: '店铺信息未同步，请重试。',
+    retry: '重新加载',
+    quotaHint: '可设为 0 至 100。调低额度不会关闭已开店铺。',
+  },
+  'zh-TW': {
+    quota: '開店額度',
+    used: '已開店鋪',
+    choose: '選擇店鋪',
+    change: '切換店鋪',
+    full: '暫無可用開店額度，請聯絡上級管理員。',
+    created: '店鋪已建立，請使用剛設定的密碼登入。',
+    current: '目前店鋪',
+    expired: '店鋪資訊未同步，請重試。',
+    retry: '重新載入',
+    quotaHint: '可設為 0 至 100。調低額度不會關閉已開店鋪。',
+  },
+  en: {
+    quota: 'Store limit',
+    used: 'Stores opened',
+    choose: 'Choose store',
+    change: 'Switch store',
+    full: 'No store slots are available. Contact your administrator.',
+    created: 'Store created. Sign in with the password you just set.',
+    current: 'Current store',
+    expired: 'Store details are out of sync. Please retry.',
+    retry: 'Reload',
+    quotaHint: 'Enter 0 to 100. Lowering the limit keeps existing stores open.',
+  },
+  ja: {
+    quota: '出店上限',
+    used: '開設済み店舗',
+    choose: '店舗を選択',
+    change: '店舗を切り替える',
+    full: '出店枠がありません。管理者にお問い合わせください。',
+    created: '店舗を開設しました。設定したパスワードでログインしてください。',
+    current: '現在の店舗',
+    expired: '店舗情報を同期できません。もう一度お試しください。',
+    retry: '再読み込み',
+    quotaHint: '0～100 で指定します。上限を下げても既存の店舗は閉鎖されません。',
+  },
+  ko: {
+    quota: '매장 개설 한도',
+    used: '개설한 매장',
+    choose: '매장 선택',
+    change: '매장 전환',
+    full: '추가로 매장을 개설할 수 없습니다. 관리자에게 문의하세요.',
+    created: '매장을 개설했습니다. 방금 설정한 비밀번호로 로그인하세요.',
+    current: '현재 매장',
+    expired: '매장 정보를 동기화하지 못했습니다. 다시 시도하세요.',
+    retry: '다시 불러오기',
+    quotaHint: '0~100으로 설정하세요. 한도를 낮춰도 기존 매장은 유지됩니다.',
+  },
+};
+export function useShopCopy() {
+  return copy[useI18n().locale];
+}

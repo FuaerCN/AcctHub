@@ -8,6 +8,7 @@ import { chromium, expect } from '@playwright/test';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { createApp } from '../apps/api/app.ts';
+import { classicSupply } from './classic-supply.ts';
 import { waitForMemory } from './temporary-postgres.ts';
 
 if (
@@ -72,6 +73,7 @@ try {
     assert.equal((await summary).status(), 200);
     await expect(page.locator('[data-panel="desk"]')).toBeVisible();
     await page.locator('[data-tool="desk"]').click();
+    await classicSupply(page);
     assert.equal((await submit()).status, 403);
     await page.goto(origin);
     await expect(page.locator('header')).toContainText('蓝山数字商店');

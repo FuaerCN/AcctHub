@@ -20,9 +20,10 @@ export async function shopTenant(db: Db, slug: string) {
 export async function createReceipt(
   db: Db,
   tenant: string,
-  input: { sku: string; email: string; secret: string; password?: string }
+  input: { sku: string; email: string; secret: string; password?: string },
+  encoder: (password: string) => Promise<string> = hash
 ) {
-  const encoded = input.password ? await hash(input.password) : null;
+  const encoded = input.password ? await encoder(input.password) : null;
   const key = digest(input.secret);
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key},0))`);
@@ -49,18 +50,26 @@ export async function receiptActor(db: Db, token: string, owner?: SignedIn) {
  and not a.suspended and a.role='member' and a.password_hash='receipt'`);
   return row;
 }
-export async function recoverReceipt(db: Db, tenant: string, email: string, id: string, password: string) {
+export async function recoverReceipt(
+  db: Db,
+  tenant: string,
+  email: string,
+  id: string,
+  password: string,
+  check: (password: string, stored?: string) => Promise<boolean> = verify
+) {
   const [row] = await db.execute<{
     buyer: string;
+    digest: string;
     passphrase: string | null;
-  }>(sql`select r.buyer,r.passphrase from guest_receipts r join checkouts c using(tenant,buyer,request_id)
+  }>(sql`select r.buyer,r.digest,r.passphrase from guest_receipts r join checkouts c using(tenant,buyer,request_id)
  where r.tenant=${tenant} and r.email=${email} and (r.request_id=${id} or c.order_id=${id})`);
-  if (!(await verify(password, row?.passphrase ?? undefined)) || !row) return null;
+  if (!(await check(password, row?.passphrase ?? undefined)) || !row?.passphrase) return null;
   const token = randomUUID();
-  await db.execute(
-    sql`update guest_receipts set digest=${digest(token)} where tenant=${tenant} and buyer=${row.buyer}`
+  const [updated] = await db.execute(
+    sql`update guest_receipts set digest=${digest(token)} where tenant=${tenant} and buyer=${row.buyer} and digest=${row.digest} returning buyer`
   );
-  return { token };
+  return updated ? { token } : null;
 }
 export async function linkReceipts(db: Db, actor: SignedIn, lang: string, code?: string) {
   const { tenant, buyer, email, slug } = actor;

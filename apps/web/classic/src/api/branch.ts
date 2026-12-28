@@ -6,6 +6,7 @@ import type {
   AgentWithdrawalRecordDto,
 } from '../../shared/contracts/agent.contract';
 import { host } from '../host';
+import { currentBranch, replaceBranch } from './branch-session';
 import { getAuthScope, getAuthToken, subscribeAuthChanges } from './http';
 import { session } from './orders.api';
 import { key, leave, yuan } from './platform';
@@ -20,47 +21,53 @@ export function cents(amount: number) {
   return String(value);
 }
 const branch = z.object({
+  branch: z.uuid(),
+  agent: z.uuid(),
   slug: z.string(),
   email: z.string(),
   created: z.string(),
   brand: z.string(),
   domains: z.array(z.string()),
 });
-export const branches = () =>
+export const branches = (signal?: AbortSignal) =>
   api(
-    z.object({ items: z.array(branch), origin: z.string().nullable(), depth: z.number() }),
+    z.object({
+      shopLimit: z.int().min(0).max(100),
+      items: z.array(branch),
+      origin: z.string().nullable(),
+      depth: z.number(),
+    }),
     session(),
-    '/branches'
+    '/branches',
+    { signal }
   );
 type Branch = z.infer<typeof branch>;
-let branchId = 0;
-let active: { id: number; scope: string; token: string; slug: string } | undefined;
+
+export { currentBranch };
+
 subscribeAuthChanges(() => {
-  const previous = active;
-  active = undefined;
+  const previous = replaceBranch();
   if (previous) void leave(previous.token).catch(() => undefined);
 });
-export function currentBranch() {
-  return active?.scope === getAuthScope() ? active : undefined;
-}
-export function branchSession() {
+function desk() {
   const value = currentBranch();
   if (!value) throw new Error('UNAUTHORIZED');
-  return value.token;
+  return value;
 }
+export const branchSession = () => desk().token;
+export const branchId = () => desk().branch;
+export const branchSlug = () => desk().slug;
 export async function closeBranch() {
-  const current = currentBranch();
-  active = undefined;
+  const current = replaceBranch();
   if (current) await leave(current.token);
 }
-export async function connectBranch(password: string, code: string) {
+export async function connectBranch(slug: string, password: string, code: string) {
   const scope = getAuthScope();
-  const {
-    items: [owned],
-    origin,
-  } = await branches();
+  const previous = currentBranch();
+  const { items, origin } = await branches();
+  const owned = items.find((item) => item.slug === slug);
+  if (scope !== getAuthScope() || previous !== currentBranch()) throw new Error('STALE');
   if (!owned || origin !== '') throw new Error('FORBIDDEN');
-  const { slug, email } = owned;
   const data = await api(
     z.union([
       z.object({ token: z.string(), role: z.string(), slug: z.string() }),
@@ -68,14 +75,20 @@ export async function connectBranch(password: string, code: string) {
     ]),
     '',
     '/auth/login',
-    post({ email, slug, password, code: code || undefined })
+    post({ email: owned.email, slug, password, code: code || undefined })
   );
   if ('factorRequired' in data) throw new Error('TOTP');
-  if (data.role !== 'admin' || data.slug !== slug || scope !== getAuthScope()) {
+  if (
+    data.role !== 'admin' ||
+    data.slug !== slug ||
+    scope !== getAuthScope() ||
+    previous !== currentBranch()
+  ) {
     await leave(data.token);
     throw new Error('FORBIDDEN');
   }
-  active = { id: ++branchId, scope, slug, token: data.token };
+  replaceBranch({ scope, slug, branch: owned.branch, token: data.token });
+  if (previous) void leave(previous.token).catch(() => undefined);
 }
 export async function createBranch(slug: string, password: string) {
   const result = await api(
@@ -309,17 +322,25 @@ async function extras() {
     },
   };
 }
-export type Workbench = AgentMeDto & { branch?: Branch; origin?: string | null; parentSlug?: string };
+export type Workbench = AgentMeDto & {
+  shops: Branch[];
+  shopLimit: number;
+  deskId?: number;
+  branch?: Branch;
+  origin?: string | null;
+  parentSlug?: string;
+};
 let connecting: { scope: string; task: Promise<void> } | undefined;
-async function enterBranch(token: string) {
+async function enterBranch(token: string, shops: Branch[]) {
   const scope = getAuthScope();
   if (currentBranch() || !host.branchSession) return;
   if (connecting?.scope === scope) return connecting.task;
   const task = host
     .branchSession(token)
     .then((result) => {
-      if (scope !== getAuthScope()) throw new Error('STALE');
-      active = { id: ++branchId, scope, ...result };
+      const shop = shops.find((row) => row.slug === result.slug);
+      if (!shop || scope !== getAuthScope() || currentBranch()) throw new Error('STALE');
+      replaceBranch({ scope, branch: shop.branch, ...result });
     })
     .finally(() => {
       if (connecting?.scope === scope) connecting = undefined;
@@ -334,20 +355,26 @@ export async function me(): Promise<Workbench> {
     token,
     '/auth/me'
   );
-  if (account.role === 'agent') await enterBranch(token);
+  const links = account.role === 'agent' ? await branches() : null;
+  if (session() !== token) throw new Error('STALE');
+  if (links) await enterBranch(token, links.items);
+  const active = currentBranch();
   const { data, tiers, paid } = await levels();
   const wallet = await funds();
   const summary = account.role === 'agent' ? await api(detail, token, '/branches/summary') : null;
   const access = summary
     ? await api(z.object({ addresses: z.array(z.string()) }), token, '/agent/key/access')
     : null;
-  const links = summary ? await branches() : null;
-  const child = links?.items[0];
+  const child = links?.items.find((item) => item.branch === active?.branch);
+  if (active !== currentBranch() || (active && !child)) throw new Error('STALE');
   const extra = await extras();
   const current = tiers.find((t) => t.id === data.level);
   const id = key(account.buyer);
-  if (session() !== token) throw new Error('STALE');
+  if (session() !== token || active !== currentBranch()) throw new Error('STALE');
   return {
+    shops: links?.items ?? [],
+    shopLimit: links?.shopLimit ?? 0,
+    deskId: active?.id,
     capabilities: summary
       ? {
           allow_own_payment: summary.account.allow_own_payment,

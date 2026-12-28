@@ -131,10 +131,10 @@ export interface AdminAgentRow {
   depth?: number;
   parent_slug?: string | null;
   downline_count?: number;
-  slug: string;
+  shopLimit: number;
+  shopsUsed: number;
+  shops: { slug: string; url: string | null; domains: string[] }[];
   brand_name: string;
-  primary_domain?: string | null;
-  domains_count?: number;
   allow_private_products_override?: number | null;
   allow_own_payment_override?: number | null;
   owner_email: string;

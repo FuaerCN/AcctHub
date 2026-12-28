@@ -7,6 +7,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentPrivateProductItem } from '../../api/tenant-agent.api';
 import { BrandBadge } from '../../components/BrandIcon';
 import { openConfirm } from '../../components/ConfirmDialog';
+import { ListingDesk } from '../../components/ListingDesk';
 import { PaginationBar } from '../../components/ui/PaginationBar';
 import { fmt } from '../../i18n';
 import { useAdminAgentsI18n } from '../../i18n/namespaces/admin-agents';
@@ -245,6 +246,9 @@ export function AgentPrivateCatalogTab({
 
   return (
     <div className="space-y-6">
+      <div className="paper-card rounded-2xl">
+        <ListingDesk branch />
+      </div>
       <div className="paper-card rounded-2xl p-6 space-y-4">
         <div
           className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b"

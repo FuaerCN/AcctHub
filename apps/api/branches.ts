@@ -20,6 +20,7 @@ import { hosts, mappedSlug } from '../../packages/sites/index.ts';
 import { agreement, authorizeSupply, deliverSupply } from '../../packages/store/consignment.ts';
 import type { Actor } from '../../packages/store/index.ts';
 import { installGovernance } from './governance.ts';
+import { installPrepurchase } from './prepurchase.ts';
 
 // 绑定域名只允许访问所属店铺，跳转分店须使用未绑定租户的可信主站。
 function storefront(request: string) {
@@ -41,6 +42,7 @@ export function installBranches(
   scoped: PostgresJsDatabase
 ) {
   installGovernance(app, db, scoped);
+  installPrepurchase(app, db);
   app.post('/api/branches/consignments', async (c) => {
     const actor = c.get('actor');
     if (actor.role !== 'agent') return c.json({ code: 'FORBIDDEN' }, 403);

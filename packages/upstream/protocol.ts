@@ -36,6 +36,7 @@ const mapping = z.strictObject({
     state: pointer,
     delivery: pointer,
     paid: z.string().min(1).max(48),
+    rejected: z.string().min(1).max(48).optional(),
   }),
 });
 export const provider = z.union([
@@ -216,6 +217,17 @@ export async function transfer(source: Provider, intent: Intent, first: boolean)
     if (wire?.status !== 200) return null;
     const r = m.receipt;
     const read = (name: string) => get(wire.data, name);
+    if (
+      r.rejected &&
+      r.rejected !== r.paid &&
+      read(r.state) === r.rejected &&
+      read(r.requestId) === id &&
+      read(r.sku) === sku &&
+      read(r.price) === cents &&
+      !read(r.id) &&
+      !read(r.delivery)
+    )
+      return { status: 409, data: { code: 'NOT_ACCEPTED', requestId: id } };
     if (read(r.state) !== r.paid) return null;
     return {
       status: 200,

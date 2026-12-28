@@ -84,6 +84,9 @@ services:
     environment:
       <<: *env
       STATEMENT_FEEDS: ${STATEMENT_FEEDS:-[]}
+      UPSTREAM_SOURCES: ${UPSTREAM_SOURCES:-[]}
+      STORE_CARD_KEYS: ${STORE_CARD_KEYS:-}
+      STORE_CARD_KEYS_FILE: ${STORE_CARD_KEYS_FILE:-}
       STORE_HOOKS: ${STORE_HOOKS:-[]}
     command: ["node", "apps/jobs/main.ts"]
 volumes:

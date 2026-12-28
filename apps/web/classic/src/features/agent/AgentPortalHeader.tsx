@@ -13,8 +13,7 @@ import type { AgentInfo, AgentTierInfo, Announcement } from '../../types';
 interface AgentPortalHeaderProps {
   agent: AgentInfo;
   currentTier: AgentTierInfo | null;
-  storefrontPublicUrl: string;
-  storefrontPreviewUrl?: string;
+  storefrontPublicUrl?: string;
   upstreamNotices: Announcement[];
   upstreamPopup: {
     enabled: boolean;
@@ -32,7 +31,6 @@ export function AgentPortalHeader({
   agent,
   currentTier,
   storefrontPublicUrl,
-  storefrontPreviewUrl,
   upstreamNotices,
   upstreamPopup,
   onOpenUpstreamPopup,
@@ -99,7 +97,7 @@ export function AgentPortalHeader({
   return (
     <>
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span
               className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
@@ -113,58 +111,62 @@ export function AgentPortalHeader({
                   })
                 : ag.headerCertifiedBadge}
             </span>
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(storefrontPublicUrl);
-                  if (!mountedRef.current) return;
-                  setCopiedUrl(true);
-                  if (copyTimerRef.current !== null) {
-                    window.clearTimeout(copyTimerRef.current);
+            {storefrontPublicUrl && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(storefrontPublicUrl);
+                    if (!mountedRef.current) return;
+                    setCopiedUrl(true);
+                    if (copyTimerRef.current !== null) {
+                      window.clearTimeout(copyTimerRef.current);
+                    }
+                    copyTimerRef.current = window.setTimeout(() => {
+                      if (mountedRef.current) setCopiedUrl(false);
+                    }, 1800);
+                  } catch {
+                    // 忽略剪贴板权限拒绝异常
                   }
-                  copyTimerRef.current = window.setTimeout(() => {
-                    if (mountedRef.current) setCopiedUrl(false);
-                  }, 1800);
-                } catch {
-                  // 忽略剪贴板权限拒绝异常
-                }
-              }}
-              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-mono-num cursor-pointer"
-              style={{
-                borderColor: 'var(--border-color)',
-                backgroundColor: 'var(--bg-surface)',
-                color: 'var(--ink-secondary)',
-              }}
-              title={ag.headerCopyUrlTitle}
-            >
-              {copiedUrl ? (
-                <Check className="w-3 h-3" style={{ color: 'var(--success)' }} />
-              ) : (
-                <Copy className="w-3 h-3" />
-              )}
-              <span className="max-w-[240px] truncate">
-                {copiedUrl ? ag.headerUrlCopied : storefrontPublicUrl.replace(/^https?:\/\//, '')}
-              </span>
-            </button>
+                }}
+                className="inline-flex max-w-full min-w-0 items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-mono-num cursor-pointer"
+                style={{
+                  borderColor: 'var(--border-color)',
+                  backgroundColor: 'var(--bg-surface)',
+                  color: 'var(--ink-secondary)',
+                }}
+                title={ag.headerCopyUrlTitle}
+              >
+                {copiedUrl ? (
+                  <Check className="w-3 h-3" style={{ color: 'var(--success)' }} />
+                ) : (
+                  <Copy className="w-3 h-3" />
+                )}
+                <span className="max-w-[240px] truncate">
+                  {copiedUrl ? ag.headerUrlCopied : storefrontPublicUrl.replace(/^https?:\/\//, '')}
+                </span>
+              </button>
+            )}
           </div>
-          <h1 className="font-editorial text-2xl sm:text-3xl font-semibold mt-1.5">
+          <h1 className="font-editorial text-2xl sm:text-3xl font-semibold mt-1.5 break-words">
             {fmt(ag.headerTitleSuffix, { brand: agent.brand_name })}
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <a
-            href={storefrontPreviewUrl || storefrontPublicUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium no-underline whitespace-nowrap"
-            style={{ backgroundColor: 'var(--accent)', color: '#FAF9F5' }}
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            {ag.headerVisitStoreBtn}
-          </a>
-        </div>
+        {storefrontPublicUrl && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <a
+              href={storefrontPublicUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium no-underline whitespace-nowrap"
+              style={{ backgroundColor: 'var(--accent)', color: '#FAF9F5' }}
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              {ag.headerVisitStoreBtn}
+            </a>
+          </div>
+        )}
       </div>
 
       {(upstreamNotices.length > 0 || (upstreamPopup?.enabled && upstreamPopup.title)) && (

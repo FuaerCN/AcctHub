@@ -5,6 +5,7 @@ import { expect, it } from 'vitest';
 import { platformDatabase, tenantDatabase, withTenant } from '../database/scope.ts';
 import { saveProduct } from './editor.ts';
 import { guestAllowed, guestPolicy, setGuestPolicy } from './guest-policy.ts';
+import { decideListing } from './listings.ts';
 
 it('游客默认值可被单品覆盖，祖先禁令适用于全部分店，陈旧配置不能覆盖最新设置', async () => {
   const url = process.env.ACCT_TEST_URL;
@@ -46,6 +47,14 @@ it('游客默认值可被单品覆盖，祖先禁令适用于全部分店，陈�
       warranty: 0,
     };
     const { sku } = await withTenant(shop, () => saveProduct(scoped, actor(shop), product));
+    const [listing] = await owner`select listing_revision from offers where tenant=${shop} and sku=${sku}`;
+    await decideListing(platform, actor(child), {
+      branch: shop,
+      sku,
+      version: listing.listing_revision,
+      approve: true,
+      note: '',
+    });
     const defaultOff = { version: 0, enabled: false, allowBranches: true };
     expect(await guestAllowed(platform, shop, sku)).toBe(true);
     expect(await guestAllowed(platform, root, sku)).toBe(false);

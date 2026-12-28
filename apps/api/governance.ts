@@ -3,6 +3,7 @@ import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { merchants } from '../../packages/alipay/gateway.ts';
+import { assignPlan, feeInput, feeSettings, planInput, saveFee } from '../../packages/branches/fees.ts';
 import {
   bind,
   changeDomain,
@@ -60,15 +61,38 @@ const ids: Record<string, string> = {
   usdt: 'usdt_trc20',
 };
 export function installGovernance(app: App, platform: Db, db: Db, lookup = resolveTxt) {
+  app.get('/api/branches/fees', async (c) => {
+    const a = c.get('actor');
+    if (a.role !== 'admin' || a.duty) return c.json({ code: 'FORBIDDEN' }, 403);
+    return c.json(await feeSettings(db, platform, a.tenant));
+  });
+  app.post('/api/branches/fees', async (c) => {
+    const a = c.get('actor');
+    if (a.role !== 'admin' || a.duty) return c.json({ code: 'FORBIDDEN' }, 403);
+    const v = feeInput.safeParse(await c.req.json().catch(() => null));
+    if (!v.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await saveFee(db, platform, a, v.data));
+  });
+  app.post('/api/branches/plan', async (c) => {
+    const a = c.get('actor');
+    if (a.role !== 'admin' || a.duty) return c.json({ code: 'FORBIDDEN' }, 403);
+    const v = planInput.safeParse(await c.req.json().catch(() => null));
+    if (!v.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await assignPlan(db, a, v.data));
+  });
   app.post('/api/branches/escalate', async (c) => {
     const a = c.get('actor');
     if (a.role !== 'agent') return c.json({ code: 'FORBIDDEN' }, 403);
     const input = z
-      .strictObject({ id: z.int().positive(), note: z.string().trim().max(1500).default('') })
+      .strictObject({
+        slug: domainInput.shape.slug,
+        id: z.int().positive(),
+        note: z.string().trim().max(1500).default(''),
+      })
       .safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ code: 'INVALID' }, 400);
     try {
-      return c.json(await escalate(platform, a, input.data.id, input.data.note));
+      return c.json(await escalate(platform, a, input.data.slug, input.data.id, input.data.note));
     } catch (e) {
       if (e instanceof SupportError)
         return c.json({ code: e.message }, e.message === 'NOT_FOUND' ? 404 : 409);
@@ -81,7 +105,7 @@ export function installGovernance(app: App, platform: Db, db: Db, lookup = resol
   });
   app.post('/api/branches/policy', async (c) => {
     const a = c.get('actor');
-    if (a.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    if (a.role !== 'admin' || a.duty) return c.json({ code: 'FORBIDDEN' }, 403);
     const v = policyPatch.safeParse(await c.req.json().catch(() => null));
     if (!v.success) return c.json({ code: 'INVALID' }, 400);
     return c.json(await writePolicy(db, a, v.data));
@@ -89,7 +113,9 @@ export function installGovernance(app: App, platform: Db, db: Db, lookup = resol
   app.get('/api/branches/domains', async (c) => {
     const a = c.get('actor');
     if (a.role !== 'agent' && a.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
-    return c.json(await domains(db, a));
+    const slug = domainInput.shape.slug.optional().safeParse(c.req.query('slug'));
+    if (!slug.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await domains(db, a, slug.data));
   });
   app.post('/api/branches/domains', async (c) => {
     const a = c.get('actor');
@@ -129,7 +155,7 @@ export function installGovernance(app: App, platform: Db, db: Db, lookup = resol
   });
   app.get('/api/branches/plugins', async (c) => {
     const a = c.get('actor');
-    if (a.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    if (a.role !== 'admin' || a.duty) return c.json({ code: 'FORBIDDEN' }, 403);
     if (!(await permissions(platform, a.tenant)).payments) return c.json({ plugins: [] });
     const setup = installed(a.tenant);
     const rows = await paymentState(db, a.tenant);

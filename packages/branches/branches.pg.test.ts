@@ -127,8 +127,8 @@ it('域名持有证明和审核缺一不可，撤销后停止映射，开关只�
   expect((await admin('branches/policy', policy)).status).toBe(200);
   expect((await admin('branches/policy', policy)).status).toBe(409);
   expect((await agent('branches/policy', policy)).status).toBe(403);
-  expect((await agent('branches/domains', { hostname: 'example.test' })).status).toBe(409);
-  const registration = await agent('branches/domains', { hostname });
+  expect((await agent('branches/domains', { slug: branch.slug, hostname: 'example.test' })).status).toBe(409);
+  const registration = await agent('branches/domains', { slug: branch.slug, hostname });
   expect(registration.status).toBe(200);
   const { domain } = (await registration.json()) as { domain: { id: number; verification_token: string } };
   const path = `branches/domains/${domain.id}`;
@@ -185,8 +185,8 @@ it('域名持有证明和审核缺一不可，撤销后停止映射，开关只�
   expect((await agent(path, { action: 'remove' })).status).toBe(200);
   const ticket = await child('support/tickets', { subject: '咨询', topic: 'other', body: '仅供分店查看' });
   const { id } = (await ticket.json()) as { id: number };
-  expect((await agent('branches/escalate', { id, note: '请协助' })).status).toBe(200);
-  expect((await agent('branches/escalate', { id })).status).toBe(200);
+  expect((await agent('branches/escalate', { slug: branch.slug, id, note: '请协助' })).status).toBe(200);
+  expect((await agent('branches/escalate', { slug: branch.slug, id })).status).toBe(200);
   expect(await (await child(`support/tickets/${id}`)).json()).toMatchObject({ escalated: true });
   expect(await (await admin('support/tickets?view=inbox')).json()).toMatchObject({ total: 1 });
 });
@@ -221,4 +221,52 @@ it('上级仅能管理直属代理，不能解除管理员冻结，同一冻结�
   expect(await (await agent('branches/summary')).json()).toMatchObject({
     children: [{ buyer, suspended: false }],
   });
+});
+
+it('管理员提额后只允许一个并发开店成功，域名、登录与工单按店铺隔离，降额不删除店铺', async () => {
+  vi.stubEnv('STORE_ORIGIN', 'https://example.test');
+  const { agent, admin, email, token } = await setup();
+  await admin('agents', { email });
+  const actor = await session(db, token);
+  if (!actor) throw new Error('代理未登入');
+  const create = () => ({ slug: randomUUID(), password: randomUUID(), confirmed: true });
+  const first = create(),
+    next = [create(), create()];
+  expect((await agent('branches', first)).status).toBe(200);
+  const policy = { buyer: actor.buyer, shop_limit: 2 };
+  expect((await agent('branches/controls', policy)).status).toBe(403);
+  expect((await admin('branches/controls', policy)).status).toBe(200);
+  const results = await Promise.all(next.map((input) => agent('branches', input)));
+  expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+  const second = next[results.findIndex((r) => r.status === 200)];
+  const list = (await (await agent('branches')).json()) as {
+    shopLimit: number;
+    items: { branch: string; slug: string }[];
+  };
+  expect(list.shopLimit).toBe(2);
+  expect(new Set(list.items.map((i) => i.branch)).size).toBe(2);
+  expect((await api('')('auth/login', { email, slug: first.slug, password: second.password })).status).toBe(
+    401
+  );
+  expect((await agent('branches/domains', { hostname: 'other.example.test' })).status).toBe(400);
+  for (const { slug } of [first, second]) {
+    const hostname = `${slug}.example.test`;
+    const response = await agent('branches/domains', { slug, hostname });
+    expect(await response.json()).toMatchObject({ domain: { agent_slug: slug, is_primary: true } });
+    expect(await (await agent(`branches/domains?slug=${slug}`)).json()).toMatchObject({
+      items: [{ hostname }],
+      quota: { used_custom_domains: 1 },
+    });
+  }
+  const { token: childToken } = (await (
+    await api('')('auth/login', { email, slug: second.slug, password: second.password })
+  ).json()) as { token: string };
+  const { id } = (await (
+    await api(childToken)('support/tickets', { subject: '咨询', topic: 'other', body: '仅第二家店可处理' })
+  ).json()) as { id: number };
+  expect((await agent('branches/escalate', { slug: first.slug, id })).status).toBe(404);
+  expect((await admin('branches/controls', { ...policy, shop_limit: 0 })).status).toBe(200);
+  expect((await agent('branches', create())).status).toBe(409);
+  expect((await agent('branches/escalate', { slug: second.slug, id })).status).toBe(200);
+  expect(await (await agent('branches')).json()).toMatchObject({ shopLimit: 0, items: list.items });
 });

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { api } from '../../../shop';
 import { content } from './articles';
-import { branchSession, cents, currentBranch, ok, post } from './branch';
+import { branchId, branchSession, cents, currentBranch, ok, post } from './branch';
 import { session } from './orders.api';
 import { key, yuan } from './platform';
 import type { AgentCouponItem, AgentHelpItem } from './tenant-agent.api';
@@ -287,6 +287,6 @@ export function consign(sku: string, source: string, price: string, units: numbe
     ok,
     session(),
     '/branches/consignments',
-    post({ sku, source, cents: cents(Number(price)), units })
+    post({ branch: branchId(), sku, source, cents: cents(Number(price)), units })
   );
 }

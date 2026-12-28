@@ -1,9 +1,11 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
 import { post } from '../ledger/index.ts';
 import { addCards, assertCardKeys } from '../store/cards.ts';
 import { type Actor, Conflict } from '../store/index.ts';
+import { authorized } from './access.ts';
 import { BudgetExceeded, budget, lockBudget } from './budget.ts';
 import { apply, plan, type Target } from './rescues.ts';
 
@@ -118,6 +120,7 @@ type Input = {
   bindingVersion?: number;
 };
 type Intent = Input & {
+  binding_key: string | null;
   protocol: Provider['protocol'];
   mapping: string | null;
   routed: boolean;
@@ -149,7 +152,7 @@ function config(tenant: string, id: string, origin?: string) {
 }
 
 async function findIntent(db: Db, tenant: string, id: string, lock = false): Promise<Intent | undefined> {
-  const [row] = await db.execute<Intent>(sql`SELECT ${columns},remote_id FROM upstream_orders
+  const [row] = await db.execute<Intent>(sql`SELECT ${columns},remote_id,binding_key FROM upstream_orders
  WHERE tenant=${tenant} AND request_id=${id} ${lock ? sql`FOR UPDATE` : sql``}`);
   return row;
 }
@@ -160,8 +163,32 @@ async function get(db: Db, tenant: string, id: string, lock = false) {
   return row;
 }
 
-// 仅首次意图创建者可发起采购。重复提交或响应中断只查询原始请求号。
-// 只在外部下单前选源。发单后仅按原号核查，绝不转移至其他来源。
+// 同一规则中的来源由店主确认为可替换的等价规格。绑定本地交付权益、协议和排序，不保存访问密钥。
+async function binding(db: Db, tenant: string, sku: string, state: Awaited<ReturnType<typeof routeState>>) {
+  const rule = state.rules.find((r) => r.sku === sku);
+  if (!rule) return null;
+  const [local] = await db.execute(sql`select kind,variant,warranty_days,service_days,cost::text from offers
+ where tenant=${tenant} and sku=${sku} and archived_at is null and kind='card'`);
+  if (!local) return null;
+  const providers = sources(tenant);
+  const choices = rule.choices.map((c) => {
+    const source = providers.find((p) => p.id === c.source);
+    return [
+      c.source,
+      c.remoteSku,
+      c.priority,
+      c.enabled,
+      source?.origin,
+      source?.protocol,
+      source && fingerprint(source),
+    ];
+  });
+  return createHash('sha256')
+    .update(JSON.stringify([sku, local, rule.version, choices]))
+    .digest('hex');
+}
+
+// 重复提交或响应中断只查询原始请求号。明确拒绝后由店主另行确认切换。
 export async function sourceOne(db: Db, actor: Actor, cmd: Pick<Input, 'sku' | 'requestId' | 'cents'>) {
   const { tenant } = actor;
   // 同一快照判断重放与预算，不能因已提交的原单占满预算而阻断核对。
@@ -179,6 +206,7 @@ export async function sourceOne(db: Db, actor: Actor, cmd: Pick<Input, 'sku' | '
     return sync(db, tenant, row, false);
   }
   if (prior) return replay(prior);
+  if (!(await authorized(db, tenant))) throw new Conflict('FORBIDDEN');
   const choices = (await routeState(db, tenant)).active.find((r) => r.sku === cmd.sku)?.choices;
   if (!choices) throw new Conflict('NOT_FOUND');
   const candidates = await Promise.all(
@@ -205,11 +233,28 @@ export async function sourceOne(db: Db, actor: Actor, cmd: Pick<Input, 'sku' | '
   return purchase(db, actor, { ...cmd, ...selected }, true);
 }
 
-export async function purchase(db: Db, actor: Actor, input: Input, routed = false, target?: Target) {
+export async function purchase(
+  db: Db,
+  actor: Actor,
+  input: Input,
+  routed = false,
+  target?: Target,
+  previous?: Intent
+) {
   const { tenant, buyer } = actor;
   // 重放优先读取原单，避免再次触发交易开关、额度和商品校验。网络调用在事务外执行。
   const { intent, first } = await db.transaction(async (tx) => {
     await lockBudget(tx, tenant);
+    if (previous) {
+      const [next] = await tx.execute<{ id: string }>(
+        sql`select request_id as id from upstream_orders where tenant=${tenant} and fallback_of=${previous.requestId}`
+      );
+      if (next) return { intent: await get(tx, tenant, next.id), first: false };
+      const [newer] =
+        await tx.execute(sql`select 1 from upstream_orders u join upstream_orders p on u.tenant=p.tenant and u.sku=p.sku
+       where p.tenant=${tenant} and p.request_id=${previous.requestId} and u.created_at>p.created_at`);
+      if (newer) throw new Conflict('STALE');
+    }
     const prior = await findIntent(tx, tenant, input.requestId);
     if (prior) {
       if (
@@ -224,6 +269,7 @@ export async function purchase(db: Db, actor: Actor, input: Input, routed = fals
         throw new Conflict('REQUEST_CHANGED');
       return { intent: prior, first: false };
     }
+    if (!(await authorized(tx, tenant))) throw new Conflict('FORBIDDEN');
     const source = config(tenant, input.source);
     const remoteSku = remoteProduct(source.protocol, input.remoteSku);
     const state = await routeState(tx, tenant);
@@ -244,12 +290,20 @@ export async function purchase(db: Db, actor: Actor, input: Input, routed = fals
     )
       throw new Conflict('STALE');
     if (!permitted(source, remoteSku, input.cents)) throw new Conflict('UNAVAILABLE');
+    const key = state.active
+      .find((r) => r.sku === input.sku)
+      ?.choices.some(
+        (c) => c.source === input.source && remoteProduct(source.protocol, c.remoteSku) === remoteSku
+      )
+      ? await binding(tx, tenant, input.sku, state)
+      : null;
+    if (previous && (!key || previous.binding_key !== key)) throw new Conflict('STALE');
     await assertCardKeys(tx, tenant);
     const [inserted] = await tx.execute<Intent>(sql`
- INSERT INTO upstream_orders (tenant,request_id,actor,source,origin,remote_sku,sku,cents,routed,protocol,mapping)
- SELECT tenant,${input.requestId},${buyer},${source.id},${source.origin},${remoteSku},sku,cost,${routed},${source.protocol},${fingerprint(source)}
- FROM offers WHERE tenant=${tenant} AND sku=${input.sku} AND kind='card' AND cost=${input.cents}
- ON CONFLICT DO NOTHING RETURNING ${columns},remote_id`);
+ INSERT INTO upstream_orders (tenant,request_id,actor,source,origin,remote_sku,sku,cents,routed,protocol,mapping,binding_key,fallback_of)
+ SELECT tenant,${input.requestId},${buyer},${source.id},${source.origin},${remoteSku},sku,cost,${routed},${source.protocol},${fingerprint(source)},${key},${previous?.requestId ?? null}
+ FROM offers WHERE tenant=${tenant} AND sku=${input.sku} AND kind='card' AND archived_at is null AND cost=${input.cents}
+ ON CONFLICT DO NOTHING RETURNING ${columns},remote_id,binding_key`);
     if (!inserted) throw new Conflict('CONFLICT');
     if (target) await plan(tx, actor, input.requestId, input.sku, target);
     const current = await budget(tx, tenant);
@@ -261,6 +315,89 @@ export async function purchase(db: Db, actor: Actor, input: Input, routed = fals
 
 export async function recover(db: Db, tenant: string, id: string) {
   return sync(db, tenant, await get(db, tenant, id), false);
+}
+
+export async function alternatives(db: Db, tenant: string) {
+  return db.execute(sql`select u.request_id as id,u.source,u.cents::text,o.title
+ from upstream_orders u join offers o on o.tenant=u.tenant and o.sku=u.sku
+ where u.tenant=${tenant} and u.state='rejected' and u.binding_key is not null
+ and not exists(select from upstream_orders n where n.tenant=u.tenant and n.fallback_of=u.request_id)
+ and not exists(select from upstream_orders n where n.tenant=u.tenant and n.sku=u.sku and n.created_at>u.created_at)
+ order by u.created_at desc limit 30`);
+}
+
+// 只切换到同一份绑定内的后续供应商，保留原单和售后关联，不再触碰上一次扣款。
+export async function fallback(db: Db, a: Actor, id: string) {
+  const { tenant } = a;
+  if (a.role !== 'admin' || a.duty) throw new Conflict('FORBIDDEN');
+  const prior = await get(db, tenant, id);
+  const [existing] = await db.execute<{ id: string }>(
+    sql`select request_id as id from upstream_orders where tenant=${tenant} and fallback_of=${id}`
+  );
+  if (existing) return recover(db, tenant, existing.id);
+  if (prior.state !== 'rejected' || !prior.binding_key) throw new Conflict('CONFLICT');
+  if (!(await authorized(db, tenant))) throw new Conflict('FORBIDDEN');
+  const state = await routeState(db, tenant);
+  const { sku, cents } = prior;
+  if ((await binding(db, tenant, sku, state)) !== prior.binding_key) throw new Conflict('STALE');
+  const choices =
+    state.rules
+      .find((r) => r.sku === sku)
+      ?.choices.slice()
+      .sort((x, y) => x.priority - y.priority) ?? [];
+  const index = choices.findIndex(
+    (c) => c.source === prior.source && remoteProduct(prior.protocol, c.remoteSku) === prior.remoteSku
+  );
+  if (index < 0) throw new Conflict('STALE');
+  const [rescue] = await db.execute<{
+    order: string;
+    revision: number;
+    ticket: number | null;
+    note: string;
+  }>(sql`
+   select order_id as "order",revision,ticket,note from upstream_rescues where tenant=${tenant} and request_id=${id}`);
+  const target = rescue ? { ...rescue, ticket: rescue.ticket ?? undefined } : undefined;
+  const seen = new Set(choices.slice(0, index + 1).map((c) => c.source));
+  for (const item of choices.slice(index + 1)) {
+    if (
+      seen.has(item.source) ||
+      !state.active
+        .find((r) => r.sku === sku)
+        ?.choices.some((c) => c.source === item.source && c.remoteSku === item.remoteSku)
+    )
+      continue;
+    const source = config(tenant, item.source);
+    const remoteSku = remoteProduct(source.protocol, item.remoteSku);
+    if (
+      (source.origin === prior.origin && remoteSku === prior.remoteSku) ||
+      !permitted(source, remoteSku, cents)
+    )
+      continue;
+    const list = await products(source);
+    if (!list?.some((p) => p.sku === remoteSku && p.price === cents && p.available > 0)) continue;
+    const amount = await funds(source);
+    if (!amount || BigInt(amount) < BigInt(cents)) continue;
+    return purchase(
+      db,
+      a,
+      { source: item.source, remoteSku, sku, cents, requestId: randomUUID() },
+      true,
+      target,
+      prior
+    );
+  }
+  throw new Conflict('SOLD_OUT');
+}
+
+// 短事务领取一个原号查单任务。进程退出时租约自然到期，未受理也不在后台自行发单。
+export async function recoverDue(db: Db) {
+  const [due] = await db.execute<{ tenant: string; id: string }>(sql`with due as (
+   select tenant,request_id from upstream_orders where state='unknown' and check_at<=statement_timestamp()
+   order by check_at,tenant,request_id limit 1 for update skip locked
+ ) update upstream_orders u set checks=u.checks+1,
+ check_at=clock_timestamp()+make_interval(secs=>least(900,60*(1+least(u.checks,14))))
+ from due where u.tenant=due.tenant and u.request_id=due.request_id returning u.tenant,u.request_id as id`);
+  if (due) return recover(db, due.tenant, due.id);
 }
 const receipt = z.object({
   requestId: z.uuid(),
@@ -298,12 +435,16 @@ async function sync(db: Db, tenant: string, intent: Intent, first: boolean) {
       return { requestId, state };
     };
     if (
-      first &&
       row.state === 'unknown' &&
-      result &&
-      failure.success &&
-      result.status ===
-        (failure.data.code === 'INVALID' ? 400 : failure.data.code === 'UNAUTHORIZED' ? 401 : 409)
+      ((first &&
+        result &&
+        failure.success &&
+        result.status ===
+          (failure.data.code === 'INVALID' ? 400 : failure.data.code === 'UNAUTHORIZED' ? 401 : 409)) ||
+        (result?.status === 409 &&
+          z
+            .strictObject({ code: z.literal('NOT_ACCEPTED'), requestId: z.literal(remoteRequest) })
+            .safeParse(result.data).success))
     )
       return update('rejected');
     if (result?.status !== 200) return { requestId, state: row.state };

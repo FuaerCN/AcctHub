@@ -14,6 +14,7 @@ import type {
 import { fmt } from '../../i18n';
 import { useAdminUpstreamI18n } from '../../i18n/namespaces/admin-upstream';
 import { usePollUpstreamOrderMutation } from '../../queries/upstream.queries';
+import { UpstreamAccess } from './UpstreamAccess';
 import { UpstreamExceptionQueue } from './UpstreamExceptionQueue';
 
 interface UpstreamLedgerTabProps {
@@ -107,6 +108,7 @@ export function UpstreamLedgerTab({
           </button>
         </form>
       )}
+      <UpstreamAccess onRefresh={onRefresh} showToast={showToast} />
       {exceptionOrders.length ? (
         <UpstreamExceptionQueue
           exceptionOrders={exceptionOrders}

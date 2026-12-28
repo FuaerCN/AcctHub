@@ -96,6 +96,7 @@ export const adminApi = {
       commission_rate?: number;
       markup_percent?: number;
       tier_id?: number;
+      shop_limit?: number;
       allow_private_products_override?: number | null;
       allow_own_payment_override?: number | null;
     }

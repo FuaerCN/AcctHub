@@ -4,6 +4,7 @@
 
 import type { AccountAffiliateQuery } from '../../shared/contracts/account.contract';
 import type { StorefrontCheckoutPreviewInput } from '../../shared/contracts/storefront.contract';
+import { currentBranch } from '../api/branch-session';
 
 export const queryKeys = {
   // 前台公共域与认证
@@ -38,25 +39,26 @@ export const queryKeys = {
   // 代理分站工作台
   agentTiers: () => ['agent', 'tiers'] as const,
   agentMe: () => ['agent', 'me'] as const,
-  agentPricing: () => ['agent', 'pricing'] as const,
-  agentNotices: (userId?: number) => ['agent', 'notices', userId ?? 'anon'] as const,
-  agentTickets: () => ['agent', 'tickets'] as const,
-  agentTicket: (id: number) => ['agent', 'ticket', id] as const,
-  agentMailConfig: () => ['agent', 'mail-config'] as const,
-  agentAffiliateConfig: () => ['agent', 'affiliate-config'] as const,
+  agentPricing: () => ['agent', 'pricing', currentBranch()?.id] as const,
+  agentNotices: (userId?: number) => ['agent', 'notices', userId ?? 'anon', currentBranch()?.id] as const,
+  agentTickets: () => ['agent', 'tickets', currentBranch()?.id] as const,
+  agentTicket: (id: number) => ['agent', 'ticket', id, currentBranch()?.id] as const,
+  agentMailConfig: () => ['agent', 'mail-config', currentBranch()?.id] as const,
+  agentAffiliateConfig: () => ['agent', 'affiliate-config', currentBranch()?.id] as const,
   agentWithdrawals: () => ['agent', 'withdrawals'] as const,
-  agentPrivateProducts: () => ['agent', 'private-products'] as const,
-  agentPrivateCards: (productId: number) => ['agent', 'private-cards', productId] as const,
+  agentPrivateProducts: () => ['agent', 'private-products', currentBranch()?.id] as const,
+  agentPrivateCards: (productId: number) =>
+    ['agent', 'private-cards', productId, currentBranch()?.id] as const,
   agentStoreOrders: (params?: { q?: string; status?: string; page?: number; limit?: number }) =>
-    ['agent', 'store-orders', params ?? {}] as const,
+    ['agent', 'store-orders', params ?? {}, currentBranch()?.id] as const,
   agentStoreMembers: (params?: { q?: string; page?: number; limit?: number }) =>
-    ['agent', 'store-members', params ?? {}] as const,
-  agentDomains: () => ['agent', 'domains'] as const,
-  agentSiteSettings: () => ['agent', 'site-settings'] as const,
-  agentCoupons: () => ['agent', 'coupons'] as const,
-  agentHelp: () => ['agent', 'help'] as const,
-  agentPaymentPlugins: () => ['agent', 'payment-plugins'] as const,
-  agentMyStoreEntry: () => ['agent', 'my-store-entry'] as const,
+    ['agent', 'store-members', params ?? {}, currentBranch()?.id] as const,
+  agentDomains: () => ['agent', 'domains', currentBranch()?.id] as const,
+  agentSiteSettings: () => ['agent', 'site-settings', currentBranch()?.id] as const,
+  agentCoupons: () => ['agent', 'coupons', currentBranch()?.id] as const,
+  agentHelp: () => ['agent', 'help', currentBranch()?.id] as const,
+  agentPaymentPlugins: () => ['agent', 'payment-plugins', currentBranch()?.id] as const,
+  agentMyStoreEntry: () => ['agent', 'my-store-entry', currentBranch()?.id] as const,
 
   // 运营总控后台
   adminOverview: (scope: string) => ['admin', 'overview', scope] as const,

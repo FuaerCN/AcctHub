@@ -8,9 +8,9 @@ const STORAGE_PREFIX = 'accthub.agent.ticket_seen.';
 
 export type TicketSeenMap = Record<string, number>;
 
-export function readAgentTicketSeenMap(agentId: number): TicketSeenMap {
+export function readAgentTicketSeenMap(branch: string): TicketSeenMap {
   try {
-    const raw = localStorage.getItem(`${STORAGE_PREFIX}${agentId}`);
+    const raw = localStorage.getItem(`${STORAGE_PREFIX}${branch}`);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     return parsed && typeof parsed === 'object' ? (parsed as TicketSeenMap) : {};
@@ -19,13 +19,13 @@ export function readAgentTicketSeenMap(agentId: number): TicketSeenMap {
   }
 }
 
-export function markAgentTicketSeen(agentId: number, ticketId: number, lastMessageId: number): TicketSeenMap {
-  const current = readAgentTicketSeenMap(agentId);
+export function markAgentTicketSeen(branch: string, ticketId: number, lastMessageId: number): TicketSeenMap {
+  const current = readAgentTicketSeenMap(branch);
   const key = String(ticketId);
   const nextVal = Math.max(Number(current[key] || 0), Number(lastMessageId || 0));
   const next = { ...current, [key]: nextVal };
   try {
-    localStorage.setItem(`${STORAGE_PREFIX}${agentId}`, JSON.stringify(next));
+    localStorage.setItem(`${STORAGE_PREFIX}${branch}`, JSON.stringify(next));
   } catch {
     // 忽略隐私模式下 localStorage 写入失败
   }

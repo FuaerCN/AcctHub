@@ -208,6 +208,7 @@ export function AdminUpstreamPanel({
               return (
                 <button
                   key={t.id}
+                  data-upstream-tab={t.id}
                   type="button"
                   onMouseEnter={() => prefetchViewChunk(t.id)}
                   onFocus={() => prefetchViewChunk(t.id)}

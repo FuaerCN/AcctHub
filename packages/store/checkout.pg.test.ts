@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { expect, it, vi } from 'vitest';
+import { assignPlan, saveFee } from '../branches/fees.ts';
 import { platformDatabase, tenantDatabase, withTenant } from '../database/scope.ts';
 import { inspect } from '../finance/reconcile.ts';
 import {
@@ -11,6 +12,7 @@ import {
   refundQueue,
   saveRefundPolicy,
 } from '../finance/refund-routing.ts';
+import { reverse } from '../finance/reversals.ts';
 import { balance, post } from '../ledger/index.ts';
 import { confirm, gateways, parseSession } from '../payments/index.ts';
 import { ReturnConflict, start } from '../returns/index.ts';
@@ -409,12 +411,22 @@ it.each(['双击重试交付', '重试交付与退款', '自动供货', '取消�
       await client`update offers set instant=true where tenant=${tenant}`;
 
       const race = mode === '余额竞争';
-      if (race) await client`update offers set available=2 where tenant=${tenant}`;
-      await authorizeSupply(db, owner, { sku, source, cents: '200', units: race ? 2 : 1 });
-      const input = { sku, requestId: randomUUID(), expectedCents: '500', instant: true };
+      if (race) {
+        await client`update offers set available=2,price=9000,cost=7000 where tenant=${tenant}`;
+        await client`update offers set price=7000 where tenant=${parent}`;
+        await client`insert into shop_fee_rules(tenant,actor,fixed,bps,revision,enabled) values(${parent},${agent},200,0,1,true)`;
+      }
+      await authorizeSupply(db, owner, {
+        branch: tenant,
+        sku,
+        source,
+        cents: race ? '7000' : '200',
+        units: race ? 2 : 1,
+      });
+      const input = { sku, requestId: randomUUID(), expectedCents: race ? '9000' : '500', instant: true };
       await expect(openCheckout(db, actor, input)).rejects.toThrow();
       expect(await currentCheckout(db, actor)).toBeNull();
-      await post(db, parent, 'fund', 'cash', `wallet:${agent}`, race ? 200n : 500n);
+      await post(db, parent, 'fund', 'cash', `wallet:${agent}`, race ? 7200n : 500n);
       const target = new URL(process.env.ACCT_TEST_URL ?? '');
       target.username = 'accthub_runtime';
       target.password = process.env.STORE_RUNTIME_PASSWORD ?? '';
@@ -441,6 +453,7 @@ it.each(['双击重试交付', '重试交付与退款', '自动供货', '取消�
             )
           );
           expect(outcomes.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+          expect(await balance(db, parent, `fee_pending:${agent}`)).toBe(200n);
           expect(await balance(db, parent, `wallet:${agent}`)).toBe(0n);
           expect(await client`select available from offers where tenant=${parent}`).toMatchObject([
             { available: 1 },
@@ -451,7 +464,8 @@ it.each(['双击重试交付', '重试交付与退款', '自动供货', '取消�
           await withTenant(tenant, () =>
             cancelCheckout(scoped, { tenant, buyer: held[0].buyer }, held[0].request_id)
           );
-          expect(await balance(db, parent, `wallet:${agent}`)).toBe(200n);
+          expect(await balance(db, parent, `wallet:${agent}`)).toBe(7200n);
+          expect(await balance(db, parent, `fee_pending:${agent}`)).toBe(0n);
           return;
         }
         await withTenant(tenant, () => openCheckout(scoped, actor, input));
@@ -538,3 +552,65 @@ it.each(['双击重试交付', '重试交付与退款', '自动供货', '取消�
     }
   }
 );
+
+it('服务费优先级与实付快照覆盖预留、重复取消、交付和跨期冲正', async () => {
+  const { db, client, tenant, sku, actor, buyer } = await fixture();
+  const parent = randomUUID(),
+    agent = randomUUID(),
+    admin = { tenant: parent, buyer: randomUUID(), role: 'admin' as const };
+  try {
+    await client`insert into tenants(tenant,slug) values(${parent},${parent})`;
+    await client`insert into accounts(tenant,buyer,email,password_hash,role) values(${parent},${agent},'agent@example.test','-','agent'),(${parent},${admin.buyer},'admin@example.test','-','admin')`;
+    await client`insert into branches(parent,agent,branch,administrator) values(${parent},${agent},${tenant},${buyer})`;
+    await client`update offers set price=8500 where tenant=${tenant}`;
+    const wallet = `wallet:${agent}`;
+    await post(db, parent, 'initial', 'cash', wallet, 1000n);
+    await post(db, tenant, 'initial', 'cash', `wallet:${buyer}`, 8500n);
+    const defaults = {
+      branch: null,
+      plan: null,
+      sku: null,
+      bps: 0,
+      fixed: '1',
+      cap: null,
+      enabled: true,
+      revision: 0,
+    };
+    const sale = () => ({ sku, requestId: randomUUID(), expectedCents: '8500' });
+    const verifyFee = async (value: bigint) => {
+      const input = sale();
+      await openCheckout(db, actor, input);
+      expect(await balance(db, parent, wallet)).toBe(1000n - value);
+      await cancelCheckout(db, actor, input.requestId);
+      await cancelCheckout(db, actor, input.requestId);
+      expect(await balance(db, parent, wallet)).toBe(1000n);
+    };
+    await verifyFee(0n);
+    await saveFee(db, db, admin, defaults);
+    await expect(saveFee(db, db, admin, defaults)).rejects.toThrow('STALE');
+    await verifyFee(1n);
+    await assignPlan(db, admin, { branch: tenant, plan: '基础' });
+    await saveFee(db, db, admin, { ...defaults, plan: '基础', fixed: '100', cap: '50' });
+    await verifyFee(50n);
+    await saveFee(db, db, admin, { ...defaults, branch: tenant, fixed: '20', bps: 100 });
+    await verifyFee(105n);
+    const rule = { ...defaults, branch: tenant, sku, bps: 300, fixed: '0' };
+    await saveFee(db, db, admin, rule);
+    const input = sale();
+    await openCheckout(db, actor, input);
+    expect(await balance(db, parent, wallet)).toBe(745n);
+    await saveFee(db, db, admin, { ...rule, revision: 1, bps: 500 });
+    const order = await buy(db, actor, input);
+    expect(await balance(db, parent, `fee_pending:${agent}`)).toBe(255n);
+    await finish(db, actor, order.id, 'claimed');
+    expect(await balance(db, parent, 'fee_income')).toBe(255n);
+    const issuer = randomUUID();
+    await client`insert into accounts(tenant,buyer,email,password_hash,role) values(${tenant},${issuer},'owner@example.test','-','admin')`;
+    await reverse(db, { tenant, buyer: issuer }, order.id, '退款');
+    expect(await balance(db, parent, wallet)).toBe(1000n);
+    expect(await balance(db, parent, 'fee_income')).toBe(0n);
+    expect(await inspect(db, parent)).toMatchObject({ count: 0 });
+  } finally {
+    await client.end();
+  }
+});

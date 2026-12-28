@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { api } from '../../../shop';
 import { globalSaasPolicyDtoSchema, tenantDomainDtoSchema } from '../../shared/contracts/tenant.contract';
 import type { TenantDomainItem } from '../types';
-import { ok, post } from './branch';
+import { branchSlug, ok, post } from './branch';
 import { getAuthRevision, subscribeAuthChanges } from './http';
 import { session } from './orders.api';
 import { key, skuFor } from './platform';
@@ -66,10 +66,14 @@ const domainList = z.object({
     cf_saas_enabled: z.boolean(),
   }),
 });
-export function domains(): Promise<
-  Omit<z.infer<typeof domainList>, 'items'> & { items: TenantDomainItem[] }
-> {
-  return api(domainList, session(), '/branches/domains');
+export function domains(
+  slug?: string
+): Promise<Omit<z.infer<typeof domainList>, 'items'> & { items: TenantDomainItem[] }> {
+  return api(
+    domainList,
+    session(),
+    slug ? `/branches/domains?slug=${encodeURIComponent(slug)}` : '/branches/domains'
+  );
 }
 export function bindDomain(payload: {
   hostname: string;
@@ -79,7 +83,7 @@ export function bindDomain(payload: {
     z.object({ ok: z.literal(true), domain, message: z.string() }),
     session(),
     '/branches/domains',
-    post(payload)
+    post({ ...payload, slug: branchSlug() })
   );
 }
 export function changeDomain(

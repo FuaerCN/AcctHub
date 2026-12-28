@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
 import { operate } from '../finance/members.ts';
+import { credentials } from '../identity/index.ts';
 import { hosts } from '../sites/index.ts';
 import { type Actor, Conflict } from '../store/index.ts';
 
@@ -58,21 +59,25 @@ export async function writePolicy(db: Db, a: Actor, input: z.infer<typeof policy
   if (!rows.length) throw new Conflict('STALE');
   return { ...policy, revision: revision + 1, ok: true };
 }
-export const domainInput = z.strictObject({ hostname, is_primary: z.boolean().default(true) });
+export const domainInput = z.strictObject({
+  slug: credentials.shape.slug,
+  hostname,
+  is_primary: z.boolean().default(true),
+});
 export const operation = z.strictObject({
   action: z.enum(['verify', 'primary', 'remove', 'approve', 'revoke', 'sync', 'set_expiry']),
   expires_at: z.iso.datetime({ offset: true }).nullable().optional(),
   note: z.string().trim().max(300).optional(),
 });
 const active = sql`d.verified and d.approved_at is not null and not d.revoked and (d.expires_at is null or d.expires_at>now())`;
-const selectDomains = sql`select d.id,d.agent,t.slug as agent_slug,t.brand as agent_brand,d.hostname,d.token as verification_token,d.primary_host as is_primary,
+const selectDomains = sql`select d.id,d.branch,d.agent,t.slug as agent_slug,t.brand as agent_brand,d.hostname,d.token as verification_token,d.primary_host as is_primary,
  case when d.revoked then 'revoked' when d.expires_at<=now() then 'expired' when not d.verified then 'pending_dns' when d.approved_at is null then 'pending_review' else 'active' end as status,
  d.approved_at as authorized_at,d.expires_at,d.note as error_message,d.created_at,d.updated_at
- from branch_domains d join branches b on (b.parent,b.agent)=(d.tenant,d.agent) join tenants t on t.tenant=b.branch`;
-export async function domains(db: Db, a: Actor) {
+ from branch_domains d join branches b on b.branch=d.branch join branch_directory t on t.tenant=b.branch`;
+export async function domains(db: Db, a: Actor, slug?: string) {
   const policy = await readPolicy(db, a.tenant);
   const items = await db.execute(
-    sql`${selectDomains} where d.tenant=${a.tenant} and not d.removed and (${a.role === 'admin'} or d.agent=${a.buyer}) order by d.primary_host desc,d.id`
+    sql`${selectDomains} where d.tenant=${a.tenant} and not d.removed and (${slug ?? null}::text is null or t.slug=${slug ?? null}) and (${a.role === 'admin'} or d.agent=${a.buyer}) order by d.primary_host desc,d.id`
   );
   return {
     items,
@@ -100,16 +105,16 @@ function protectedHost(host: string, policy: z.infer<typeof basePolicy>) {
 export async function bind(db: Db, a: Actor, input: z.infer<typeof domainInput>) {
   return db.transaction(async (tx) => {
     const { tenant, buyer } = a;
-    const [branch] = await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${`domains:${tenant}:${buyer}`},0)) from branches where parent=${tenant} and agent=${buyer}`
+    const [branch] = await tx.execute<{ id: string }>(
+      sql`select b.branch as id, pg_advisory_xact_lock(hashtextextended(${`domains:${tenant}:${buyer}`},0)) from branches b join branch_directory t on t.tenant=b.branch where b.parent=${tenant} and b.agent=${buyer} and t.slug=${input.slug}`
     );
     if (!branch || protectedHost(input.hostname, await readPolicy(tx, tenant))) throw new Conflict('INVALID');
     const [{ n }] = await tx.execute<{ n: number }>(
-      sql`select count(*)::int n from branch_domains where tenant=${tenant} and agent=${buyer} and not removed`
+      sql`select count(*)::int n from branch_domains where tenant=${tenant} and agent=${buyer} and branch=${branch.id} and not removed`
     );
     if (n >= 10) throw new Conflict('CONFLICT');
     const [row] = await tx.execute<{ id: number }>(
-      sql`insert into branch_domains(tenant,agent,hostname,primary_host) values(${tenant},${buyer},${input.hostname},${n === 0 && input.is_primary}) on conflict do nothing returning id`
+      sql`insert into branch_domains(tenant,agent,branch,hostname,primary_host) values(${tenant},${buyer},${branch.id},${input.hostname},${n === 0 && input.is_primary}) on conflict do nothing returning id`
     );
     if (!row) throw new Conflict('CONFLICT');
     const [domain] = await tx.execute(sql`${selectDomains} where d.id=${row.id}`);
@@ -133,9 +138,12 @@ export async function changeDomain(
   )
     throw new Conflict('FORBIDDEN');
   const where = sql`d.tenant=${tenant} and d.id=${id} and not d.removed and (${admin} or d.agent=${buyer})`;
-  const [record] = await db.execute<{ hostname: string; verification_token: string; agent: string }>(
-    sql`${selectDomains} where ${where}`
-  );
+  const [record] = await db.execute<{
+    hostname: string;
+    verification_token: string;
+    branch: string;
+    agent: string;
+  }>(sql`${selectDomains} where ${where}`);
   if (!record) throw new Conflict('NOT_FOUND');
   if (['verify', 'sync', 'approve'].includes(action)) {
     if (protectedHost(record.hostname, await readPolicy(db, tenant))) throw new Conflict('INVALID');
@@ -153,7 +161,7 @@ export async function changeDomain(
     if (action === 'primary') {
       if (!current.active) throw new Conflict('INVALID');
       await tx.execute(
-        sql`update branch_domains set primary_host=false where tenant=${tenant} and agent=${buyer} and primary_host and not removed`
+        sql`update branch_domains set primary_host=false where tenant=${tenant} and agent=${buyer} and branch=${record.branch} and primary_host and not removed`
       );
     }
     if (current.revoked && action !== 'remove' && action !== 'approve') throw new Conflict('CONFLICT');
@@ -180,14 +188,14 @@ export async function resolveDomain(db: Db, host: string) {
   const [item] = await db.execute<{
     slug: string | null;
   }>(sql`select case when (${active}) and not d.removed and not a.suspended then t.slug end as slug
- from branch_domains d join branches b on (b.parent,b.agent)=(d.tenant,d.agent)
- join tenants t on t.tenant=b.branch join accounts a on (a.tenant,a.buyer)=(b.parent,b.agent)
+ from branch_domains d join branches b on b.branch=d.branch
+ join branch_directory t on t.tenant=b.branch join accounts a on (a.tenant,a.buyer)=(b.parent,b.agent)
  where d.hostname=${host} and d.approved_at is not null order by (not d.removed and not d.revoked) desc,d.id desc limit 1`);
   return item?.slug;
 }
 export async function activeHosts(db: Db, a: Actor) {
   return db.execute<{ slug: string; hostname: string }>(
-    sql`select t.slug,d.hostname from branch_domains d join branches b on (b.parent,b.agent)=(d.tenant,d.agent) join tenants t on t.tenant=b.branch where d.tenant=${a.tenant} and not d.removed and (${a.role === 'admin'} or d.agent=${a.buyer}) and ${active} order by d.primary_host desc,d.id`
+    sql`select t.slug,d.hostname from branch_domains d join branches b on b.branch=d.branch join branch_directory t on t.tenant=b.branch where d.tenant=${a.tenant} and not d.removed and (${a.role === 'admin'} or d.agent=${a.buyer}) and ${active} order by d.primary_host desc,d.id`
   );
 }
 
@@ -214,6 +222,7 @@ export async function changePayment(db: Db, a: Actor, provider: string, enabled:
 const override = z.union([z.literal(0), z.literal(1), z.null()]).optional();
 export const controlInput = z.strictObject({
   buyer: z.uuid(),
+  shop_limit: z.int().min(0).max(100).optional(),
   status: z.enum(['active', 'disabled', 'suspended']).optional(),
   tier_id: z.int().min(1).max(3).optional(),
   allow_private_products_override: override,
@@ -227,6 +236,7 @@ export function controlAgent(db: Db, a: Actor, input: z.infer<typeof controlInpu
     if (
       !admin &&
       (a.role !== 'agent' ||
+        input.shop_limit !== undefined ||
         input.allow_private_products_override !== undefined ||
         input.allow_own_payment_override !== undefined)
     )
@@ -268,9 +278,9 @@ export function controlAgent(db: Db, a: Actor, input: z.infer<typeof controlInpu
     }
     const privateFlag = input.allow_private_products_override;
     const paymentFlag = input.allow_own_payment_override;
-    await tx.execute(sql`insert into branch_controls(tenant,buyer,actor,level,allow_private,allow_payment,frozen_version)
- values(${tenant},${buyer},${a.buyer},${level ?? null},${privateFlag == null ? null : !!privateFlag},${paymentFlag == null ? null : !!paymentFlag},${change && status !== 'active' ? row.action_version + 1 : null})
- on conflict(tenant,buyer) do update set actor=excluded.actor,level=coalesce(excluded.level,branch_controls.level),
+    await tx.execute(sql`insert into branch_controls(tenant,buyer,actor,shop_limit,level,allow_private,allow_payment,frozen_version)
+ values(${tenant},${buyer},${a.buyer},${input.shop_limit ?? 1},${level ?? null},${privateFlag == null ? null : !!privateFlag},${paymentFlag == null ? null : !!paymentFlag},${change && status !== 'active' ? row.action_version + 1 : null})
+ on conflict(tenant,buyer) do update set actor=excluded.actor,shop_limit=coalesce(${input.shop_limit ?? null}::int,branch_controls.shop_limit),level=coalesce(excluded.level,branch_controls.level),
  allow_private=case when ${privateFlag !== undefined} then excluded.allow_private else branch_controls.allow_private end,
  allow_payment=case when ${paymentFlag !== undefined} then excluded.allow_payment else branch_controls.allow_payment end,
  frozen_version=case when ${change} then excluded.frozen_version else branch_controls.frozen_version end`);

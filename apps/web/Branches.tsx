@@ -8,7 +8,7 @@ import { api, issue } from './shop';
 const text: Record<string, string[]> = {
   'zh-CN': [
     '代理分店',
-    '每名代理在本店可开一家分店。分店独立核算，余额、佣金、库存和订单均不与父店共享。',
+    '分店独立核算，余额、佣金、库存和订单均不与父店共享。',
     '使用当前邮箱作为分店管理员，设置与父店不同的密码。',
     '确认开店',
     '登录分店',
@@ -18,7 +18,7 @@ const text: Record<string, string[]> = {
   ],
   'zh-TW': [
     '代理分店',
-    '每位代理在本店可開一家分店。分店獨立核算，餘額、佣金、庫存與訂單均不與母店共用。',
+    '分店獨立核算，餘額、佣金、庫存與訂單均不與母店共用。',
     '目前信箱將作為分店管理員，請設定與母店不同的密碼。',
     '確認開店',
     '登入分店',
@@ -28,7 +28,7 @@ const text: Record<string, string[]> = {
   ],
   en: [
     'Agent stores',
-    'Each agent may open one store here. Balances, commissions, inventory and orders are separate from the parent store.',
+    'Balances, commissions, inventory and orders are separate from the parent store.',
     'Your email becomes the store administrator login. Choose a different password.',
     'Confirm opening',
     'Sign in to store',
@@ -38,7 +38,7 @@ const text: Record<string, string[]> = {
   ],
   ja: [
     '代理店の支店',
-    '代理店ごとに1店舗を開設できます。残高、報酬、在庫、注文は親店舗と別に管理されます。',
+    '残高、報酬、在庫、注文は親店舗と別に管理されます。',
     '現在のメールアドレスを支店管理者に使用します。親店舗とは別のパスワードを設定してください。',
     '開設を確定',
     '支店にログイン',
@@ -48,7 +48,7 @@ const text: Record<string, string[]> = {
   ],
   ko: [
     '대리점 지점',
-    '대리점마다 한 곳을 개설할 수 있습니다. 잔액, 수수료, 재고 및 주문은 본점과 별도로 관리됩니다.',
+    '잔액, 수수료, 재고 및 주문은 본점과 별도로 관리됩니다.',
     '현재 이메일을 관리자 계정으로 사용하며 본점과 다른 비밀번호를 설정해야 합니다.',
     '개설 확인',
     '지점 로그인',
@@ -59,6 +59,7 @@ const text: Record<string, string[]> = {
 };
 const schema = z.object({
   depth: z.number(),
+  shopLimit: z.int().min(0).max(100),
   origin: z.string().nullable(),
   items: z.array(z.object({ slug: z.string(), email: z.string(), created: z.string() })),
 });
@@ -121,7 +122,12 @@ export function Branches({ t, session, lang, user }: Props & { lang: string; use
               )}
             </article>
           ))}
-          {!data.items.length &&
+          {user.role === 'agent' && (
+            <p>
+              {title} · {data.items.length} / {data.shopLimit}
+            </p>
+          )}
+          {(user.role === 'admin' ? !data.items.length : data.items.length < data.shopLimit) &&
             (user.role === 'admin' ? (
               <small>{t.empty}</small>
             ) : data.depth >= 32 ? (
@@ -129,6 +135,7 @@ export function Branches({ t, session, lang, user }: Props & { lang: string; use
             ) : (
               data.origin !== null && (
                 <form
+                  key={data.items.length}
                   onSubmit={async (e) => {
                     e.preventDefault();
                     const fields = new FormData(e.currentTarget);
@@ -164,7 +171,7 @@ export function Branches({ t, session, lang, user }: Props & { lang: string; use
                     />
                   </label>
                   <small>{t.pwdHint}</small>
-                  <button type="submit" disabled={create.isPending || create.isSuccess}>
+                  <button type="submit" disabled={create.isPending}>
                     {confirm}
                   </button>
                   <Notice t={t} result={create} />

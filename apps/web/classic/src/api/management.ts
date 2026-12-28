@@ -5,6 +5,7 @@ import { api } from '../../../shop';
 import type { AdminOverview } from '../features/admin/admin.types';
 import { displayLevel, rememberLevels } from './admin-levels';
 import { content } from './articles';
+import { branches } from './branch';
 import { preferences } from './branch-content';
 import { notifySettings } from './connectors';
 import { listPlugins } from './governance';
@@ -43,6 +44,8 @@ const agent = z.object({
   name: z.string(),
   suspended: z.boolean(),
   level: z.int(),
+  shopLimit: z.int().min(0).max(100),
+  shopsUsed: z.int().nonnegative(),
   allowPrivate: z.boolean().nullable(),
   allowPayment: z.boolean().nullable(),
   bps: z.number(),
@@ -83,6 +86,20 @@ export async function overview(signal?: AbortSignal): Promise<AdminOverview> {
   const orders = await salePage({}, signal);
   const { totals, ...funds } = await adminFunds(signal);
   const agents = await api(z.array(agent), token, '/manage/distribution', { signal });
+  const shops = new Map<string, AdminOverview['agents'][number]['shops']>();
+  if (agents.some((a) => a.shopsUsed > 0)) {
+    const links = await branches(signal);
+    for (const item of links.items) {
+      const rows = shops.get(item.agent) ?? [];
+      const url = item.domains.length
+        ? `https://${item.domains[0]}`
+        : links.origin === null
+          ? null
+          : `${links.origin || window.location.origin}/?shop=${encodeURIComponent(item.slug)}`;
+      rows.push({ slug: item.slug, url, domains: item.domains });
+      shops.set(item.agent, rows);
+    }
+  }
   const { levels } = await api(z.object({ levels: z.array(tier) }), token, '/tiers', { signal });
   const notices = await content(true, signal);
   const { config: notify_config } = await notifySettings();
@@ -130,7 +147,9 @@ export async function overview(signal?: AbortSignal): Promise<AdminOverview> {
     agents: agents.map((a) => ({
       id: key(a.buyer),
       owner_email: a.email,
-      slug: '',
+      shopLimit: a.shopLimit,
+      shopsUsed: a.shopsUsed,
+      shops: shops.get(a.buyer) ?? [],
       brand_name: a.name,
       commission_rate: a.bps / 10000,
       total_recharged: yuan(a.recharged),

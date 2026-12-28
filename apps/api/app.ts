@@ -31,6 +31,7 @@ import { installGuestPolicy, installPublicGuestPolicy } from './guest-policy.ts'
 import { installPublicReceipts, installReceipts } from './guest-receipts.ts';
 import { installHooks } from './hooks.ts';
 import { installIdentity } from './identity.ts';
+import { installListings } from './listings.ts';
 import { installLocales } from './locales.ts';
 import { installMail } from './mail.ts';
 import { clientAddress } from './network.ts';
@@ -86,6 +87,7 @@ export function createApp(root: PostgresJsDatabase) {
   installHooks(app, db);
   installContent(app, db);
   installBranches(app, platform, db);
+  installListings(app, platform, db);
   installLocales(app, db);
   installReturns(app, db);
   installReferrals(app, db);

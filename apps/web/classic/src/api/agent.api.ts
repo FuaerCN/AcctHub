@@ -1,5 +1,5 @@
 import { publish } from './articles';
-import { branchSession, cents } from './branch';
+import { branchSession, branchSlug, cents } from './branch';
 import { notices, publishPopup, save } from './branch-content';
 import * as products from './branch-products';
 import * as settings from './branch-settings';
@@ -227,7 +227,7 @@ export const agentApi = {
       z.object({ ok: z.boolean(), status: z.string() }),
       session(),
       '/branches/escalate',
-      post({ id, note })
+      post({ slug: branchSlug(), id, note })
     ),
   async updateIpWhitelist(ip_whitelist: string) {
     const input = ip_whitelist.split(/\s+/).filter(Boolean);

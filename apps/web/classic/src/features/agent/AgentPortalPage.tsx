@@ -1,4 +1,3 @@
-import { host } from '../../host';
 /**
  * 合作代理与分站运营工作台主壳容器（严格分站域名自治：主站/异站一键 SSO 免登直达分站独立域名）
  */
@@ -13,6 +12,7 @@ import { useAdminCoreI18n } from '../../i18n/namespaces/admin-core';
 import { useAgentI18n } from '../../i18n/namespaces/agent';
 import { useRiskControlI18n } from '../../i18n/namespaces/risk-control';
 import { useSaasI18n } from '../../i18n/namespaces/saas';
+import { useShopCopy } from '../../i18n/shop';
 import { reconcileKeyValueDraft } from '../../lib/draftReconcile';
 import { toast } from '../../lib/toast';
 import {
@@ -93,6 +93,7 @@ export function AgentPortalPage({
   onStorefrontUpdated,
 }: AgentPortalPageProps) {
   const ag = useAgentI18n();
+  const copy = useShopCopy();
   const ac = useAdminCoreI18n();
   const ss = useSaasI18n();
   const rf = useRiskControlI18n();
@@ -118,13 +119,16 @@ export function AgentPortalPage({
   const directSubCount = meData?.direct_sub_count ?? 0;
   const capabilities = meData?.capabilities;
   const [, refreshBranch] = useState(0);
-  const canManage = Boolean(currentBranch());
+  const desk = currentBranch();
+  const synced = meData?.deskId === desk?.id;
+  const canManage = Boolean(synced && desk);
+  const ticketScope = canManage ? desk?.branch : undefined;
   const agent = meQuery.data?.agent ?? null;
   const isOnOwnStoreDomain = Boolean(
     (bootstrap?.tenant?.isSubAgent && agent?.id && bootstrap.tenant.agentId === agent.id) ||
       (!bootstrap?.tenant?.isSubAgent && agent?.id && user?.role === 'agent')
   );
-  const noticesQuery = useAgentNoticesQuery(Boolean(agent?.id && isOnOwnStoreDomain), user?.id);
+  const noticesQuery = useAgentNoticesQuery(Boolean(synced && agent?.id && isOnOwnStoreDomain), user?.id);
   const ticketsQuery = useAgentTicketsQuery(Boolean(canManage && agent?.id && isOnOwnStoreDomain));
   const [ticketSeenMap, setTicketSeenMap] = useState<TicketSeenMap>({});
   const unreadTicketsCount = useMemo(
@@ -150,16 +154,15 @@ export function AgentPortalPage({
   const allNavItems = useMemo(() => navGroups.flatMap((g) => g.items), [navGroups]);
 
   useEffect(() => {
-    if (!agent?.id) return;
-    setTicketSeenMap(readAgentTicketSeenMap(agent.id));
-  }, [agent?.id]);
+    setTicketSeenMap(ticketScope ? readAgentTicketSeenMap(ticketScope) : {});
+  }, [ticketScope]);
 
   const handleMarkTicketSeen = useCallback(
     (ticketId: number, lastMessageId: number) => {
-      if (!agent?.id) return;
-      setTicketSeenMap(markAgentTicketSeen(agent.id, ticketId, lastMessageId));
+      if (!ticketScope) return;
+      setTicketSeenMap(markAgentTicketSeen(ticketScope, ticketId, lastMessageId));
     },
-    [agent?.id]
+    [ticketScope]
   );
   const queryError =
     meQuery.error instanceof Error
@@ -225,6 +228,22 @@ export function AgentPortalPage({
   const siteBrandName = bootstrap?.settings?.brand_name || ag.defaultSiteBrand;
   const tiers = user ? (meQuery.data?.all_tiers ?? []) : (tiersQuery.data?.tiers ?? []);
 
+  if (!agent && meQuery.isError) {
+    return (
+      <div className="paper-card rounded-2xl p-4 text-sm space-y-3">
+        <p role="alert">{copy.expired}</p>
+        <button
+          className="underline cursor-pointer"
+          type="button"
+          disabled={meQuery.isFetching}
+          onClick={() => void meQuery.refetch()}
+        >
+          {copy.retry}
+        </button>
+      </div>
+    );
+  }
+
   if (!agent) {
     return (
       <>
@@ -272,16 +291,12 @@ export function AgentPortalPage({
     cf_saas_enabled: false,
   };
   const myDiscountFloor = currentTier?.discount_rate ?? 0.9;
-  const primaryHostname = bootstrap?.tenant?.primaryHostname;
-  const storefrontPublicUrl = meData?.branch
-    ? meData.branch.domains.length
-      ? `https://${meData.branch.domains[0]}`
-      : `${window.location.origin}/?shop=${meData.branch.slug}`
-    : primaryHostname
-      ? `https://${primaryHostname}`
-      : domainConfig.neutral_base_domain
-        ? `https://${agent.slug}.${domainConfig.neutral_base_domain}`
-        : window.location.origin;
+  const storefrontPublicUrl =
+    synced && meData?.branch
+      ? meData.branch.domains.length
+        ? `https://${meData.branch.domains[0]}`
+        : `${window.location.origin}/?shop=${encodeURIComponent(meData.branch.slug)}`
+      : undefined;
   const upstreamPopup = noticesQuery.data?.upstream_popup ?? null;
   const currentNav = allNavItems.find((i) => i.id === activeTab) || allNavItems[0];
   const loadingFallback = (label: string) => (
@@ -354,7 +369,6 @@ export function AgentPortalPage({
               agent={agent}
               currentTier={currentTier}
               storefrontPublicUrl={storefrontPublicUrl}
-              storefrontPreviewUrl={window.location.origin}
               upstreamNotices={pinnedUpstreamNotices}
               upstreamPopup={upstreamPopup}
               onOpenUpstreamPopup={() => {
@@ -375,8 +389,29 @@ export function AgentPortalPage({
             />
           </Suspense>
 
-          {!host.branchSession && meData && (
-            <BranchAccess data={meData} changed={() => refreshBranch((n) => n + 1)} />
+          {meData && (
+            <BranchAccess
+              data={meData}
+              changed={() => {
+                setNoticeSettingsDraft({});
+                lastServerNoticeSettingsRef.current = {};
+                setViewingUpstreamNotice(null);
+                refreshBranch((n) => n + 1);
+              }}
+            />
+          )}
+          {meQuery.isError && (
+            <p role="alert" className="text-xs flex flex-wrap items-center gap-2">
+              {copy.expired}
+              <button
+                type="button"
+                className="underline cursor-pointer"
+                disabled={meQuery.isFetching}
+                onClick={() => void meQuery.refetch()}
+              >
+                {copy.retry}
+              </button>
+            </p>
           )}
           {activeTab === 'overview' && (
             <Suspense fallback={loadingFallback(ag.loadingProducts)}>
@@ -401,86 +436,89 @@ export function AgentPortalPage({
             </Suspense>
           )}
 
-          {activeTab !== 'overview' && (canManage || activeTab === 'api' || activeTab === 'distribution') && (
-            <Suspense
-              fallback={loadingFallback(activeTab === 'notices' ? ag.loadingNotices : ag.loadingProducts)}
-            >
-              {activeTab === 'store_orders' && <AgentStoreOrdersTab onRefreshUser={onRefreshUser} />}
+          {synced &&
+            activeTab !== 'overview' &&
+            (canManage || activeTab === 'api' || activeTab === 'distribution') && (
+              <Suspense
+                key={desk?.id ?? 'parent'}
+                fallback={loadingFallback(activeTab === 'notices' ? ag.loadingNotices : ag.loadingProducts)}
+              >
+                {activeTab === 'store_orders' && <AgentStoreOrdersTab onRefreshUser={onRefreshUser} />}
 
-              {activeTab === 'store_members' && <AgentStoreMembersTab />}
+                {activeTab === 'store_members' && <AgentStoreMembersTab />}
 
-              {activeTab === 'products' && (
-                <AgentPricingPanel tenantSlug={agent.slug} storeName={agent.brand_name} />
-              )}
+                {activeTab === 'products' && (
+                  <AgentPricingPanel tenantSlug={agent.slug} storeName={agent.brand_name} />
+                )}
 
-              {activeTab === 'private_catalog' && capabilities?.allow_private_products && (
-                <AgentPrivateCatalogTab
-                  agentTiers={myDownlineTiers}
-                  onToast={showToast}
-                  onError={showError}
-                />
-              )}
+                {activeTab === 'private_catalog' && capabilities?.allow_private_products && (
+                  <AgentPrivateCatalogTab
+                    agentTiers={myDownlineTiers}
+                    onToast={showToast}
+                    onError={showError}
+                  />
+                )}
 
-              {activeTab === 'distribution' && (
-                <AgentDistributionTab
-                  myDownlineTiers={myDownlineTiers}
-                  myDiscountFloor={myDiscountFloor}
-                  subAgents={subAgents}
-                  directSubCount={directSubCount}
-                  totalDownlineCount={totalDownlineCount}
-                  onToast={showToast}
-                  onError={showError}
-                />
-              )}
+                {activeTab === 'distribution' && (
+                  <AgentDistributionTab
+                    myDownlineTiers={myDownlineTiers}
+                    myDiscountFloor={myDiscountFloor}
+                    subAgents={subAgents}
+                    directSubCount={directSubCount}
+                    totalDownlineCount={totalDownlineCount}
+                    onToast={showToast}
+                    onError={showError}
+                  />
+                )}
 
-              {activeTab === 'tickets' && (
-                <AgentTicketsTab
-                  seenMap={ticketSeenMap}
-                  onMarkTicketSeen={handleMarkTicketSeen}
-                  onToast={showToast}
-                />
-              )}
+                {activeTab === 'tickets' && (
+                  <AgentTicketsTab
+                    seenMap={ticketSeenMap}
+                    onMarkTicketSeen={handleMarkTicketSeen}
+                    onToast={showToast}
+                  />
+                )}
 
-              {activeTab === 'marketing' && (
-                <AgentMarketingHelpTab agentSlug={agent.slug} onToast={showToast} onError={showError} />
-              )}
+                {activeTab === 'marketing' && (
+                  <AgentMarketingHelpTab agentSlug={agent.slug} onToast={showToast} onError={showError} />
+                )}
 
-              {activeTab === 'notices' && (
-                <AdminNoticeCenter
-                  mode="agent"
-                  settingsDraft={noticeSettingsDraft}
-                  setSettingsDraft={setNoticeSettingsDraft}
-                  announcements={noticesQuery.data?.announcements ?? []}
-                  onStorefrontUpdated={() => onStorefrontUpdated?.()}
-                  showToast={showToast}
-                />
-              )}
+                {activeTab === 'notices' && (
+                  <AdminNoticeCenter
+                    mode="agent"
+                    settingsDraft={noticeSettingsDraft}
+                    setSettingsDraft={setNoticeSettingsDraft}
+                    announcements={noticesQuery.data?.announcements ?? []}
+                    onStorefrontUpdated={() => onStorefrontUpdated?.()}
+                    showToast={showToast}
+                  />
+                )}
 
-              {activeTab === 'brand' && (
-                <AgentBrandDomainTab
-                  agent={agent}
-                  domainConfig={domainConfig}
-                  allowOwnPayment={Boolean(capabilities?.allow_own_payment)}
-                  allowPrivateProducts={Boolean(capabilities?.allow_private_products)}
-                  onGoPrivateCatalog={() => switchTab('private_catalog')}
-                  onRefreshUser={onRefreshUser}
-                  onStorefrontUpdated={onStorefrontUpdated}
-                  onToast={showToast}
-                  onError={showError}
-                />
-              )}
+                {activeTab === 'brand' && (
+                  <AgentBrandDomainTab
+                    agent={agent}
+                    domainConfig={domainConfig}
+                    allowOwnPayment={Boolean(capabilities?.allow_own_payment)}
+                    allowPrivateProducts={Boolean(capabilities?.allow_private_products)}
+                    onGoPrivateCatalog={() => switchTab('private_catalog')}
+                    onRefreshUser={onRefreshUser}
+                    onStorefrontUpdated={onStorefrontUpdated}
+                    onToast={showToast}
+                    onError={showError}
+                  />
+                )}
 
-              {activeTab === 'api' && (
-                <AgentApiTab
-                  agent={agent}
-                  myDiscountFloor={myDiscountFloor}
-                  apiBaseOrigin={window.location.origin}
-                  onToast={showToast}
-                  onError={showError}
-                />
-              )}
-            </Suspense>
-          )}
+                {activeTab === 'api' && (
+                  <AgentApiTab
+                    agent={agent}
+                    myDiscountFloor={myDiscountFloor}
+                    apiBaseOrigin={window.location.origin}
+                    onToast={showToast}
+                    onError={showError}
+                  />
+                )}
+              </Suspense>
+            )}
 
           {viewingUpstreamNotice && (
             <Suspense fallback={null}>

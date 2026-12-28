@@ -6,6 +6,7 @@ import { atSupplier } from '../database/scope.ts';
 import { type Actor, buy, Conflict, finish } from './index.ts';
 
 export const agreement = z.strictObject({
+  branch: z.uuid(),
   units: z.int().min(1).max(10000),
   sku: z.uuid(),
   source: z.uuid(),
@@ -19,7 +20,7 @@ export function authorizeSupply(db: Db, actor: Actor, input: z.infer<typeof agre
       branch: string;
     }>(sql`select b.branch from branches b join offers o on o.tenant=b.branch and o.sku=${input.sku}
  join offers s on s.tenant=b.parent and s.sku=${input.source}
- where b.parent=${actor.tenant} and b.agent=${actor.buyer} and o.kind='license' and o.instant and o.available=${input.units} and o.cost=${input.cents}
+ where b.branch=${input.branch} and b.parent=${actor.tenant} and b.agent=${actor.buyer} and o.kind='license' and o.instant and o.available=${input.units} and o.cost=${input.cents}
  and s.kind='license' and s.published and not s.restricted and resale_price(s.tenant,b.agent,s.price,s.cost)=${input.cents} for update of o,s`);
     if (!pair) throw new Conflict('INVALID');
     const rows =

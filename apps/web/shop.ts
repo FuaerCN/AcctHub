@@ -28,6 +28,11 @@ const errors = [
 ] as const;
 type Issue = (typeof errors)[number] | 'INTERNAL';
 
+let requestHeaders: ((path: string) => Record<string, string>) | undefined;
+export function installRequestHeaders(provider: (path: string) => Record<string, string>) {
+  requestHeaders = provider;
+}
+
 export async function api<T>(
   schema: z.ZodType<T>,
   session: string,
@@ -35,9 +40,11 @@ export async function api<T>(
   init?: RequestInit
 ): Promise<T> {
   try {
+    const context = requestHeaders?.(path)['X-Store-Context'];
     const response = await fetch(`/api${path}`, {
       cache: 'no-store',
       headers: {
+        ...(context ? { 'X-Store-Context': context } : {}),
         ...(session ? { Authorization: `Bearer ${session}` } : {}),
         ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
       },

@@ -25,6 +25,7 @@ import { dispatchExpiry } from '../../packages/seats/index.ts';
 import { expireCheckouts } from '../../packages/store/checkout.ts';
 import { purgeForms } from '../../packages/store/forms.ts';
 import { expireBatches } from '../../packages/store/supply.ts';
+import { recoverDue } from '../../packages/upstream/index.ts';
 import { networks } from '../../packages/usdt/index.ts';
 import { pollUsdt } from '../../packages/usdt/poll.ts';
 import { refund } from '../../packages/usdt/returns.ts';
@@ -76,6 +77,7 @@ async function submitRefunds() {
   }
 }
 const loops = [
+  schedule('upstream-recovery', 15000, controller.signal, () => recoverDue(db)),
   schedule('integrations', 5000, controller.signal, () => dispatchIntegrations(db)),
   schedule('automatic-refunds', 60000, controller.signal, submitRefunds),
   schedule('prices', 30000, controller.signal, () => dispatchPrices(db)),

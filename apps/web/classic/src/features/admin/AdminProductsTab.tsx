@@ -7,6 +7,7 @@ import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { formatWarrantyTypeShort } from '../../../shared/domain/warranty';
 import { BrandBadge } from '../../components/BrandIcon';
 import { openConfirm } from '../../components/ConfirmDialog';
+import { ListingDesk } from '../../components/ListingDesk';
 import { PaginationBar } from '../../components/ui/PaginationBar';
 import { fmt } from '../../i18n';
 import { useAdminAgentsI18n } from '../../i18n/namespaces/admin-agents';
@@ -18,6 +19,7 @@ const loadCardLookupModal = () =>
   import('./AdminCardLookupModal').then((m) => ({ default: m.AdminCardLookupModal }));
 const LazyAdminCardLookupModal = lazy(loadCardLookupModal);
 
+import { PrepurchasePolicy } from '../agent/Prepurchase';
 import type { AdminProductRow } from './admin.types';
 
 interface AdminProductsTabProps {
@@ -83,6 +85,8 @@ export function AdminProductsTab({
 
   return (
     <div className="paper-card rounded-2xl overflow-hidden">
+      <ListingDesk />
+      <PrepurchasePolicy />
       <div
         className="p-5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3"
         style={{ borderColor: 'var(--border-color)' }}

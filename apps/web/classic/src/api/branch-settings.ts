@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { api } from '../../../shop';
 
-import { branches, branchSession, cents, context, me, ok, post } from './branch';
+import { branches, branchId, branchSession, cents, context, me, ok, post } from './branch';
 import { session } from './orders.api';
 import { key } from './platform';
 export async function availability(slug: string) {
@@ -14,12 +14,12 @@ export async function availability(slug: string) {
   return { available, normalized, reason: available ? '' : 'CONFLICT', suggestions: [] as string[] };
 }
 export async function entry() {
-  const {
-    items: [item],
-    origin,
-  } = await branches();
+  const branch = branchId();
+  const { items, origin } = await branches();
+  const item = items.find((row) => row.branch === branch);
   if (!item) throw new Error('NOT_FOUND');
   const { buyer } = await api(z.object({ buyer: z.uuid() }), session(), '/auth/me');
+  if (branch !== branchId()) throw new Error('STALE');
   return {
     agent_id: key(buyer),
     slug: item.slug,

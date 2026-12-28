@@ -155,7 +155,6 @@ export function AdminAgentsTab({
         <AdminAgentsListTable
           agents={agents}
           agentTiers={agentTiers}
-          saasConfig={saasConfig}
           ownPayGlobalOn={ownPayGlobalOn}
           privateGlobalOn={privateGlobalOn}
           showToast={showToast}

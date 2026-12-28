@@ -1,4 +1,5 @@
 import { consign } from '../../api/branch-content';
+import { Prepurchase } from './Prepurchase';
 /**
  * 代理分站独立订单检索 & 本店注册会员列表面板（带本地化状态徽标、代销预留交付与服务端分页）
  */
@@ -190,6 +191,7 @@ export function AgentStoreOrdersTab({ onRefreshUser }: { onRefreshUser?: () => v
           </form>
         </details>
       }
+      <Prepurchase onRefreshUser={onRefreshUser} />
       <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2">
         <input
           type="text"
