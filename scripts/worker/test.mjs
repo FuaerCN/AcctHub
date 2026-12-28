@@ -20,7 +20,7 @@ if (existsSync(release))
   for (const file of readdirSync(release).filter((f) => f.endsWith('.js'))) {
     assert.doesNotMatch(
       readFileSync(`${release}/${file}`, 'utf8'),
-      /demo-member|demo-reset|demo\/login|accthub\.demo\.seed|模拟账号登录/
+      /demo-member|demo-reset|demo-cashier|demo-voucher|demo\/cashier|demo\/login|accthub\.demo\.seed|模拟账号登录/
     );
   }
 const seed = randomBytes(32).toString('hex');

@@ -4,10 +4,13 @@ import { drizzle, type PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { z } from 'zod';
 import { createApp } from '../../apps/api/app.ts';
+import { createBundle } from '../../packages/bundles/index.ts';
 import { platformDatabase, tenantDatabase, withTenant } from '../../packages/database/scope.ts';
-import { issueSession, session } from '../../packages/identity/index.ts';
+import { createGroup } from '../../packages/group/index.ts';
+import { issueSession, type SignedIn, session } from '../../packages/identity/index.ts';
 import { processNext } from '../../packages/jobs/timeline.ts';
 import { post } from '../../packages/ledger/index.ts';
+import { configure } from '../../packages/pricing/index.ts';
 
 type Env = { DEMO_DATABASE_URL: string; DEMO_REVISION?: string };
 const login = z.strictObject({
@@ -18,7 +21,7 @@ const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosnif
 const reply = (value: unknown, status = 200) => Response.json(value, { status, headers });
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 export function actorFor(seed: string, day: string) {
-  const hex = digest(`${day}|${seed}`);
+  const hex = digest(`market2|${day}|${seed}`);
   return hex.slice(0, 32).replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12})$/, '$1-$2-4$3-8$4-$5');
 }
 export function database(raw: string) {
@@ -43,6 +46,38 @@ export function database(raw: string) {
   });
 }
 
+const provider = z.enum(['Stripe', 'Alipay', 'Epay', 'USDT']);
+const voucher = (tenant: string) => digest(`voucher:${tenant}`).slice(0, 36).toUpperCase();
+
+async function cashier(root: PostgresJsDatabase, actor: SignedIn, request: Request) {
+  const { tenant, buyer } = actor;
+  const input =
+    request.method === 'POST'
+      ? z.strictObject({ provider }).safeParse(await request.json().catch(() => null))
+      : null;
+  if (input && !input.success) return reply({ code: 'INVALID' }, 400);
+  return withTenant(tenant, () =>
+    tenantDatabase(root).transaction(async (tx) => {
+      const prefix = `demo:${buyer}:`;
+      // 各渠道各一笔固定测试入账。锁后读取已有凭证，重试不会重复增加余额。
+      if (input) await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${prefix},0))`);
+      const paid = (
+        await tx.execute<{ event: string }>(
+          sql`select event from ledger_entries where tenant=${tenant} and event like ${`${prefix}%`}`
+        )
+      ).map((x) => x.event.slice(prefix.length));
+      if (input && !paid.includes(input.data.provider)) {
+        await post(tx, tenant, prefix + input.data.provider, 'cash', `wallet:${buyer}`, 2000n);
+        paid.push(input.data.provider);
+      }
+      const [unused] = await tx.execute(
+        sql`select 1 from vouchers where tenant=${tenant} and digest=${digest(voucher(tenant))} and redeemed_by is null`
+      );
+      return reply({ paid, code: unused ? voucher(tenant) : null });
+    })
+  );
+}
+
 async function openShop(root: PostgresJsDatabase, input: z.infer<typeof login>) {
   const day = new Date().toISOString().slice(0, 10);
   const tenant = actorFor(input.seed, day);
@@ -62,11 +97,33 @@ async function openShop(root: PostgresJsDatabase, input: z.infer<typeof login>) 
         await tx.execute(sql`insert into tenants(tenant,slug) values (${tenant},${`demo-${tenant}`})`);
         const accounts = await tx.execute<{
           buyer: string;
+          role: string;
         }>(sql`insert into accounts(tenant,email,password_hash,role)
-      select ${tenant},name||'@example.invalid','-',name from unnest(array['member','admin','agent']) name returning buyer`);
+      select ${tenant},name||'@example.invalid','-',name from unnest(array['member','admin','agent']) name returning buyer,role`);
+        const owner = accounts.find((a) => a.role === 'admin');
+        if (!owner) throw new Error('缺少演示商家');
+        const admin = { tenant, buyer: owner.buyer, role: 'admin' as const };
+        const studio = crypto.randomUUID(),
+          notes = crypto.randomUUID(),
+          flash = crypto.randomUUID();
         await tx.execute(sql`insert into offers(tenant,sku,title,price,cost,available) values
-        (${tenant},gen_random_uuid(),'Studio',1290,500,3),(${tenant},gen_random_uuid(),'Notes',890,300,2)`);
-        await post(tx, tenant, 'opening', 'inventory', 'equity', 2100n);
+        (${tenant},${studio},'Studio',1290,500,6),(${tenant},${notes},'Notes',890,300,6),(${tenant},${flash},'Canvas',990,200,3)`);
+        await post(tx, tenant, 'opening', 'inventory', 'equity', 5400n);
+        await tx.execute(
+          sql`insert into vouchers(tenant,digest,cents,issued_by) values(${tenant},${digest(voucher(tenant))},1000,${owner.buyer})`
+        );
+        const end = new Date(Date.now() + 86400000).toISOString();
+        await createGroup(tx, admin, { sku: notes, price: '590', goal: 2, deadline: end });
+        await createBundle(tx, admin, { title: 'Studio + Notes', price: '1590', skus: [studio, notes] });
+        await configure(tx, admin, {
+          sku: flash,
+          version: 1,
+          mode: 'flash',
+          starts: new Date(Date.now() - 60000).toISOString(),
+          ends: end,
+          quota: 3,
+          price: '490',
+        });
         for (const { buyer } of accounts)
           await post(tx, tenant, `receipt:${buyer}`, 'cash', `wallet:${buyer}`, 5000n);
       }
@@ -93,13 +150,16 @@ async function reserveDemoAttempt(root: PostgresJsDatabase, tenant: string) {
 }
 const writes = new Set([
   '/api/auth/logout',
+  '/api/redeem',
+  '/api/demo/cashier',
   '/api/quote',
   '/api/referrals/quote',
   '/api/checkout/preflight',
   '/api/assets/favorites',
   '/api/seats/language',
 ]);
-const trade = /^\/api\/orders(?:\/[a-f0-9-]{36}\/(?:claim|refund))?$/;
+const trade =
+  /^\/api\/(?:orders(?:\/[a-f0-9-]{36}\/(?:claim|refund))?|groups\/[a-f0-9-]{36}\/join|bundles\/[a-f0-9-]{36}\/buy|pricing\/checkout)$/;
 export default {
   async fetch(request: Request, env: Env) {
     const { pathname, origin } = new URL(request.url);
@@ -134,9 +194,11 @@ export default {
           if (!input.success) return reply({ code: 'INVALID' }, 400);
           return await openShop(root, input.data);
         }
-        const actor = order ? await session(platformDatabase(root), token) : undefined;
-        if (order && !actor) return reply({ code: 'UNAUTHORIZED' }, 401);
-        if (actor && pathname === '/api/orders') {
+        const payment = pathname === '/api/demo/cashier';
+        const actor = order || payment ? await session(platformDatabase(root), token) : undefined;
+        if (payment && actor) return await cashier(root, actor, request);
+        if ((payment || order) && !actor) return reply({ code: 'UNAUTHORIZED' }, 401);
+        if (actor && !pathname.endsWith('/claim') && !pathname.endsWith('/refund')) {
           const [allowed] = await reserveDemoAttempt(root, actor.tenant);
           if (!allowed) return reply({ code: 'RATE_LIMITED' }, 429);
         }

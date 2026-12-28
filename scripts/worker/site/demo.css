@@ -9,6 +9,21 @@
   color: #16483d;
   font-size: 14px;
 }
+.demo-cashier {
+  width: min(100%, 1000px);
+  overflow-wrap: anywhere;
+}
+.demo-cashier div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+.demo-cashier code {
+  user-select: all;
+  max-width: 100%;
+}
 .demo-login {
   display: block;
   max-width: 620px;

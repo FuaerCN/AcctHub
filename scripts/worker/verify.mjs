@@ -38,11 +38,40 @@ export async function verify(origin, revision) {
   await call(`/api/orders/${next.id}/claim`, {}, member);
   assert.equal((await call(`/api/orders/${next.id}`, null, member)).state, 'claimed');
   await call('/api/topups', {}, member, 403);
+  const cashier = '/api/demo/cashier';
+  const { code } = await call(cashier, null, member);
+  assert.match(code, /^[A-F0-9]{36}$/);
+  await call(cashier, { provider: 'Stripe', cents: '99999' }, member, 400);
+  for (const provider of ['Stripe', 'Alipay', 'Epay', 'USDT']) {
+    const receipt = await call(cashier, { provider }, member);
+    assert.ok(receipt.paid.includes(provider));
+  }
+  await call(cashier, { provider: 'USDT' }, member);
+  await call('/api/redeem', { code }, member);
+  await call('/api/redeem', { code }, member);
+  assert.equal((await call(cashier, null, member)).code, null);
+  assert.equal((await call('/api/store', null, member)).balance, '12710');
   const admin = await login('admin');
   const info = await call('/api/auth/me', null, admin);
   assert.equal(info.slug, slug);
   assert.equal(info.role, 'admin');
-  assert.equal((await call('/api/auth/me', null, await login('agent'))).role, 'agent');
+  const agent = await login('agent');
+  assert.equal((await call('/api/auth/me', null, agent)).role, 'agent');
+  const [group] = (await call('/api/groups', null, member)).items;
+  const join = `/api/groups/${group.id}/join`;
+  await call(join, { expectedCents: '590' }, member);
+  await call(join, { expectedCents: '590' }, agent);
+  assert.equal((await call('/api/groups', null, member)).items.length, 0);
+  const [bundle] = (await call('/api/bundles', null, member)).items;
+  await call(`/api/bundles/${bundle.sku}/buy`, { requestId: randomUUID(), expectedCents: '1590' }, member);
+  const [rule] = (await call('/api/pricing', null, member)).items;
+  await call(
+    '/api/pricing/checkout',
+    { requestId: randomUUID(), rule: rule.id, quantity: 1, expectedCents: '490' },
+    member
+  );
+  assert.equal((await call('/api/store', null, member)).balance, '10040');
+  console.log('四渠道模拟充值、兑换重放、双人团、套餐、秒杀和余额核对通过');
   const isolated = await login('member', randomBytes(32).toString('hex'));
   assert.notEqual((await call('/api/auth/me', null, isolated)).slug, slug);
   await call(`/api/orders/${id}`, null, isolated, 404);

@@ -7,7 +7,7 @@ export async function browserCheck(origin) {
     const errors = [];
     page.on('request', (request) => {
       const path = new URL(request.url()).pathname;
-      if (/^\/api\/(topups|usdt|alipay|epay|groups|bundles|pricing)$/.test(path)) errors.push(path);
+      if (/^\/api\/(topups|usdt|alipay|epay)$/.test(path)) errors.push(path);
     });
     page.on('pageerror', (error) => errors.push(error.name));
     page.on('response', (r) => {
@@ -32,6 +32,10 @@ export async function browserCheck(origin) {
     ]);
     assert.equal(purchase.ok(), true, `浏览器下单返回 ${purchase.status()}`);
     await expect(page.locator('article[data-order]')).toHaveCount(1, { timeout: 15000 });
+    await page.click('#demo-Stripe');
+    await expect(page.locator('#demo-Stripe')).toContainText('已到账');
+    await page.click('#demo-voucher');
+    await expect(page.locator('#demo-voucher')).toHaveCount(0);
     await page.click('#logout');
     await page.click('#demo-admin');
     await page.click('#nav-manage');

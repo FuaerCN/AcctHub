@@ -482,23 +482,23 @@ export default function Shop({
               </article>
             )}
           </div>
+          <Redeem t={t} session={session} />
+          {held && remainder > 0n && remainder < heldDue && (
+            <label>
+              <input type="checkbox" checked={!full} onChange={(e) => setFull(!e.target.checked)} />
+              {t.wallet} · {price(data.balance)}
+            </label>
+          )}
+          {target && (
+            <p id="payment-split">
+              {t.wallet} · {price(String(heldDue - BigInt(target.cents)))} + {t.onlinePay} ·{' '}
+              {price(target.cents)}
+              <br />
+              {t.routeNote}
+            </p>
+          )}
           {import.meta.env.MODE !== 'demo' && (
             <>
-              <Redeem t={t} session={session} />
-              {held && remainder > 0n && remainder < heldDue && (
-                <label>
-                  <input type="checkbox" checked={!full} onChange={(e) => setFull(!e.target.checked)} />
-                  {t.wallet} · {price(data.balance)}
-                </label>
-              )}
-              {target && (
-                <p id="payment-split">
-                  {t.wallet} · {price(String(heldDue - BigInt(target.cents)))} + {t.onlinePay} ·{' '}
-                  {price(target.cents)}
-                  <br />
-                  {t.routeNote}
-                </p>
-              )}
               <Topup
                 key={target ? `${target.id}-${target.cents}` : 'wallet'}
                 t={t}
@@ -513,12 +513,12 @@ export default function Shop({
                 lang={lang}
                 target={target}
               />
-              {!admin && active && (
-                <>
-                  <Pricing t={t} session={session} admin={false} lang={lang} />
-                  <Group t={t} session={session} admin={false} lang={lang} />
-                </>
-              )}
+            </>
+          )}
+          {!admin && active && (
+            <>
+              <Pricing t={t} session={session} admin={false} lang={lang} />
+              <Group t={t} session={session} admin={false} lang={lang} />
             </>
           )}
           <Articles slug={slug} />

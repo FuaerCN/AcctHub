@@ -3,7 +3,7 @@
 ## [1.0.0-rc.1] · PostgreSQL 版
 
 - 正式安装使用 Docker、独立 API、常驻任务和 PostgreSQL 16。正式前端与公开演示使用不同构建入口。
-- [演示商城](docs/worker-demo.md)使用 Cloudflare Workers 与独立 Neon 数据库，支持三个模拟账号、测试余额、每日重置和手动重置。
+- [演示商城](docs/worker-demo.md)使用 Cloudflare Workers 与独立 Neon 数据库，支持三个模拟账号、四渠道模拟充值、兑换码、拼团、套餐、限时秒杀、每日和手动重置。
 - 主分支 CI 成功后先核对预览站，再发布演示站。增加商城构建隔离、真实 Worker 运行时和三角色浏览器回归。
 - 修正 Linux 故障演练的网络与端口选择，并为非特权容器单独挂载公开根证书。
 
