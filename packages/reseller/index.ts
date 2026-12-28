@@ -25,6 +25,13 @@ export async function issueKey(db: Db, actor: Actor) {
   if (!row) throw new Conflict('CONFLICT');
   return { id: row.id, key };
 }
+// 条件撤销和签发共用事务，同一代密钥只能轮换一次。
+export function rotateAgentKey(db: Db, actor: Actor, id: string) {
+  return db.transaction(async (tx) => {
+    if (!(await revokeKey(tx, actor, id))) throw new Conflict('CONFLICT');
+    return issueKey(tx, actor);
+  });
+}
 export async function revokeKey(db: Db, actor: Actor, id: string) {
   const rows = await db.execute(sql`
  UPDATE reseller_keys SET revoked_at=clock_timestamp()
@@ -33,11 +40,27 @@ export async function revokeKey(db: Db, actor: Actor, id: string) {
 }
 
 // 业务操作与密钥、角色检查处于同一事务，撤销完成后旧凭据不能发起新操作。
-export async function withAgent<T>(db: Db, key: string, run: (tx: Db, actor: Actor) => Promise<T>) {
+export async function accessList(db: Db, actor: Actor, addresses?: string[]) {
+  const columns = sql`array(select host(ip) from unnest(reseller_addresses) as ip) as addresses`;
+  const owner = sql`tenant=${actor.tenant} and buyer=${actor.buyer} and role='agent' and not suspended`;
+  const [result] = await db.execute<{ addresses: string[] }>(
+    addresses
+      ? sql`update accounts set reseller_addresses=array(select distinct value::inet from jsonb_array_elements_text(${JSON.stringify(addresses)}::jsonb) order by 1) where ${owner} returning ${columns}`
+      : sql`select ${columns} from accounts where ${owner}`
+  );
+  if (!result) throw new Conflict('CONFLICT');
+  return result;
+}
+export async function withAgent<T>(
+  db: Db,
+  key: string,
+  run: (tx: Db, actor: Actor) => Promise<T>,
+  address?: string
+) {
   return db.transaction(async (tx) => {
     const [actor] = await tx.execute<Actor>(sql`
  SELECT tenant,buyer,role FROM reseller_keys JOIN accounts USING(tenant,buyer)
- WHERE digest=${digest(key)} AND revoked_at IS NULL AND role='agent' AND not suspended FOR SHARE`);
+ WHERE digest=${digest(key)} AND revoked_at IS NULL AND role='agent' AND not suspended AND (cardinality(reseller_addresses)=0 OR ${address ?? null}::inet=ANY(reseller_addresses)) FOR SHARE`);
     if (!actor) return null;
     await bindAgentTenant(tx, actor.tenant);
     return run(tx, actor);

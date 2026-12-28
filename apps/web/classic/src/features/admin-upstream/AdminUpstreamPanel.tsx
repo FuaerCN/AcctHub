@@ -269,7 +269,7 @@ export function AdminUpstreamPanel({
             items={items}
             itemsLoading={itemsQuery.isLoading}
             syncingId={syncingId}
-            products={products}
+            products={sourcesQuery.data?.local ?? products}
             bindModalItem={bindModalItem}
             onSelectSource={setSelectedSourceId}
             onSyncSource={handleSyncSource}
@@ -285,15 +285,7 @@ export function AdminUpstreamPanel({
       {view === 'ledger' && (
         <Suspense fallback={subTabFallback}>
           <LazyUpstreamLedgerTab
-            profitSummary={
-              ledgerQuery.data?.profit_summary ?? {
-                delivered_count: 0,
-                gross_revenue: 0,
-                total_commission: 0,
-                total_upstream_cost: 0,
-                net_profit: 0,
-              }
-            }
+            budget={ledgerQuery.data?.budget}
             exceptionOrders={ledgerQuery.data?.exception_orders ?? []}
             upOrders={ledgerQuery.data?.upstream_orders ?? []}
             sources={sources}

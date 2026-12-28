@@ -40,7 +40,13 @@ export async function fulfillment(db: Db, tenant: string) {
 
 export async function checkLimit(tx: Db, tenant: string, stage: 'reserve' | 'claim') {
   // 预留仅做预检。领取与改限额共用事务锁，拿锁后以新语句快照复核各渠道已交付数。
-  if (stage === 'claim') await lock(tx, tenant);
+  if (stage === 'claim') {
+    await lock(tx, tenant);
+    const [last] = await tx.execute(
+      sql`select held from delivery_holds where tenant=${tenant} order by version desc limit 1`
+    );
+    if (last?.held) throw new Conflict('PAUSED');
+  }
   const [full] = await tx.execute(sql`
  SELECT 1 FROM (SELECT minutes,capacity FROM fulfillment_limits WHERE tenant=${tenant} ORDER BY version DESC LIMIT 1) r
  WHERE r.capacity>0 AND EXISTS(
@@ -67,6 +73,23 @@ export async function needsReview(tx: Db, tenant: string, id: string) {
   );
   return !!row;
 }
+export async function deliveryStatus(tx: Db, tenant: string) {
+  const [row] = await tx.execute(sql`
+ select coalesce((select version from delivery_holds where tenant=${tenant} order by version desc limit 1),0) as version,
+ coalesce((select held from delivery_holds where tenant=${tenant} order by version desc limit 1),false) as held,
+ (select count(*)::int from purchases where tenant=${tenant} and ${pendingReview}) as reviews,
+ count(*) filter(where finished_at>now()-interval '5 minutes')::int as recent,count(*)::int as hourly
+ from purchases where tenant=${tenant} and state='claimed' and kind='card' and finished_at>now()-interval '1 hour'`);
+  return row;
+}
+export async function holdDelivery(tx: Db, actor: Actor, version: number, held: boolean, reason: string) {
+  await lock(tx, actor.tenant);
+  const [row] = await tx.execute(sql`insert into delivery_holds(tenant,version,actor,held,reason)
+ select ${actor.tenant},${version + 1},${actor.buyer},${held},${reason}
+ where (select coalesce(max(version),0) from delivery_holds where tenant=${actor.tenant})=${version}
+ on conflict do nothing returning version`);
+  if (!row) throw new Conflict('STALE');
+}
 export async function reviews(db: Db, { tenant, buyer }: Actor, page: number) {
   const items =
     await db.execute(sql`SELECT p.id,p.title,p.price::text,p.created_at AS created,p.buyer=${buyer} AS own,
@@ -78,14 +101,14 @@ export async function reviews(db: Db, { tenant, buyer }: Actor, page: number) {
  ORDER BY r.requested_at,r.order_id LIMIT 21 OFFSET ${page * 20}`);
   return { items: items.slice(0, 20), more: items.length > 20 };
 }
-export async function approve(db: Db, { tenant, buyer, role }: Actor, id: string) {
+export async function approve(db: Db, { tenant, buyer, role }: Actor, id: string, note = '') {
   if (role !== 'admin') return false;
   return db.transaction(async (tx) => {
     const [row] = await tx.execute(sql`SELECT FROM purchases WHERE tenant=${tenant} AND id=${id}
  AND buyer<>${buyer} AND state='reserved' FOR UPDATE`);
     if (!row) return false;
-    const rows = await tx.execute(sql`INSERT INTO fulfillment_approvals(tenant,order_id,actor)
- SELECT tenant,order_id,${buyer} FROM fulfillment_reviews WHERE tenant=${tenant} AND order_id=${id}
+    const rows = await tx.execute(sql`INSERT INTO fulfillment_approvals(tenant,order_id,actor,note)
+ SELECT tenant,order_id,${buyer},${note} FROM fulfillment_reviews WHERE tenant=${tenant} AND order_id=${id}
  ON CONFLICT DO NOTHING RETURNING order_id`);
     return rows.length === 1;
   });

@@ -1,14 +1,17 @@
+import { financeActions } from './admin-finance';
+import { publish } from './articles';
+import { publishPopup } from './branch-content';
+import { overview } from './management';
+import { navigationApi } from './navigation';
+import { session } from './orders.api';
+import { productApi } from './product-editor';
+import { supportApi } from './support.api';
+
 /**
  * 运营总控后台与财务对账领域 API 客户端
  */
 
-import type { AdminAuditLogsQuery } from '../../shared/index';
-import type {
-  EmailDeliveryLogRow,
-  SiteMailConfigPublic,
-  SupportTicketRecord,
-  TicketMessageRecord,
-} from '../types';
+import type { EmailDeliveryLogRow, SiteMailConfigPublic } from '../types';
 import type {
   AdminAuditLogRow,
   AdminCashflowsResponse,
@@ -17,7 +20,8 @@ import type {
   FinanceReconciliationResponse,
 } from './admin.types';
 import { adminMembersApi } from './admin-members.api';
-import { apiDownloadBlob, apiRequest } from './http';
+import { auditLogs, downloadAuditLogsCsv, downloadFinanceCsv, financeReconciliation } from './admin-reports';
+import { apiRequest } from './http';
 
 export type {
   AdminAuditLogRow,
@@ -26,8 +30,6 @@ export type {
   AdminMemberTransactionsResponse,
   FinanceReconciliationResponse,
 };
-
-type AuditFilters = Partial<Pick<AdminAuditLogsQuery, 'action' | 'target_type' | 'q' | 'days'>>;
 
 type AgentTierLossPreview = {
   loss_confirmation: string | null;
@@ -42,41 +44,18 @@ type AgentTierLossPreview = {
   }>;
 };
 
-function auditQueryString(filters?: AuditFilters): string {
-  const sp = new URLSearchParams();
-  if (filters?.action) sp.set('action', filters.action);
-  if (filters?.target_type) sp.set('target_type', filters.target_type);
-  if (filters?.q) sp.set('q', filters.q);
-  if (filters?.days) sp.set('days', String(filters.days));
-  return sp.size ? `?${sp.toString()}` : '';
-}
-
 export const adminApi = {
-  overview: (signal?: AbortSignal) =>
-    apiRequest<Record<string, unknown>>('/api/admin/overview', { signal }, { admin: true }),
-
+  overview,
   ...adminMembersApi,
 
-  financeReconciliation: (days = 30) =>
-    apiRequest<FinanceReconciliationResponse>(
-      `/api/admin/finance/reconciliation?days=${days}`,
-      {},
-      { admin: true }
-    ),
-
-  downloadFinanceCsv: (days = 30) =>
-    apiDownloadBlob(`/api/admin/finance/reconciliation/csv?days=${days}`, { admin: true }),
-
+  financeReconciliation,
+  downloadFinanceCsv,
   updateSettings: (settings: Record<string, string>) =>
-    apiRequest('/api/admin/settings', { method: 'PUT', body: JSON.stringify(settings) }, { admin: true }),
+    settings.downline_popup_version && Object.keys(settings).every((k) => k.startsWith('downline_popup_'))
+      ? publishPopup(session(), settings)
+      : apiRequest('/api/admin/settings', { method: 'PUT', body: JSON.stringify(settings) }, { admin: true }),
 
-  deleteDownlinePopupHistory: (historyId: string) =>
-    apiRequest<{ ok: boolean; items: unknown[] }>(
-      `/api/admin/downline-popup-history/${encodeURIComponent(historyId)}`,
-      { method: 'DELETE' },
-      { admin: true }
-    ),
-
+  deleteDownlinePopupHistory: (historyId: string) => publishPopup(session(), {}, historyId),
   updateSaasConfig: (payload: {
     neutral_base_domain?: string;
     saas_cname_target?: string;
@@ -92,73 +71,11 @@ export const adminApi = {
       { admin: true }
     ),
 
-  reviewWithdrawal: (withdrawalId: number, payload: { action: 'paid' | 'rejected'; admin_note?: string }) =>
-    apiRequest<{ ok: boolean; status: string }>(
-      `/api/admin/withdrawals/${withdrawalId}`,
-      { method: 'PUT', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
+  ...financeActions,
 
-  createCoupon: (payload: {
-    code?: string;
-    name: string;
-    discount_type: 'fixed' | 'percent';
-    discount_value: number;
-    min_order_amount: number;
-    max_uses: number;
-    expires_at?: string;
-  }) =>
-    apiRequest<{ ok: boolean; id: number; code: string }>(
-      '/api/admin/coupons',
-      { method: 'POST', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
-
-  toggleCoupon: (id: number, is_active: number) =>
-    apiRequest<{ ok: boolean }>(
-      `/api/admin/coupons/${id}`,
-      { method: 'PUT', body: JSON.stringify({ is_active }) },
-      { admin: true }
-    ),
-
-  deleteCoupon: (id: number) =>
-    apiRequest<{ ok: boolean }>(`/api/admin/coupons/${id}`, { method: 'DELETE' }, { admin: true }),
-
-  generateCdks: (payload: { amount: number; count: number; batch_note?: string; prefix?: string }) =>
-    apiRequest<{ ok: boolean; generated: string[]; count: number }>(
-      '/api/admin/cdks/generate',
-      { method: 'POST', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
-
-  deleteCdk: (id: number) =>
-    apiRequest<{ ok: boolean }>(`/api/admin/cdks/${id}`, { method: 'DELETE' }, { admin: true }),
-
-  getTicket: (id: number) =>
-    apiRequest<{
-      ticket: SupportTicketRecord;
-      messages: TicketMessageRecord[];
-      replacementMailStatus: string | null;
-    }>(`/api/admin/tickets/${id}`, {}, { admin: true }),
-
-  replyTicket: (
-    id: number,
-    content: string,
-    status: 'admin_replied' | 'resolved' | 'closed' = 'admin_replied'
-  ) =>
-    apiRequest<{ ok: boolean; status: string }>(
-      `/api/admin/tickets/${id}/reply`,
-      { method: 'POST', body: JSON.stringify({ content, status }) },
-      { admin: true }
-    ),
-
-  updateTicketStatus: (id: number, status: string) =>
-    apiRequest<{ ok: boolean }>(
-      `/api/admin/tickets/${id}/status`,
-      { method: 'PUT', body: JSON.stringify({ status }) },
-      { admin: true }
-    ),
-
+  getTicket: supportApi.adminDetail,
+  replyTicket: supportApi.adminReply,
+  updateTicketStatus: supportApi.adminStatus,
   updateNotifyConfig: (payload: {
     tg_bot_token?: string;
     clear_tg_token?: boolean;
@@ -180,131 +97,15 @@ export const adminApi = {
       { admin: true }
     ),
 
-  createGroup: (payload: { slug: string; name: string; name_en: string; sort_order: number }) =>
-    apiRequest('/api/admin/groups', { method: 'POST', body: JSON.stringify(payload) }, { admin: true }),
-
-  updateGroup: (
-    id: number,
-    payload: { name?: string; name_en?: string; sort_order?: number; is_active?: number }
-  ) =>
-    apiRequest(`/api/admin/groups/${id}`, { method: 'PUT', body: JSON.stringify(payload) }, { admin: true }),
-
-  reorderGroups: (ordered_ids: number[]) =>
-    apiRequest<{ ok: boolean }>(
-      '/api/admin/groups/reorder',
-      { method: 'PUT', body: JSON.stringify({ ordered_ids }) },
-      { admin: true }
-    ),
-
-  deleteGroup: (id: number) => apiRequest(`/api/admin/groups/${id}`, { method: 'DELETE' }, { admin: true }),
-
-  createCategory: (payload: {
-    group_id: number;
-    slug: string;
-    name: string;
-    name_en: string;
-    icon: string;
-    badge_text: string;
-    schema_type: string;
-    sort_order: number;
-  }) =>
-    apiRequest('/api/admin/categories', { method: 'POST', body: JSON.stringify(payload) }, { admin: true }),
-
-  updateCategory: (
-    id: number,
-    payload: {
-      group_id?: number;
-      name?: string;
-      name_en?: string;
-      icon?: string;
-      badge_text?: string;
-      sort_order?: number;
-    }
-  ) =>
-    apiRequest(
-      `/api/admin/categories/${id}`,
-      { method: 'PUT', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
-
-  reorderCategories: (ordered_ids: number[]) =>
-    apiRequest<{ ok: boolean }>(
-      '/api/admin/categories/reorder',
-      { method: 'PUT', body: JSON.stringify({ ordered_ids }) },
-      { admin: true }
-    ),
-
-  deleteCategory: (id: number) =>
-    apiRequest(`/api/admin/categories/${id}`, { method: 'DELETE' }, { admin: true }),
-
-  createProduct: (payload: Record<string, unknown>) =>
-    apiRequest<{ id: number; ok: boolean }>(
-      '/api/admin/products',
-      { method: 'POST', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
-
-  updateProduct: (id: number, payload: Record<string, unknown>) =>
-    apiRequest(
-      `/api/admin/products/${id}`,
-      { method: 'PUT', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
-
-  deleteProduct: (id: number) =>
-    apiRequest(`/api/admin/products/${id}`, { method: 'DELETE' }, { admin: true }),
-
-  listCards: (productId: number) =>
-    apiRequest<{
-      cards: Array<{
-        id: number;
-        product_id: number;
-        spec_id: string;
-        card_content: string;
-        status: string;
-        is_loop?: number;
-        order_no: string | null;
-        created_at: string;
-        sold_at: string | null;
-      }>;
-    }>(`/api/admin/products/${productId}/cards`, {}, { admin: true }),
-
-  deleteCard: (cardId: number) =>
-    apiRequest(`/api/admin/cards/${cardId}`, { method: 'DELETE' }, { admin: true }),
-
-  importCards: (
-    productId: number,
-    specId: string,
-    lines: string,
-    options?: { is_loop?: boolean; dedupe?: boolean }
-  ) =>
-    apiRequest<{ imported: number; duplicates: number; rejected_samples: number }>(
-      `/api/admin/products/${productId}/cards`,
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          spec_id: specId,
-          lines,
-          is_loop: options?.is_loop,
-          dedupe: options?.dedupe,
-        }),
-      },
-      { admin: true }
-    ),
-
+  ...navigationApi,
+  ...productApi,
   createAnnouncement: (payload: {
     title: string;
     content: string;
     level: string;
     audience?: 'storefront' | 'direct_downlines';
     is_pinned: boolean;
-  }) =>
-    apiRequest(
-      '/api/admin/announcements',
-      { method: 'POST', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
-
+  }) => publish('notice', payload),
   updateAnnouncement: (
     id: number,
     payload: {
@@ -314,26 +115,15 @@ export const adminApi = {
       audience?: 'storefront' | 'direct_downlines';
       is_pinned?: boolean;
     }
-  ) =>
-    apiRequest(
-      `/api/admin/announcements/${id}`,
-      { method: 'PUT', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
-
-  deleteAnnouncement: (id: number) =>
-    apiRequest(`/api/admin/announcements/${id}`, { method: 'DELETE' }, { admin: true }),
-
+  ) => publish('notice', payload, id),
+  deleteAnnouncement: (id: number) => publish('notice', {}, id, true),
   createHelp: (payload: { category: string; title: string; content: string; sort_order?: number }) =>
-    apiRequest('/api/admin/help', { method: 'POST', body: JSON.stringify(payload) }, { admin: true }),
-
+    publish('help', payload),
   updateHelp: (
     id: number,
     payload: { category?: string; title?: string; content?: string; sort_order?: number }
-  ) => apiRequest(`/api/admin/help/${id}`, { method: 'PUT', body: JSON.stringify(payload) }, { admin: true }),
-
-  deleteHelp: (id: number) => apiRequest(`/api/admin/help/${id}`, { method: 'DELETE' }, { admin: true }),
-
+  ) => publish('help', payload, id),
+  deleteHelp: (id: number) => publish('help', {}, id, true),
   updateAgent: (
     id: number,
     payload: {
@@ -441,16 +231,8 @@ export const adminApi = {
       { admin: true }
     ),
 
-  auditLogs: (filters?: AuditFilters) =>
-    apiRequest<{ logs: AdminAuditLogRow[] }>(
-      `/api/admin/audit-logs${auditQueryString(filters)}`,
-      {},
-      { admin: true }
-    ),
-
-  downloadAuditLogsCsv: (filters?: AuditFilters) =>
-    apiDownloadBlob(`/api/admin/audit-logs/csv${auditQueryString(filters)}`, { admin: true }),
-
+  auditLogs,
+  downloadAuditLogsCsv,
   syncPaymentFx: () =>
     apiRequest<{
       ok: boolean;

@@ -357,7 +357,10 @@ try {
       await page.click('#nav-manage');
       const desk = page.locator('#merchant-desk');
 
+      // 概览异步加载后会把选项卡向下推，先等布局稳定再点击。
+      await expect(desk.locator('details > summary').first()).toBeVisible();
       await desk.locator('#desk-panel').getByRole('button', { name: '订单资金明细', exact: true }).click();
+      await expect(desk.locator('#desk-lookup')).toHaveAttribute('aria-pressed', 'true');
       await desk.locator('[name=order]').fill(claimed);
       await desk.locator('button[type=submit]').click();
       await expect(desk).toContainText('最近 100 条凭证');

@@ -122,6 +122,7 @@ export function useAgentTierPay(opts: {
     try {
       const res = await rechargeMutation.mutateAsync({
         target_tier_id: tier.id,
+        target_tier_code: tier.code,
         payment_method: payload.paymentMethod,
         desired_slug: payload.desiredSlug,
         desired_brand_name: payload.desiredBrandName,

@@ -1,0 +1,103 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { currentReceipt, type RechargeInput, recharge, rechargeHistory } from './recharge.api';
+
+vi.mock('./orders.api', () => ({ session: () => 'test' }));
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const create = (method: RechargeInput['method']): RechargeInput => ({
+  method,
+  cents: '2000',
+  requestId: crypto.randomUUID(),
+  channel: 'alipay',
+});
+const endpoint = (responses: unknown[]) => {
+  vi.stubGlobal('__ACCTHUB_SANDBOX__', false);
+  const calls: string[] = [];
+  vi.stubGlobal('fetch', async (url: string) => {
+    calls.push(url);
+    const body = responses.shift();
+    if (!body) throw new Error('没有对应的测试响应');
+    return Response.json(body);
+  });
+  return calls;
+};
+
+it('充值仅识别当前订单和金额的支付结果，未知状态不可视为到账', async () => {
+  const id = crypto.randomUUID();
+  const calls = endpoint([
+    { id, url: 'https://checkout.stripe.com/pay' },
+    {
+      enabled: true,
+      items: [
+        { id: crypto.randomUUID(), cents: '2000', state: 'paid' },
+        { id, cents: '2000', state: 'unknown' },
+      ],
+    },
+    { enabled: true, items: [{ id, cents: '1000', state: 'paid' }] },
+    { state: 'paid' },
+  ]);
+  const item = await recharge(create('Stripe'));
+  expect(item.state).toBe('pending');
+  expect((await currentReceipt(item)).state).toBe('unknown');
+  await expect(currentReceipt(item)).rejects.toThrow('NOT_FOUND');
+  expect((await currentReceipt(item, true)).state).toBe('paid');
+  expect(calls.at(-1)).toBe(`/api/topups/${id}/check`);
+});
+
+it('支付单按实际渠道创建，单渠道不可用不影响其他渠道', async () => {
+  const id = crypto.randomUUID();
+  endpoint([
+    null,
+    { enabled: true, items: [] },
+    { enabled: true, items: [] },
+    { networks: [{ network: 'TRC20' }], items: [] },
+    { action: 'https://example.org/api/pay/submit', fields: { out_trade_no: id } },
+    { id, state: 'pending', qr: 'https://qr.alipay.com/pay' },
+  ]);
+  expect(await rechargeHistory()).toMatchObject({
+    methods: ['Alipay', 'Epay', 'TRC20'],
+    unavailable: ['Stripe'],
+  });
+  expect(await recharge(create('Epay'))).toMatchObject({ id, state: 'pending' });
+  expect(await recharge(create('Alipay'))).toMatchObject({ id, qr: 'https://qr.alipay.com/pay' });
+});
+
+it('链上同金额订单按本人、网络、请求标识绑定精确尾数', async () => {
+  const input = create('TRC20');
+  const own = {
+    id: crypto.randomUUID(),
+    own: true,
+    requestId: input.requestId,
+    network: 'TRC20',
+    address: 'test',
+    contract: 'test',
+    units: '27395',
+    cents: '2000',
+    expires: '2030-01-01',
+    required: 12,
+    state: 'open',
+    reason: null,
+    hash: null,
+  };
+  const calls = endpoint([
+    { ok: true },
+    {
+      networks: [],
+      items: [{ ...own, id: crypto.randomUUID(), requestId: crypto.randomUUID(), units: '27396' }, own],
+    },
+  ]);
+  expect(await recharge(input)).toMatchObject({ id: own.id, chain: { units: own.units } });
+  expect(calls).toEqual(['/api/usdt/quote', '/api/usdt']);
+});
+
+it('演示充值只能走模拟收银台且金额固定', async () => {
+  const calls = endpoint([{ paid: ['USDT'] }]);
+  vi.stubGlobal('__ACCTHUB_SANDBOX__', true);
+  const input = create('USDT');
+  await expect(recharge({ ...input, cents: '1000' })).rejects.toThrow('INVALID');
+  expect(await recharge(input)).toMatchObject({ state: 'paid' });
+  expect(calls).toEqual(['/api/demo/cashier']);
+});

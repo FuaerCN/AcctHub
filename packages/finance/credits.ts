@@ -6,11 +6,11 @@ import { holdRefund } from './refund-routing.ts';
 // 直属邀请人与消费金政策均在下单时取快照。即使分佣计划向下取整为零，也不能再发消费金。
 export async function planCredit(tx: Db, tenant: string, id: string) {
   await tx.execute(sql`INSERT INTO credit_plans(tenant,order_id,inviter,version,cents)
- SELECT p.tenant,p.id,r.inviter,c.version,floor((p.price-p.cost)::numeric*c.bps/10000)::bigint
+ SELECT p.tenant,p.id,r.inviter,c.version,least(nullif(c.maximum_cents,0),floor((p.price-p.cost)::numeric*c.bps/10000))::bigint
  FROM purchases p JOIN referrals r ON r.tenant=p.tenant AND r.buyer=p.buyer
  JOIN accounts a ON a.tenant=r.tenant AND a.buyer=r.inviter
- CROSS JOIN (SELECT version,bps FROM credit_rates WHERE tenant=${tenant} ORDER BY version DESC LIMIT 1) c
- WHERE p.tenant=${tenant} AND p.id=${id} AND p.promo_cents=0 AND r.bps=0
+ CROSS JOIN (SELECT version,bps,minimum_cents,maximum_cents,enabled FROM credit_rates WHERE tenant=${tenant} ORDER BY version DESC LIMIT 1) c
+ WHERE p.tenant=${tenant} AND p.id=${id} AND c.enabled AND p.price>=c.minimum_cents AND p.promo_cents=0 AND r.bps=0
  AND a.role='member' AND NOT a.suspended AND a.password_hash<>'guest'
  AND (p.price-p.cost)::numeric*c.bps>=10000
  AND NOT EXISTS(SELECT 1 FROM commission_plan cp WHERE cp.tenant=p.tenant AND cp.purchase=p.id)`);

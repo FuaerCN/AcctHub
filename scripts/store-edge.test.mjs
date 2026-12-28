@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { networkPolicy } from '../apps/api/network.ts';
+import { clientAddress, networkPolicy } from '../apps/api/network.ts';
 import { caddyfile } from './store-edge.mjs';
 
 const main = { STORE_ORIGIN: 'https://main.invalid' };
@@ -95,4 +95,17 @@ test('多节点按显式次序选择就绪实例，不为交易请求设置重�
     ['a..b:99'],
   ])
     assert.throws(() => caddyfile({ ...main, STORE_API_NODES: JSON.stringify(nodes) }));
+});
+
+test('即使没有全局黑名单，也只有配置的代理可提供分销来源地址', () => {
+  const check = networkPolicy({ STORE_EDGE_PROXY_IP: '192.0.2.3' });
+  const req = new Request('https://main.invalid/api/reseller/v1/products', {
+    headers: { 'X-AcctHub-Client-IP': '192.0.2.7' },
+  });
+  check(req, '::ffff:192.0.2.1');
+  assert.equal(clientAddress(req), '192.0.2.1');
+  check(req, '192.0.2.3');
+  assert.equal(clientAddress(req), '192.0.2.7');
+  check(req);
+  assert.equal(clientAddress(req), undefined);
 });

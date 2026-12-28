@@ -2,17 +2,12 @@
  * 上游货源对接、选品同步、SKU 路由与采购账本 API 客户端
  */
 
-import type {
-  UpstreamBindingRecord,
-  UpstreamExceptionOrderRecord,
-  UpstreamItemRecord,
-  UpstreamNormalizedPreview,
-  UpstreamOrderLedgerRecord,
-  UpstreamSourceInput,
-  UpstreamSourceRecord,
-  UpstreamSyncLogRecord,
-} from '../types';
-import { apiRequest } from './http';
+import type { UpstreamSourceInput } from '../types';
+import * as upstream from './upstream-console';
+
+async function unavailable<T>(index: number): Promise<T> {
+  return upstream.unsupported(index);
+}
 
 export type {
   UpstreamBindingRecord,
@@ -31,75 +26,33 @@ export type {
 } from '../types';
 
 export const upstreamApi = {
-  listSources: () =>
-    apiRequest<{
-      sources: UpstreamSourceRecord[];
-      logs: UpstreamSyncLogRecord[];
-      summary?: { pending_orders: number; failed_orders: number };
-    }>('/api/admin/upstreams', {}, { admin: true }),
+  setBudget: upstream.setBudget,
+  listSources: () => upstream.directory(),
 
-  createSource: (payload: UpstreamSourceInput, creationKey: string) =>
-    apiRequest<{ id: number; ok: boolean }>(
-      '/api/admin/upstreams',
-      { method: 'POST', headers: { 'Idempotency-Key': creationKey }, body: JSON.stringify(payload) },
-      { admin: true }
-    ),
+  createSource: (_payload: UpstreamSourceInput, _creationKey: string) =>
+    unavailable<{ id: number; ok: boolean }>(0),
 
   updateSource: (
     id: number,
     payload: Partial<UpstreamSourceInput> & {
+      version?: number;
       clear_api_key?: boolean;
       clear_api_secret?: boolean;
       clear_webhook_secret?: boolean;
       clear_proxy_relay_token?: boolean;
       cached_balance?: number;
     }
-  ) =>
-    apiRequest<{ ok: boolean }>(
-      `/api/admin/upstreams/${id}`,
-      { method: 'PUT', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
+  ) => upstream.configure(id, payload),
 
-  deleteSource: (id: number) =>
-    apiRequest<{ ok: boolean }>(`/api/admin/upstreams/${id}`, { method: 'DELETE' }, { admin: true }),
+  deleteSource: (_id: number) => unavailable<{ ok: boolean }>(0),
 
-  testSource: (id: number) =>
-    apiRequest<{ ok: boolean; count: number; balance?: number | null; preview: UpstreamNormalizedPreview[] }>(
-      `/api/admin/upstreams/${id}/test`,
-      { method: 'POST' },
-      { admin: true }
-    ),
+  testSource: (id: number) => upstream.test(id),
 
-  checkBalance: (id: number) =>
-    apiRequest<{
-      ok: boolean;
-      status: string;
-      balance: number | null;
-      low_balance: boolean;
-      currency: string;
-      error?: string;
-    }>(`/api/admin/upstreams/${id}/balance`, { method: 'POST' }, { admin: true }),
+  checkBalance: (id: number) => upstream.balance(id),
 
-  syncSource: (id: number) =>
-    apiRequest<{
-      ok: boolean;
-      fetched_count: number;
-      synced_count: number;
-      out_of_stock_count: number;
-      skipped_count: number;
-      balance?: number | null;
-      alerts: string[];
-      duration_ms: number;
-      message: string;
-    }>(`/api/admin/upstreams/${id}/sync`, { method: 'POST' }, { admin: true }),
+  syncSource: (id: number) => upstream.sync(id),
 
-  listItems: (sourceId: number) =>
-    apiRequest<{ items: UpstreamItemRecord[] }>(
-      `/api/admin/upstreams/${sourceId}/items`,
-      {},
-      { admin: true }
-    ),
+  listItems: (sourceId: number) => upstream.inventory(sourceId),
 
   updateItem: (
     itemId: number,
@@ -110,19 +63,9 @@ export const upstreamApi = {
       lock_local_content?: boolean;
       fulfillment_mode?: 'upstream_only' | 'local_first';
     }
-  ) =>
-    apiRequest<{ ok: boolean; status?: string; local_product_id?: number; alerts?: string[] }>(
-      `/api/admin/upstreams/items/${itemId}`,
-      { method: 'PUT', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
+  ) => upstream.itemAction(itemId, payload.action),
 
-  listBindings: (productId?: number) =>
-    apiRequest<{ bindings: UpstreamBindingRecord[] }>(
-      `/api/admin/upstreams/bindings/list${productId ? `?product_id=${productId}` : ''}`,
-      {},
-      { admin: true }
-    ),
+  listBindings: (productId?: number) => upstream.bindings(productId),
 
   saveBinding: (payload: {
     product_id: number;
@@ -136,12 +79,7 @@ export const upstreamApi = {
     cached_cost?: number;
     cached_stock?: number;
     is_enabled?: boolean;
-  }) =>
-    apiRequest<{ ok: boolean; id?: number }>(
-      '/api/admin/upstreams/bindings',
-      { method: 'POST', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
+  }) => upstream.save(payload),
 
   updateBinding: (
     bindingId: number,
@@ -155,76 +93,33 @@ export const upstreamApi = {
       is_enabled?: boolean;
       reset_circuit?: boolean;
     }
-  ) =>
-    apiRequest<{ ok: boolean }>(
-      `/api/admin/upstreams/bindings/${bindingId}?product_id=${productId}`,
-      { method: 'PUT', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
+  ) => upstream.modify(bindingId, productId, payload),
 
-  deleteBinding: (bindingId: number, productId: number) =>
-    apiRequest<{ ok: boolean }>(
-      `/api/admin/upstreams/bindings/${bindingId}?product_id=${productId}`,
-      { method: 'DELETE' },
-      { admin: true }
-    ),
+  deleteBinding: (bindingId: number, productId: number) => upstream.modify(bindingId, productId),
 
-  pullCards: (bindingId: number, quantity: number) =>
-    apiRequest<{ ok: boolean; imported: number; upstreamOrderNo: string; cost: number; cards: string[] }>(
-      `/api/admin/upstreams/bindings/${bindingId}/pull-cards`,
-      { method: 'POST', body: JSON.stringify({ quantity }) },
-      { admin: true }
-    ),
+  pullCards: (bindingId: number, quantity: number) => upstream.pull(bindingId, quantity),
 
-  getLedger: () =>
-    apiRequest<{
-      upstream_orders: UpstreamOrderLedgerRecord[];
-      exception_orders: UpstreamExceptionOrderRecord[];
-      profit_summary: {
-        delivered_count: number;
-        gross_revenue: number;
-        total_commission: number;
-        total_upstream_cost: number;
-        net_profit: number;
-      };
-    }>('/api/admin/upstreams/orders/ledger', {}, { admin: true }),
+  getLedger: () => upstream.ledger(),
 
-  pollOrder: (upOrderId: number) =>
-    apiRequest<{ ok: boolean; status: string; cards: string[]; errorMessage: string }>(
-      `/api/admin/upstreams/orders/${upOrderId}/poll`,
-      { method: 'POST' },
-      { admin: true }
-    ),
+  pollOrder: (upOrderId: number) => upstream.poll(upOrderId),
 
-  retryFailedOrder: (orderNo: string, sourceId?: number) =>
-    apiRequest<{ ok: boolean; status: string; upstream_order_no?: string; message?: string }>(
-      `/api/admin/upstreams/local-orders/${encodeURIComponent(orderNo)}/retry`,
-      { method: 'POST', body: JSON.stringify(sourceId ? { source_id: sourceId } : {}) },
-      { admin: true }
-    ),
+  retryFailedOrder: (_orderNo: string, _sourceId?: number) =>
+    unavailable<{ ok: boolean; status: string; upstream_order_no?: string; message?: string }>(10),
 
   manualFulfillOrder: (
-    orderNo: string,
-    payload: { cards_text: string; upstream_order_no?: string; upstream_cost?: number }
+    _orderNo: string,
+    _payload: { cards_text: string; upstream_order_no?: string; upstream_cost?: number }
   ) =>
-    apiRequest<{ ok: boolean; status: string; mail_status: 'pending' | 'sent' | 'disabled' | 'failed' }>(
-      `/api/admin/upstreams/local-orders/${encodeURIComponent(orderNo)}/manual-fulfill`,
-      { method: 'POST', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
+    unavailable<{ ok: boolean; status: string; mail_status: 'pending' | 'sent' | 'disabled' | 'failed' }>(10),
 
-  refundFailedOrderToBalance: (orderNo: string, walletCompensation: boolean) =>
-    apiRequest<{ ok: boolean; refundedToWallet: boolean; amount: number }>(
-      `/api/admin/upstreams/local-orders/${encodeURIComponent(orderNo)}/refund-balance`,
-      { method: 'POST', body: JSON.stringify({ walletCompensation }) },
-      { admin: true }
-    ),
+  refundFailedOrderToBalance: (_orderNo: string, _walletCompensation: boolean) =>
+    unavailable<{ ok: boolean; refundedToWallet: boolean; amount: number }>(10),
 
   replaceTicketViaUpstream: (
-    ticketId: number,
-    payload: { quantity?: number; source_id?: number; note?: string }
+    _ticketId: number,
+    _payload: { quantity?: number; source_id?: number; note?: string }
   ) =>
-    apiRequest<{
+    unavailable<{
       ok: boolean;
       status: string;
       mailStatus: string;
@@ -233,15 +128,6 @@ export const upstreamApi = {
       upstreamOrderNo: string;
       upstreamSourceName: string;
       cost: number;
-    }>(
-      `/api/admin/upstreams/tickets/${ticketId}/replace-via-upstream`,
-      { method: 'POST', body: JSON.stringify(payload) },
-      { admin: true }
-    ),
-  retryReplacementEmail: (ticketId: number) =>
-    apiRequest<{ mailStatus: string }>(
-      `/api/admin/upstreams/tickets/${ticketId}/retry-replacement-email`,
-      { method: 'POST' },
-      { admin: true }
-    ),
+    }>(10),
+  retryReplacementEmail: (_ticketId: number) => unavailable<{ mailStatus: string }>(10),
 };

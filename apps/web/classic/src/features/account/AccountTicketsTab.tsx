@@ -5,6 +5,7 @@
 import { Loader2, Plus, Send } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { TICKET_CATEGORIES } from '../../../shared/constants/enums';
+import { PaginationBar } from '../../components/ui/PaginationBar';
 import { WarrantyStatusBadge } from '../../components/WarrantyStatusBadge';
 import { fmt } from '../../i18n';
 import { useAccountI18n } from '../../i18n/namespaces/account';
@@ -43,16 +44,20 @@ export function AccountTicketsTab({ presetTicket, onClearPreset, onToast, onErro
     [acc]
   );
   const autoSubjectRef = useRef('');
-  const ticketsQuery = useAccountTicketsQuery(true);
+  const [page, setPage] = useState(1);
+  const ticketsQuery = useAccountTicketsQuery(true, page);
   const ordersQuery = useAccountOrdersQuery(true);
   const createTicketMutation = useCreateTicketMutation();
   const tickets = ticketsQuery.data?.tickets ?? [];
-  const orders = ordersQuery.data?.pages.flatMap((page) => page.orders) ?? [];
 
   const [newTicketOpen, setNewTicketOpen] = useState(false);
   const [tkOrderNo, setTkOrderNo] = useState('');
   const [manualOrderMode, setManualOrderMode] = useState(false);
   const [tkCategory, setTkCategory] = useState<string>('after_sale');
+  const orders = useMemo(() => {
+    const all = ordersQuery.data?.pages.flatMap((page) => page.orders) ?? [];
+    return tkCategory === 'after_sale' ? all.filter((o) => o.status === 'delivered') : all;
+  }, [ordersQuery.data, tkCategory]);
   const [tkSubject, setTkSubject] = useState('');
   const [tkContent, setTkContent] = useState('');
   const tkSubmitting = createTicketMutation.isPending;
@@ -73,13 +78,16 @@ export function AccountTicketsTab({ presetTicket, onClearPreset, onToast, onErro
     if (!presetTicket) return;
     setTkCategory(presetTicket.category || 'after_sale');
     setTkOrderNo(presetTicket.orderNo);
-    setManualOrderMode(false);
+    setManualOrderMode(
+      !!presetTicket.orderNo &&
+        !ordersQuery.data?.pages.some((p) => p.orders.some((o) => o.order_no === presetTicket.orderNo))
+    );
     autoSubjectRef.current = presetTicket.subject;
     setTkSubject(presetTicket.subject);
     setNewTicketOpen(true);
     setActiveTicketId(null);
     onClearPreset();
-  }, [presetTicket, onClearPreset]);
+  }, [presetTicket, onClearPreset, ordersQuery.data]);
 
   const selectedOrderRecord = useMemo(
     () => orders.find((o) => o.order_no === tkOrderNo.trim()) || null,
@@ -134,6 +142,7 @@ export function AccountTicketsTab({ presetTicket, onClearPreset, onToast, onErro
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            if (tkSubmitting) return;
             if (tkCategory === 'after_sale' && !tkOrderNo.trim()) {
               onError(acc.tkNeedOrderErr);
               return;
@@ -152,6 +161,8 @@ export function AccountTicketsTab({ presetTicket, onClearPreset, onToast, onErro
               autoSubjectRef.current = '';
               setManualOrderMode(false);
               setNewTicketOpen(false);
+              setPage(1);
+              setActiveTicketId(res.id);
               onToast(fmt(acc.tkSubmittedToast, { ticketNo: res.ticket_no }));
             } catch (err) {
               onError(err instanceof Error ? err.message : acc.tkSubmitFailErr);
@@ -260,6 +271,17 @@ export function AccountTicketsTab({ presetTicket, onClearPreset, onToast, onErro
             </div>
           </div>
 
+          {!manualOrderMode && ordersQuery.hasNextPage && (
+            <button
+              type="button"
+              disabled={ordersQuery.isFetchingNextPage}
+              onClick={() => void ordersQuery.fetchNextPage()}
+              className="text-xs underline cursor-pointer"
+              style={{ color: 'var(--accent)' }}
+            >
+              {acc.ordersLoadMore}
+            </button>
+          )}
           {selectedOrderSnapshot && (
             <Suspense fallback={null}>
               <LazyTicketOrderCard order={selectedOrderSnapshot} title={acc.tkSelectedOrderCardTitle} />
@@ -272,6 +294,7 @@ export function AccountTicketsTab({ presetTicket, onClearPreset, onToast, onErro
             </label>
             <input
               id="tk-subject"
+              maxLength={200}
               type="text"
               required
               value={tkSubject}
@@ -286,6 +309,7 @@ export function AccountTicketsTab({ presetTicket, onClearPreset, onToast, onErro
             </label>
             <textarea
               id="tk-content"
+              maxLength={1500}
               rows={4}
               required
               value={tkContent}
@@ -310,8 +334,14 @@ export function AccountTicketsTab({ presetTicket, onClearPreset, onToast, onErro
         </form>
       )}
 
+      {(ticketsQuery.isError || activeTicketQuery.isError) && (
+        <p role="alert" className="text-xs" style={{ color: 'var(--danger)' }}>
+          {(activeTicketQuery.error ?? ticketsQuery.error)?.message}
+        </p>
+      )}
       {activeTicket ? (
         <Suspense
+          key={activeTicket.ticket.id}
           fallback={
             <div className="paper-card rounded-2xl p-10 flex justify-center">
               <Loader2 className="w-5 h-5 animate-spin" style={{ color: 'var(--accent)' }} />
@@ -336,7 +366,7 @@ export function AccountTicketsTab({ presetTicket, onClearPreset, onToast, onErro
             <div className="py-10 flex justify-center">
               <Loader2 className="w-5 h-5 animate-spin" style={{ color: 'var(--accent)' }} />
             </div>
-          ) : tickets.length === 0 ? (
+          ) : ticketsQuery.isError ? null : tickets.length === 0 ? (
             <p className="text-xs py-10 text-center" style={{ color: 'var(--ink-muted)' }}>
               {acc.tkEmpty}
             </p>
@@ -391,6 +421,12 @@ export function AccountTicketsTab({ presetTicket, onClearPreset, onToast, onErro
                   </button>
                 );
               })}
+              <PaginationBar
+                page={page}
+                totalPages={Math.ceil((ticketsQuery.data?.total ?? 0) / 25)}
+                totalItems={ticketsQuery.data?.total ?? 0}
+                onPageChange={setPage}
+              />
             </div>
           )}
         </div>

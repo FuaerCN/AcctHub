@@ -32,6 +32,52 @@ const summary = sql`p.id,p.title,p.price::text,p.kind,p.created_at as created,${
  left(a.email,1)||'***@'||split_part(a.email,'@',2) as customer,
  case when p.group_id is not null then 'group' when p.bundle_id is not null then 'bundle'
  else p.channel end as channel`;
+export function distribution(db: Db, tenant: string) {
+  return db.execute(sql`
+ with money as (
+  select c.beneficiary, sum(p.price) as revenue,sum(c.cents) as commission
+  from commission_plan c join purchases p on p.tenant=c.tenant and p.id=c.purchase
+  where c.tenant=${tenant} and p.state='claimed'
+  and not exists(select from order_reversals r where r.tenant=c.tenant and r.order_id=c.purchase)
+  group by c.beneficiary
+ )
+ select a.buyer,a.email,a.suspended,coalesce(a.display_name,split_part(a.email,'@',1)) as name,
+  coalesce(r.bps,0) as bps,coalesce(m.revenue,0)::text as revenue,coalesce(m.commission,0)::text as commission,
+  (select coalesce(sum(cents),0)::text from ledger_entries where tenant=a.tenant::text and credit='wallet:'||a.buyer and split_part(event,':',1) in ('topup','voucher','alipay','epay','usdt')) as recharged
+ from accounts a left join money m on a.buyer=m.beneficiary
+ left join agent_relations r on a.tenant=r.tenant and a.buyer=r.buyer
+ where a.tenant=${tenant} and a.role='agent' order by a.email`);
+}
+export const saleFilters = filters.extend({
+  state: z.enum(['all', 'forming', 'reserved', 'claimed', 'refunded', 'revoked', 'review']).default('all'),
+  provider: z.enum(['all', 'balance', 'stripe', 'alipay', 'epay', 'usdt']).default('all'),
+  size: z.coerce.number().int().min(1).max(100).default(50),
+});
+// 独立分页投影。列表与计数取同一快照，禁止向订单列表下发卡密和完整邮箱。
+export async function sales(db: Db, tenant: string, input: z.infer<typeof saleFilters>) {
+  const { q, state: status, provider, page, size } = input;
+  const match = !q
+    ? sql`true`
+    : z.uuid().safeParse(q).success
+      ? sql`p.id=${q}`
+      : sql`strpos(a.email,${q})>0 or starts_with(p.id::text,${q}) or strpos(lower(p.title),${q})>0`;
+  const phase = sql`case when p.state='reserved' and exists(select 1 from fulfillment_reviews f left join fulfillment_approvals x using(tenant,order_id)
+ where f.tenant=p.tenant and f.order_id=p.id and x.order_id is null) then 'review' else ${state} end`;
+  const method = sql`coalesce((select provider from checkout_payments where tenant=p.tenant and buyer=p.buyer and checkout_id=p.request_id and state='applied'),'balance')`;
+  const scope = sql`${joins} where p.tenant=${tenant} and (${match}) and ${status === 'all' ? sql`true` : sql`${phase}=${status}`} and ${provider === 'all' ? sql`true` : sql`${method}=${provider}`}`;
+  return db.transaction(
+    async (tx) => {
+      const [count] = await tx.execute(sql`select count(*)::int as total ${scope}`);
+      const items =
+        await tx.execute(sql`select ${summary},p.sku,p.coupon,p.discount::text,p.promo_cents::text as promo,p.warranty_days as days,
+ ${phase} as phase,${method} as provider,
+ (select coalesce(sum(cents),0)::text from commission_plan where tenant=p.tenant and purchase=p.id) as commission
+ ${scope} order by p.created_at desc,p.id desc limit ${size} offset ${(page - 1) * size}`);
+      return { total: count.total, items, page, size };
+    },
+    { isolationLevel: 'repeatable read', accessMode: 'read only' }
+  );
+}
 export async function search(db: Db, tenant: string, { q, state: filter, page }: z.infer<typeof filters>) {
   const match = !q
     ? sql`true`

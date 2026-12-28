@@ -44,7 +44,7 @@ export function useUpdateUpstreamSourceMutation() {
     mutationFn: ({ id, payload }: { id: number; payload: Parameters<typeof upstreamApi.updateSource>[1] }) =>
       upstreamApi.updateSource(id, payload),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: queryKeys.upstreamSources() });
+      void qc.invalidateQueries({ queryKey: ['admin', 'upstreams'] });
     },
   });
 }
@@ -54,8 +54,7 @@ export function useDeleteUpstreamSourceMutation() {
   return useMutation({
     mutationFn: (id: number) => upstreamApi.deleteSource(id),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: queryKeys.upstreamSources() });
-      void qc.invalidateQueries({ queryKey: ['admin', 'upstreams', 'bindings'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'upstreams'] });
     },
   });
 }
@@ -80,10 +79,8 @@ export function useSyncUpstreamSourceMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => upstreamApi.syncSource(id),
-    onSuccess: (_res, id) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.upstreamSources() });
-      void qc.invalidateQueries({ queryKey: queryKeys.upstreamItems(id) });
-      void qc.invalidateQueries({ queryKey: ['admin', 'upstreams', 'bindings'] });
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'upstreams'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'overview'] });
       void invalidateOuterStorefrontQueries({ me: false, catalog: true, bootstrap: false });
     },
@@ -101,8 +98,7 @@ export function useUpdateUpstreamItemMutation() {
       payload: Parameters<typeof upstreamApi.updateItem>[1];
     }) => upstreamApi.updateItem(itemId, payload),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['admin', 'upstreams', 'items'] });
-      void qc.invalidateQueries({ queryKey: ['admin', 'upstreams', 'bindings'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'upstreams'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'overview'] });
       void invalidateOuterStorefrontQueries({ me: false, catalog: true, bootstrap: false });
     },
@@ -113,9 +109,8 @@ export function useSaveUpstreamBindingMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (payload: Parameters<typeof upstreamApi.saveBinding>[0]) => upstreamApi.saveBinding(payload),
-    onSuccess: (_res, vars) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.upstreamBindings(vars.product_id) });
-      void qc.invalidateQueries({ queryKey: ['admin', 'upstreams', 'bindings'] });
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'upstreams'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'overview'] });
       void invalidateOuterStorefrontQueries({ me: false, catalog: true, bootstrap: false });
     },
@@ -134,9 +129,8 @@ export function useUpdateUpstreamBindingMutation() {
       productId: number;
       payload: Parameters<typeof upstreamApi.updateBinding>[2];
     }) => upstreamApi.updateBinding(bindingId, productId, payload),
-    onSuccess: (_res, vars) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.upstreamBindings(vars.productId) });
-      void qc.invalidateQueries({ queryKey: ['admin', 'upstreams', 'bindings'] });
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'upstreams'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'overview'] });
       void invalidateOuterStorefrontQueries({ me: false, catalog: true, bootstrap: false });
     },
@@ -148,9 +142,8 @@ export function useDeleteUpstreamBindingMutation() {
   return useMutation({
     mutationFn: ({ bindingId, productId }: { bindingId: number; productId: number }) =>
       upstreamApi.deleteBinding(bindingId, productId),
-    onSuccess: (_res, vars) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.upstreamBindings(vars.productId) });
-      void qc.invalidateQueries({ queryKey: ['admin', 'upstreams', 'bindings'] });
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'upstreams'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'overview'] });
       void invalidateOuterStorefrontQueries({ me: false, catalog: true, bootstrap: false });
     },
@@ -162,7 +155,7 @@ export function usePullUpstreamCardsMutation() {
   return useMutation({
     mutationFn: ({ bindingId, quantity }: { bindingId: number; quantity: number }) =>
       upstreamApi.pullCards(bindingId, quantity),
-    onSuccess: () => {
+    onSettled: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.upstreamSources() });
       void qc.invalidateQueries({ queryKey: queryKeys.upstreamLedger() });
       void qc.invalidateQueries({ queryKey: ['admin', 'cards'] });
@@ -177,6 +170,9 @@ export function usePollUpstreamOrderMutation() {
   return useMutation({
     mutationFn: (upOrderId: number) => upstreamApi.pollOrder(upOrderId),
     onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.upstreamSources() });
+      void qc.invalidateQueries({ queryKey: ['admin', 'cards'] });
+      void invalidateOuterStorefrontQueries({ me: false, catalog: true, bootstrap: false });
       void qc.invalidateQueries({ queryKey: queryKeys.upstreamLedger() });
       void qc.invalidateQueries({ queryKey: ['admin', 'orders-search'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'overview'] });

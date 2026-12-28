@@ -186,7 +186,7 @@ export function AdminOrdersTable({
                     {ac.ordHandleExcBtn}
                   </button>
                 )}
-                {o.status !== 'refunded' ? (
+                {!['refunded', 'revoked'].includes(o.status) ? (
                   <>
                     {o.status === 'delivered' && o.public_order_no && (
                       <button
@@ -212,9 +212,15 @@ export function AdminOrdersTable({
                     )}
                   </>
                 ) : (
-                  <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                    {ac.ordSettledTag}
-                  </span>
+                  <button
+                    type="button"
+                    disabled={refundLoadingOrderNo === o.order_no}
+                    onClick={() => onOpenRefund(o.order_no)}
+                    className="px-3 py-1 rounded-lg border text-xs font-medium cursor-pointer"
+                    style={{ color: 'var(--ink-muted)' }}
+                  >
+                    {ac.ordRefundBtn}
+                  </button>
                 )}
               </td>
             </tr>

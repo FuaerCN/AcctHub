@@ -1,3 +1,25 @@
+import { z } from 'zod';
+import { api } from '../../../shop';
+import { riskControlConfigSchema } from '../../shared/contracts/risk.contract';
+import { getAuthRevision } from './http';
+import { session } from './orders.api';
+import { yuan } from './platform';
+
+const controls = z.object({
+  sales: z.object({ paused: z.boolean(), version: z.int() }),
+  delivery: z.object({
+    held: z.boolean(),
+    version: z.int(),
+    reviews: z.int(),
+    recent: z.int(),
+    hourly: z.int(),
+  }),
+  rule: z.object({ reviewCents: z.string(), minutes: z.number(), capacity: z.number() }),
+  budget: z.object({ spent: z.string(), cents: z.string() }),
+});
+let revision: { auth: number; version: number; delivery: number } | undefined;
+
+import { saleDetail, salePage } from './sales';
 /**
  * 安全风控、订单高级检索/审核/人工补单、卡密反查/导出与管理员代重置密码 API 客户端
  */
@@ -97,9 +119,32 @@ export interface CardLookupMatch {
 }
 
 export const adminRiskApi = {
-  getRiskOverview: () =>
-    apiRequest<AdminRiskOverviewResponse>('/api/admin/risk/overview', {}, { admin: true }),
-
+  getRiskOverview: async (): Promise<AdminRiskOverviewResponse> => {
+    const auth = getAuthRevision();
+    const { sales, delivery, rule, budget } = await api(controls, session(), '/manage/controls');
+    if (auth !== getAuthRevision()) throw new Error('STALE');
+    revision = { auth, version: sales.version, delivery: delivery.version };
+    return {
+      config: riskControlConfigSchema.parse({
+        emergency_mode: sales.paused ? 'maintenance' : delivery.held ? 'hold_delivery' : 'normal',
+        max_upstream_daily_spend: yuan(budget.cents),
+        review_order_amount_threshold: yuan(rule.reviewCents),
+        max_cards_5m: rule.minutes === 5 ? rule.capacity : 0,
+        max_cards_1h: rule.minutes === 60 ? rule.capacity : 0,
+        max_pending_orders_per_email_10m: 0,
+        max_pending_orders_per_ip_10m: 0,
+        review_order_qty_threshold: 0,
+      }),
+      live_metrics: {
+        cards_5m: delivery.recent,
+        cards_1h: delivery.hourly,
+        upstream_spend_today: yuan(budget.spent),
+        risk_review_orders: delivery.reviews,
+      },
+      events: [],
+      ip_blacklist: [],
+    };
+  },
   updateRiskConfig: (cfg: RiskControlConfig) =>
     apiRequest<{ ok: boolean; config: RiskControlConfig }>(
       '/api/admin/risk/config',
@@ -107,13 +152,15 @@ export const adminRiskApi = {
       { admin: true }
     ),
 
-  switchEmergencyMode: (emergency_mode: RiskEmergencyMode, reason = '') =>
-    apiRequest<{ ok: boolean; emergency_mode: RiskEmergencyMode }>(
-      '/api/admin/risk/emergency',
-      { method: 'POST', body: JSON.stringify({ emergency_mode, reason }) },
-      { admin: true }
-    ),
-
+  switchEmergencyMode: async (emergency_mode: RiskEmergencyMode, reason = '') => {
+    if (!revision || getAuthRevision() !== revision.auth) throw new Error('STALE');
+    const { version, delivery } = revision;
+    await api(z.object({ ok: z.literal(true) }), session(), '/manage/controls', {
+      method: 'POST',
+      body: JSON.stringify({ version, delivery, mode: emergency_mode, reason: reason || emergency_mode }),
+    });
+    return { ok: true, emergency_mode };
+  },
   sendTestAlert: () =>
     apiRequest<{ ok: boolean; mail_sent_count: number; event_id: number }>(
       '/api/admin/risk/test-alert',
@@ -131,42 +178,15 @@ export const adminRiskApi = {
   deleteIpBlacklist: (id: number) =>
     apiRequest<{ ok: boolean }>(`/api/admin/risk/ip-blacklist/${id}`, { method: 'DELETE' }, { admin: true }),
 
-  searchOrders: (params: {
-    q?: string;
-    status?: string;
-    payment_method?: string;
-    page?: number;
-    page_size?: number;
-  }) => {
-    const sp = new URLSearchParams();
-    if (params.q) sp.set('q', params.q);
-    if (params.status && params.status !== 'all') sp.set('status', params.status);
-    if (params.payment_method && params.payment_method !== 'all')
-      sp.set('payment_method', params.payment_method);
-    if (params.page) sp.set('page', String(params.page));
-    if (params.page_size) sp.set('page_size', String(params.page_size));
-    return apiRequest<{
-      total: number;
-      page: number;
-      page_size: number;
-      items: AdminOrderSearchItem[];
-    }>(`/api/admin/orders/search?${sp.toString()}`, {}, { admin: true });
+  searchOrders: (params: Parameters<typeof salePage>[0]) => salePage(params),
+  getOrderDetail: saleDetail,
+  approveRiskOrder: async (orderNo: string, note = '') => {
+    await api(z.object({ ok: z.literal(true) }), session(), '/manage/fulfillment/approve', {
+      method: 'POST',
+      body: JSON.stringify({ id: z.uuid().parse(orderNo), note: note || undefined }),
+    });
+    return { ok: true, status: (await saleDetail(orderNo)).order.status };
   },
-
-  getOrderDetail: (orderNo: string) =>
-    apiRequest<AdminOrderDetailResponse>(
-      `/api/admin/orders/${encodeURIComponent(orderNo)}/detail`,
-      {},
-      { admin: true }
-    ),
-
-  approveRiskOrder: (orderNo: string, note = '') =>
-    apiRequest<{ ok: boolean; status: string; delivered_payload: string }>(
-      `/api/admin/orders/${encodeURIComponent(orderNo)}/approve-risk`,
-      { method: 'POST', body: JSON.stringify({ note }) },
-      { admin: true }
-    ),
-
   manualConfirmOrder: (orderNo: string, manual_payload = '', note = '') =>
     apiRequest<{ ok: boolean; status: string; delivered_payload: string }>(
       `/api/admin/orders/${encodeURIComponent(orderNo)}/manual-confirm`,

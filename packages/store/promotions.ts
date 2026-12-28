@@ -7,7 +7,7 @@ import type { Actor } from './index.ts';
 
 export async function coupons(db: Db, tenant: string) {
   return db.execute(
-    sql`select code,cents::text,remaining,expires_at as expires from coupons where tenant=${tenant} order by expires_at desc`
+    sql`select code,cents::text,remaining,expires_at as expires from coupons where tenant=${tenant} and removed_at is null and active and cents is not null order by expires_at desc`
   );
 }
 export async function createCoupon(
@@ -40,11 +40,14 @@ export async function resolveSale(
     // 正式下单先锁商品，再锁券，再检查是否已使用。沿用预留时的券无需二次扣减。
     if (consume)
       await db.execute(sql`select 1 from coupons where tenant=${tenant} and code=${code} for update`);
-    const [coupon] = await db.execute<{ cents: string }>(sql`select c.cents::text from coupons c
+    const [coupon] = await db.execute<{
+      cents: string;
+    }>(sql`select coalesce(c.cents,floor(${item.price}::numeric*c.percent_bps/10000))::text as cents from coupons c
  where c.tenant=${tenant} and c.code=${code} and c.remaining>0 and c.expires_at>clock_timestamp()
+ and c.active and c.removed_at is null and c.minimum_cents<=${item.price}::bigint
  and not exists(select 1 from checkouts where tenant=${tenant} and buyer=${buyer} and coupon=c.code and state='pending')
  and not exists(select 1 from purchases where channel='store' and tenant=${tenant} and buyer=${buyer} and coupon=c.code and state<>'refunded')`);
-    if (!coupon) throw new Conflict('UNAVAILABLE');
+    if (!coupon || BigInt(coupon.cents) <= 0n) throw new Conflict('UNAVAILABLE');
     discount = BigInt(coupon.cents);
   }
   const result = calculateSale({
@@ -86,4 +89,50 @@ export async function history(db: Db, { tenant, buyer }: Actor, q: string, page:
  and (strpos(lower(title),lower(${q}))>0 or strpos(id::text,lower(${q}))>0)
  order by created_at desc,id desc offset ${(page - 1) * 20} limit 21`);
   return { orders: rows.slice(0, 20), more: rows.length > 20 };
+}
+
+export async function couponsForAdmin(db: Db, tenant: string) {
+  return db.execute(sql`select id,code,label,cents::text,percent_bps as bps,minimum_cents::text as minimum,active,revision,
+    case when unlimited then 0 else quota end as quota, quota-remaining as used,created_at as created,
+    case when isfinite(expires_at) then expires_at end as expires
+    from coupons where tenant=${tenant} and removed_at is null order by created_at desc nulls last,code`);
+}
+export async function campaign(
+  db: Db,
+  { tenant, buyer }: Actor,
+  input: {
+    code: string;
+    label: string;
+    value: string;
+    percent: boolean;
+    minimum: string;
+    limit: number;
+    expires?: string;
+  }
+) {
+  const quota = input.limit || 2147483647;
+  const [row] =
+    await db.execute(sql`insert into coupons(tenant,issued_by,code,label,cents,percent_bps,minimum_cents,expires_at,quota,remaining,unlimited)
+ select ${tenant},${buyer},${input.code},${input.label},${input.percent ? null : input.value},${input.percent ? Number(input.value) : null},
+   ${input.minimum},coalesce(${input.expires ?? null}::timestamptz,'infinity'),${quota},${quota},${!input.limit}
+ where coalesce(${input.expires ?? null}::timestamptz,'infinity')>clock_timestamp()
+ on conflict do nothing returning id,code`);
+  if (!row) throw new Conflict('CONFLICT');
+  return row;
+}
+export async function setCampaign(
+  db: Db,
+  { tenant, buyer }: Actor,
+  id: string,
+  revision: number,
+  active: boolean | null
+) {
+  const action = active === null ? 'removeCoupon' : active ? 'enableCoupon' : 'disableCoupon';
+  const [changed] = await db.execute(sql`with changed as (
+ update coupons set revision=revision+1,active=${active ?? false},
+    removed_at=case when ${active === null} then clock_timestamp() else null end
+ where tenant=${tenant} and id=${id} and removed_at is null and revision=${revision} returning tenant,id)
+ insert into promotion_actions(tenant,actor,target,action)
+ select tenant,${buyer},id,${action} from changed returning id`);
+  return !!changed;
 }

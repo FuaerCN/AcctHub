@@ -59,7 +59,7 @@ export const adminUpstreamEn: AdminUpstreamDict = {
   previewColStock: 'Stock',
   previewColStatus: 'Status',
 
-  pullConfirmTitle: 'Confirm Batch Pre-Pull from Upstream to Local Vault',
+  pullConfirmTitle: 'Confirm inventory purchase',
   pullConfirmDesc:
     'Order {qty} units from "{sourceName}" (est. cost ¥{estCost}) and import codes into local card vault?',
   pullConfirmBtn: 'Pre-Pull {qty} Units',
@@ -146,9 +146,11 @@ export const adminUpstreamEn: AdminUpstreamDict = {
   followPriceBadge: 'Follow',
   inspectJsonTooltip: 'Inspect Raw JSON',
   bindExistingSkuBtn: 'Bind SKU',
-  adoptSuccessToast: 'Adopted "{title}" and created SKU direct route',
-  adoptBtn: 'Adopt & List',
-  ignoreSuccessToast: 'Disabled and ignored "{title}"',
+  adoptSuccessToast: 'Created an unpublished draft and linked the supplier for {title}',
+  adoptBtn: 'Create draft',
+  ignoreSuccessToast: 'Hidden {title} from selection. Existing routes remain active.',
+  restoreItemBtn: 'Restore',
+  restoreItemToast: 'Restored {title}',
   ignoreBtn: 'Ignore',
 
   exQueueTitle: 'Pending Exceptions & Async Queue ({count})',

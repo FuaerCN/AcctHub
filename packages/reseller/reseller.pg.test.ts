@@ -102,4 +102,14 @@ it('代理密钥最小权限，余额支付、并发重放与领取原子提交�
   ).toBe(409);
   expect((await request(`${manage}/${id}`, agentToken, 'DELETE')).status).toBe(200);
   expect((await request(products, key)).status).toBe(401);
+  const created = (await (await request(manage, agentToken, 'POST')).json()) as { id: string; key: string };
+  const rotate = () => request(`${manage}/rotate`, agentToken, 'POST', { id: created.id });
+  const results = await Promise.all([rotate(), rotate()]);
+  expect(results.map((row) => row.status).sort()).toEqual([200, 409]);
+  const successful = results.find((row) => row.ok);
+  if (!successful) throw new Error('密钥轮换未成功');
+  const result = (await successful.json()) as { id: string; key: string };
+  expect((await request(products, created.key)).status).toBe(401);
+  expect((await request(products, result.key)).status).toBe(200);
+  expect((await request(`${manage}/${result.id}`, agentToken, 'DELETE')).status).toBe(200);
 });

@@ -2,7 +2,18 @@
  * 运营总控后台：全站会员管理（检索筛选、冻结/解冻、拉黑/解除、安全删除、严格守恒余额调账与流水查验）
  */
 
-import { Ban, History, KeyRound, Loader2, RotateCcw, Search, Trash2, Users, Wallet } from 'lucide-react';
+import {
+  Ban,
+  History,
+  KeyRound,
+  Loader2,
+  LogOut,
+  RotateCcw,
+  Search,
+  Trash2,
+  Users,
+  Wallet,
+} from 'lucide-react';
 import type React from 'react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { AdminMemberItemDto } from '../../../shared/index';
@@ -13,6 +24,7 @@ import { useRiskControlI18n } from '../../i18n/namespaces/risk-control';
 import {
   useAdminMembersQuery,
   useDeleteMemberMutation,
+  useRevokeMemberSessionsMutation,
   useUpdateMemberStatusMutation,
 } from '../../queries/admin.queries';
 import { resolveClampedServerPage } from './admin-order-status';
@@ -57,6 +69,7 @@ export function AdminMembersTab({ showToast }: AdminMembersTabProps) {
   const busyMemberRef = useRef(false);
   const confirmingMemberRef = useRef(false);
 
+  const revokeMutation = useRevokeMemberSessionsMutation();
   const updateStatusMutation = useUpdateMemberStatusMutation();
   const deleteMemberMutation = useDeleteMemberMutation();
 
@@ -117,6 +130,31 @@ export function AdminMembersTab({ showToast }: AdminMembersTabProps) {
     } catch (err) {
       if (mountedRef.current) showToastRef.current(err instanceof Error ? err.message : ao.finLoadError);
     } finally {
+      busyMemberRef.current = false;
+      if (mountedRef.current) setBusyMemberId(null);
+    }
+  };
+
+  const handleRevoke = async (m: AdminMemberItemDto) => {
+    if (busyMemberRef.current || confirmingMemberRef.current) return;
+    confirmingMemberRef.current = true;
+    try {
+      const accept = await openConfirm({
+        title: ao.memKickTitle,
+        description: fmt(ao.memKickDesc, { email: m.email }),
+        confirmLabel: ao.memKickConfirmBtn,
+        tone: 'danger',
+      });
+      if (!accept || !mountedRef.current || busyMemberRef.current) return;
+      busyMemberRef.current = true;
+      setBusyMemberId(m.id);
+      await revokeMutation.mutateAsync(m.id);
+      if (mountedRef.current) showToastRef.current(ao.memKickOkToast);
+      await membersQuery.refetch();
+    } catch (err) {
+      if (mountedRef.current) showToastRef.current(err instanceof Error ? err.message : ao.finLoadError);
+    } finally {
+      confirmingMemberRef.current = false;
       busyMemberRef.current = false;
       if (mountedRef.current) setBusyMemberId(null);
     }
@@ -320,7 +358,7 @@ export function AdminMembersTab({ showToast }: AdminMembersTabProps) {
                           )}
                         </div>
                         <div className="text-[11px] font-mono-num" style={{ color: 'var(--ink-muted)' }}>
-                          #{m.id} · {m.email}
+                          {m.email}
                         </div>
                       </td>
                       <td className="py-3 pr-4 whitespace-nowrap">
@@ -369,7 +407,7 @@ export function AdminMembersTab({ showToast }: AdminMembersTabProps) {
                         </div>
                         {m.total_recharged > 0 && (
                           <div className="text-[10.5px]" style={{ color: 'var(--ink-muted)' }}>
-                            Upgrade ¥{m.total_recharged.toFixed(0)}
+                            {ao.memDeposits} ¥{m.total_recharged.toFixed(2)}
                           </div>
                         )}
                       </td>
@@ -411,6 +449,16 @@ export function AdminMembersTab({ showToast }: AdminMembersTabProps) {
                               >
                                 <KeyRound className="w-3 h-3" />
                                 {rf.memResetPwdBtn}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyMemberId === m.id}
+                                onClick={() => void handleRevoke(m)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-medium cursor-pointer disabled:opacity-50"
+                                style={{ borderColor: 'var(--border-color)', color: 'var(--ink-secondary)' }}
+                              >
+                                <LogOut className="w-3 h-3" />
+                                {ao.memKickBtn}
                               </button>
                               {isBlacklisted ? (
                                 <button

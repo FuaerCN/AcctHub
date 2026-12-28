@@ -90,7 +90,7 @@ async function withdraw(
     const [stock] = await tx.execute<{ remaining: number; reserved: boolean }>(sql`
       select count(*) filter(where c.order_id is null)::integer as remaining,coalesce(bool_or(p.state='reserved'),false) as reserved
       from stock_cards c left join purchases p on p.tenant=c.tenant and p.id=c.order_id
-      where c.tenant=${tenant} and c.sku=${sku} and c.batch_id=${id} and c.corrupted_at is null`);
+      where c.tenant=${tenant} and c.sku=${sku} and c.batch_id=${id} and c.corrupted_at is null and c.removed_at is null`);
     // 尚未付款的订单只占总量，不占卡号。不能收走最后一份预留或破坏退款回库。
     if (stock.reserved || stock.remaining > item.available) {
       if (manual) throw new Conflict('CONFLICT');
@@ -111,7 +111,7 @@ export async function expireBatches(db: Db) {
     where b.closed_at is null and b.expires_at<=statement_timestamp()
     and not exists(select 1 from stock_cards c join purchases p on p.tenant=c.tenant and p.id=c.order_id
       where c.tenant=b.tenant and c.sku=b.sku and c.batch_id=b.id and p.state='reserved')
-    and o.available>=(select count(*) from stock_cards c where c.tenant=b.tenant and c.sku=b.sku and c.batch_id=b.id and c.order_id is null and c.corrupted_at is null)
+    and o.available>=(select count(*) from stock_cards c where c.tenant=b.tenant and c.sku=b.sku and c.batch_id=b.id and c.order_id is null and c.corrupted_at is null and c.removed_at is null)
     order by b.expires_at,b.id limit 50`);
   for (const row of rows) await withdraw(db, row.tenant, row.sku, row.id);
 }
@@ -208,7 +208,7 @@ export async function supplyReport(
         from plan p join inventory_batches b using(sku)
         join stock_cards c on c.tenant=b.tenant and c.sku=b.sku and c.batch_id=b.id
         where b.tenant=${tenant} and b.closed_at is null and b.expires_at<=now()+p.horizon*interval '1 hour'
-          and c.order_id is null and c.corrupted_at is null group by b.sku,b.expires_at
+          and c.order_id is null and c.corrupted_at is null and c.removed_at is null group by b.sku,b.expires_at
       ), loss as (
         select sku,sum(quantity) filter(where expires_at<=now()) as expired,
           max(cumulative-floor(volume::numeric*greatest(0,extract(epoch from expires_at-now()))/604800)
@@ -236,7 +236,7 @@ export async function supplyReport(
       cross join lateral (select count(*) filter(where c.corrupted_at is not null)::integer as bad,
         count(*) filter(where p.state='reserved')::integer as reserved,
         count(*) filter(where p.state='claimed')::integer as delivered,
-        count(*) filter(where c.order_id is null and c.corrupted_at is null and b.closed_at is null)::integer as remaining
+        count(*) filter(where c.order_id is null and c.corrupted_at is null and c.removed_at is null and b.closed_at is null)::integer as remaining
         from stock_cards c left join purchases p on p.tenant=c.tenant and p.id=c.order_id
         where c.tenant=b.tenant and c.sku=b.sku and c.batch_id=b.id) q
       order by b.acquired_at desc,b.id,b.sku`);

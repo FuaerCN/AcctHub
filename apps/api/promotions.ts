@@ -3,8 +3,52 @@ import type { Hono } from 'hono';
 import { z } from 'zod';
 import { coupon, uuid } from '../../packages/contracts/store.ts';
 import type { Actor } from '../../packages/store/index.ts';
-import { byRequest, coupons, createCoupon, history, previewSale } from '../../packages/store/promotions.ts';
+import {
+  byRequest,
+  campaign,
+  coupons,
+  couponsForAdmin,
+  createCoupon,
+  history,
+  previewSale,
+  setCampaign,
+} from '../../packages/store/promotions.ts';
 export function installPromotions(app: Hono<{ Variables: { actor: Actor } }>, db: PostgresJsDatabase) {
+  app.get('/api/manage/coupons', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    return c.json(await couponsForAdmin(db, actor.tenant));
+  });
+  app.post('/api/manage/coupons', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const input = z
+      .strictObject({
+        code: coupon,
+        label: z.string().trim().min(1).max(100),
+        value: z.string().regex(/^[1-9]\d{0,11}$/),
+        minimum: z.string().regex(/^(0|[1-9]\d{0,11})$/),
+        percent: z.boolean(),
+        limit: z.int().min(0).max(1000000),
+        expires: z.iso.datetime().optional(),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!input.success || (input.data.percent && Number(input.data.value) > 9999))
+      return c.json({ code: 'INVALID' }, 400);
+    return c.json(await campaign(db, actor, input.data));
+  });
+  app.post('/api/manage/coupons/:id', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const id = uuid.safeParse(c.req.param('id'));
+    const input = z
+      .strictObject({ active: z.boolean().nullable(), revision: z.int().nonnegative() })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!id.success || !input.success) return c.json({ code: 'INVALID' }, 400);
+    return (await setCampaign(db, actor, id.data, input.data.revision, input.data.active))
+      ? c.json({ ok: true })
+      : c.json({ code: 'CONFLICT' }, 409);
+  });
   app.get('/api/orders/request/:requestId', async (c) => {
     const id = uuid.safeParse(c.req.param('requestId'));
     if (!id.success) return c.json({ code: 'INVALID' }, 400);

@@ -9,7 +9,7 @@ import { reverse } from '../finance/reversals.ts';
 import { balance, post } from '../ledger/index.ts';
 import { buy, finish } from '../store/index.ts';
 import { createCoupon, history } from '../store/promotions.ts';
-import { bindReferral, preview, referrals, setCreditRate } from './index.ts';
+import { bindReferral, preview, referralHistory, referrals, setCreditRate } from './index.ts';
 
 if (!process.env.ACCT_TEST_URL) throw new Error('需要隔离测试库');
 const client = postgres(process.env.ACCT_TEST_URL);
@@ -43,6 +43,15 @@ it('邀请快照按领取返还，优惠券后抵扣不可透支，未领取退�
   await setCreditRate(db, admin, 0, 1);
   await Promise.all([finish(db, friend, order.id, 'claimed'), finish(db, friend, order.id, 'claimed')]);
   expect(await referrals(db, owner)).toMatchObject({ credit: '100', creditBps: 0 });
+  expect(await referralHistory(db, owner)).toMatchObject({
+    available: '100',
+    settled: '100',
+    bps: 0,
+    count: 1,
+    orders: [{ price: '300', cents: '100', bps: 5000, revoked: false }],
+    lines: [{ kind: 'promo_reward', balance: '100', delta: '100' }],
+  });
+  expect(await referralHistory(db, friend)).toMatchObject({ orders: [], lines: [], settled: '0' });
   expect(await balance(db, tenant, wallet)).toBe(0n);
   await createCoupon(db, admin, { code: 'SAVE', cents: '150', days: 1, limit: 1 });
   expect(await preview(db, owner, sku, 'SAVE')).toEqual({ price: '150', maximum: '50' });
@@ -69,6 +78,11 @@ it('邀请快照按领取返还，优惠券后抵扣不可透支，未领取退�
   expect(await balance(db, tenant, wallet)).toBe(800n);
   await reverse(db, admin, order.id, '退款');
   expect(await referrals(db, owner)).toMatchObject({ pending: '100', credit: '0' });
+  expect(await referralHistory(db, owner)).toMatchObject({
+    available: '-100',
+    settled: '0',
+    orders: [{ revoked: true }],
+  });
   expect(await balance(db, tenant, wallet)).toBe(800n);
   await reverse(db, admin, used.id, '撤销抵扣单');
   expect(await referrals(db, owner)).toMatchObject({ pending: '0', credit: '0' });
@@ -93,5 +107,19 @@ it('分佣和消费金互斥，即使代理分润四舍为零也不再奖励普�
   await finish(db, friend, order.id, 'claimed');
   expect(await referrals(db, owner)).toMatchObject({ credit: '0' });
   await expect(setCreditRate(db, admin, 2000, 0)).rejects.toThrow('STALE');
+  expect((await inspect(db, tenant)).count).toBe(0);
+});
+
+it('分店邀请奖励按下单时门槛和封顶结算，停用后新订单不奖励', async () => {
+  const { tenant, owner, admin, friend, cmd } = await setup();
+  const policy = { minimum: '301', maximum: '20', enabled: true };
+  await setCreditRate(db, admin, 5000, 1, policy);
+  const below = await buy(db, friend, cmd());
+  await setCreditRate(db, admin, 5000, 2, { ...policy, minimum: '300' });
+  const capped = await buy(db, friend, cmd());
+  await setCreditRate(db, admin, 5000, 3, { ...policy, minimum: '0', enabled: false });
+  const disabled = await buy(db, friend, cmd());
+  for (const order of [below, capped, disabled]) await finish(db, friend, order.id, 'claimed');
+  expect(await referrals(db, owner)).toMatchObject({ credit: '20', creditBps: 0 });
   expect((await inspect(db, tenant)).count).toBe(0);
 });

@@ -2,11 +2,14 @@
  * 全站售后工单总控中心（含上游一键换新补采）
  */
 
+import { useQuery } from '@tanstack/react-query';
 import { Headphones, Loader2, Send } from 'lucide-react';
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { supportApi } from '../../api/support.api';
 import { openConfirm } from '../../components/ConfirmDialog';
 import { PaginationBar } from '../../components/ui/PaginationBar';
 import { WarrantyStatusBadge } from '../../components/WarrantyStatusBadge';
+import { queryKeys } from '../../queries/query-keys';
 
 const loadTicketOrderCard = () =>
   import('../../components/TicketOrderCard').then((m) => ({ default: m.TicketOrderCard }));
@@ -26,7 +29,6 @@ import {
 import type { SupportTicketRecord } from '../../types';
 
 export function AdminTicketsPanel({
-  tickets,
   showToast,
 }: {
   tickets: SupportTicketRecord[];
@@ -36,12 +38,14 @@ export function AdminTicketsPanel({
   const aa = useAdminAgentsI18n();
   const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
   const [page, setPage] = useState(1);
-  const totalPages = Math.max(1, Math.ceil(tickets.length / TICKET_PAGE_SIZE));
+  const inbox = useQuery({
+    queryKey: [...queryKeys.adminTickets(), page],
+    queryFn: () => supportApi.list(page, true),
+  });
+  const total = inbox.data?.total ?? 0;
+  const pagedTickets = inbox.data?.tickets ?? [];
+  const totalPages = Math.max(1, Math.ceil(total / TICKET_PAGE_SIZE));
   const safePage = Math.min(Math.max(1, page), totalPages);
-  const pagedTickets = useMemo(
-    () => tickets.slice((safePage - 1) * TICKET_PAGE_SIZE, safePage * TICKET_PAGE_SIZE),
-    [tickets, safePage]
-  );
   const detailQuery = useAdminTicketDetailQuery(selectedTicketId);
   const replyMutation = useReplyAdminTicketMutation();
   const statusMutation = useUpdateAdminTicketStatusMutation();
@@ -57,6 +61,7 @@ export function AdminTicketsPanel({
   const retryingEmail = retryEmailMutation.isPending;
   const sending = replyMutation.isPending;
   const updatingStatus = statusMutation.isPending;
+  const finalized = active?.ticket.status === 'closed' || active?.ticket.status === 'resolved';
 
   useEffect(() => {
     if (!detailQuery.error) return;
@@ -113,14 +118,19 @@ export function AdminTicketsPanel({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                disabled={updatingStatus}
+                disabled={updatingStatus || sending || finalized}
                 onClick={async () => {
-                  if (updatingStatus) return;
+                  if (updatingStatus || sending || finalized) return;
                   try {
-                    await statusMutation.mutateAsync({ id: active.ticket.id, status: 'resolved' });
+                    await statusMutation.mutateAsync({
+                      id: active.ticket.id,
+                      revision: active.ticket.last_message_id ?? 0,
+                      status: 'resolved',
+                    });
                     showToast(ao.tkResolvedToast);
                   } catch (err) {
                     showToast(err instanceof Error ? err.message : aa.domActionFailErr);
+                    void detailQuery.refetch();
                   }
                 }}
                 className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50"
@@ -240,49 +250,58 @@ export function AdminTicketsPanel({
             ))}
           </div>
 
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const ticketId = active.ticket.id;
-              if (ticketId !== selectedTicketId || !reply.trim() || sending) return;
-              try {
-                await replyMutation.mutateAsync({
-                  id: ticketId,
-                  content: reply,
-                  status: 'admin_replied',
-                });
-                setDrafts((previous) =>
-                  previous[ticketId] === reply ? { ...previous, [ticketId]: '' } : previous
-                );
-                showToast(ao.tkRepliedToast);
-              } catch (err) {
-                showToast(err instanceof Error ? err.message : aa.domActionFailErr);
-              }
-            }}
-            className="flex gap-2"
-          >
-            <input
-              type="text"
-              value={reply}
-              onChange={(e) => {
-                const value = e.target.value;
-                setDrafts((previous) => ({ ...previous, [active.ticket.id]: value }));
+          {!finalized && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const ticketId = active.ticket.id;
+                if (ticketId !== selectedTicketId || !reply.trim() || sending) return;
+                try {
+                  await replyMutation.mutateAsync({
+                    id: ticketId,
+                    revision: active.ticket.last_message_id ?? 0,
+                    content: reply,
+                    status: 'admin_replied',
+                  });
+                  setDrafts((previous) =>
+                    previous[ticketId] === reply ? { ...previous, [ticketId]: '' } : previous
+                  );
+                  showToast(ao.tkRepliedToast);
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : aa.domActionFailErr);
+                  void detailQuery.refetch();
+                }
               }}
-              placeholder={ao.tkReplyPh}
-              className="acct-input flex-1 text-xs"
-            />
-            <button
-              type="submit"
-              disabled={sending}
-              className="px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
-              style={{ backgroundColor: 'var(--accent)', color: '#FAF9F5' }}
+              className="flex gap-2"
             >
-              <Send className="w-3.5 h-3.5" />
-              {ao.tkSendReplyBtn}
-            </button>
-          </form>
+              <input
+                type="text"
+                maxLength={1500}
+                value={reply}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setDrafts((previous) => ({ ...previous, [active.ticket.id]: value }));
+                }}
+                placeholder={ao.tkReplyPh}
+                className="acct-input flex-1 text-xs"
+              />
+              <button
+                type="submit"
+                disabled={sending || updatingStatus}
+                className="px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                style={{ backgroundColor: 'var(--accent)', color: '#FAF9F5' }}
+              >
+                <Send className="w-3.5 h-3.5" />
+                {ao.tkSendReplyBtn}
+              </button>
+            </form>
+          )}
         </div>
-      ) : tickets.length === 0 ? (
+      ) : inbox.isLoading ? (
+        <Loader2 className="animate-spin" />
+      ) : inbox.isError ? (
+        <p role="alert">{inbox.error.message}</p>
+      ) : pagedTickets.length === 0 ? (
         <p className="text-xs py-10 text-center" style={{ color: 'var(--ink-muted)' }}>
           {ao.tkEmpty}
         </p>
@@ -365,12 +384,7 @@ export function AdminTicketsPanel({
               </span>
             </button>
           ))}
-          <PaginationBar
-            page={safePage}
-            totalPages={totalPages}
-            totalItems={tickets.length}
-            onPageChange={setPage}
-          />
+          <PaginationBar page={safePage} totalPages={totalPages} totalItems={total} onPageChange={setPage} />
         </div>
       )}
     </div>

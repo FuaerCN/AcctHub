@@ -3,7 +3,13 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { expect, it, vi } from 'vitest';
 import { inspect } from '../finance/reconcile.ts';
-import { acceptWalletRefund, refundQueue } from '../finance/refund-routing.ts';
+import {
+  acceptWalletRefund,
+  claimAutomaticRefunds,
+  matchRefundProof,
+  refundQueue,
+  saveRefundPolicy,
+} from '../finance/refund-routing.ts';
 import { balance, post } from '../ledger/index.ts';
 import { confirm, gateways, parseSession } from '../payments/index.ts';
 import { ReturnConflict, start } from '../returns/index.ts';
@@ -218,9 +224,23 @@ it('渠道确认与原号重放同事务完成订单，额外渠道到账不再�
       category: 'refund',
       body: '申请退款',
     });
+    await saveRefundPolicy(db, admin, 'automatic', 0);
     await submit(db, admin, { orderId, revision: 1, action: 'close', decision: 'refund', body: '核实退回' });
     expect(await balance(db, tenant, `return_due:${buyer}`)).toBe(500n);
+    await saveRefundPolicy(db, admin, 'manual', 1);
+    const jobs = await claimAutomaticRefunds(db);
+    expect(jobs).toContainEqual({ tenant, buyer: admin.buyer, provider: 'stripe', receipt: id });
+    expect((await claimAutomaticRefunds(db)).some((r) => r.receipt === id)).toBe(false);
     expect(await start(db, gateway, admin, id, '原路退款')).toBe('succeeded');
+    const proof = {
+      originalPayment: `pi_${id}`,
+      reference: `re_${id}`,
+      currency: 'CNY' as const,
+      amount: '5.00',
+    };
+    expect(await matchRefundProof(db, tenant, orderId, proof)).toBe(true);
+    expect(await matchRefundProof(db, tenant, orderId, { ...proof, amount: '5.01' })).toBe(false);
+    expect(await matchRefundProof(db, randomUUID(), orderId, proof)).toBe(false);
     expect(await acceptWalletRefund(db, actor, stripe.requestId)).toBe(false);
     expect(create).toHaveBeenCalledTimes(1);
     expect(await refundQueue(db, actor)).toMatchObject([{ status: 'returned', orderId }]);

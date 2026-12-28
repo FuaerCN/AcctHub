@@ -2,11 +2,11 @@
  * 会员中心充值中心 Tab（在线余额充值与 CDK 卡密兑换）
  */
 
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, KeyRound, Loader2, Sparkles, Ticket, Wallet } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { ASYNC_PAYMENT_PROVIDERS, type AsyncPaymentProvider } from '../../../shared/constants/enums';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_MIN_TOPUP_AMOUNT, MAX_TOPUP_AMOUNT } from '../../../shared/domain/payment-plugin-settings';
-import { AsyncCashierModal } from '../../components/AsyncCashierModal';
+import { type Method, type Receipt, type RechargeInput, rechargeHistory } from '../../api/recharge.api';
 import { TurnstileWidget } from '../../components/TurnstileWidget';
 import { fmt } from '../../i18n';
 import { useAccountI18n } from '../../i18n/namespaces/account';
@@ -16,7 +16,8 @@ import {
   useInvalidateAccount,
   useRedeemCdkMutation,
 } from '../../queries/account.queries';
-import type { BootstrapPayload, PaymentIntentInfo, UserProfile } from '../../types';
+import type { BootstrapPayload, UserProfile } from '../../types';
+import { RecentRecharges, RechargeReceipt } from './RechargeReceipt';
 
 interface AccountRechargeTabProps {
   user: UserProfile;
@@ -37,12 +38,12 @@ export function AccountRechargeTab({
   const invalidateAccount = useInvalidateAccount();
   const rechargeIntent = useAccountRechargeIntentMutation();
   const redeemCdkMutation = useRedeemCdkMutation();
-  const minTopup = bootstrap?.recharge?.min_topup ?? DEFAULT_MIN_TOPUP_AMOUNT;
-  const maxTopup = bootstrap?.recharge?.max_topup ?? MAX_TOPUP_AMOUNT;
+  const minTopup = __ACCTHUB_SANDBOX__ ? 20 : (bootstrap?.recharge?.min_topup ?? DEFAULT_MIN_TOPUP_AMOUNT);
+  const maxTopup = __ACCTHUB_SANDBOX__ ? 20 : (bootstrap?.recharge?.max_topup ?? MAX_TOPUP_AMOUNT);
   const rawCdkPurchaseUrl = bootstrap?.recharge?.cdk_purchase_url || '';
   const cdkPurchaseUrl = isSafeNavigateUrl(rawCdkPurchaseUrl) ? rawCdkPurchaseUrl.trim() : '';
   const cdkPurchaseLabel = bootstrap?.recharge?.cdk_purchase_label || acc.cdkBuyExternalDefaultBtn;
-  const [rechargeAmt, setRechargeAmt] = useState(() => Math.max(100, minTopup));
+  const [rechargeAmt, setRechargeAmt] = useState(() => Math.min(maxTopup, Math.max(100, minTopup)));
   const quickAmounts = useMemo(() => {
     const base = [10, 50, 100, 200, 500, 1000].filter((v) => v >= minTopup && v <= maxTopup);
     if (!base.includes(minTopup) && minTopup <= maxTopup) {
@@ -52,18 +53,24 @@ export function AccountRechargeTab({
   }, [minTopup, maxTopup]);
 
   useEffect(() => {
-    setRechargeAmt((prev) => Math.max(prev, minTopup));
-  }, [minTopup]);
-  const [selectedProvider, setSelectedProvider] = useState<AsyncPaymentProvider>();
-  const [activeIntent, setActiveIntent] = useState<PaymentIntentInfo | null>(null);
+    setRechargeAmt((prev) => Math.min(maxTopup, Math.max(prev, minTopup)));
+  }, [minTopup, maxTopup]);
+  const [selectedProvider, setSelectedProvider] = useState<Method>();
+  const [activeIntent, setActiveIntent] = useState<Receipt | null>(null);
   const [cdkInput, setCdkInput] = useState('');
   const redeeming = redeemCdkMutation.isPending;
   const [turnstileToken, setTurnstileToken] = useState('');
   const [turnstileReset, setTurnstileReset] = useState(0);
-  const paymentMethods = ASYNC_PAYMENT_PROVIDERS.flatMap((id) => {
-    const method = bootstrap?.payment_methods?.find((entry) => entry.id === id && entry.enabled);
-    return method ? [{ ...method, id }] : [];
+  const queryClient = useQueryClient();
+  const history = useQuery({
+    queryKey: ['account', 'recharges'],
+    queryFn: ({ signal }) => rechargeHistory(signal),
+    retry: false,
   });
+  const [channel, setChannel] = useState<'wxpay' | 'alipay'>('alipay');
+  const previous = useRef<RechargeInput | null>(null);
+  const paymentMethods =
+    history.data?.methods.map((id) => ({ id, name: id.endsWith('20') ? `USDT · ${id}` : id })) ?? [];
   const provider =
     paymentMethods.find((method) => method.id === selectedProvider)?.id ?? paymentMethods[0]?.id;
 
@@ -86,13 +93,22 @@ export function AccountRechargeTab({
             if (!provider || rechargeIntent.isPending || activeIntent) return;
             onError('');
             try {
-              const { payment_intent } = await rechargeIntent.mutateAsync({
-                amount: rechargeAmt,
-                payment_method: provider,
-              });
-              setActiveIntent(payment_intent);
-            } catch (err) {
-              onError(err instanceof Error ? err.message : acc.rechargeFailErr);
+              if (!/^\d+(?:\.\d{1,2})?$/.test(String(rechargeAmt))) throw new Error('INVALID');
+              const [whole, decimals = ''] = String(rechargeAmt).split('.');
+              const cents = String(BigInt(whole) * 100n + BigInt(decimals.padEnd(2, '0')));
+              if (
+                previous.current?.cents !== cents ||
+                previous.current.method !== provider ||
+                previous.current.channel !== channel
+              ) {
+                previous.current = { method: provider, requestId: crypto.randomUUID(), cents, channel };
+              }
+              const receipt = await rechargeIntent.mutateAsync(previous.current);
+              previous.current = null;
+              setActiveIntent(receipt);
+            } catch {
+              void history.refetch();
+              onError(acc.rechargeFailErr);
             }
           }}
           className="paper-card rounded-2xl p-6 space-y-4"
@@ -123,21 +139,33 @@ export function AccountRechargeTab({
           </div>
           <div>
             <label htmlFor="recharge-custom-amt" className="block text-xs font-semibold mb-1">
-              {acc.rechargeCustomAmtLabel}
+              {minTopup === maxTopup ? acc.rechargeOnlineTitle : acc.rechargeCustomAmtLabel}
             </label>
             <input
               id="recharge-custom-amt"
               type="number"
               min={minTopup}
               max={maxTopup}
-              step={Number.isInteger(minTopup) ? '1' : '0.01'}
+              step="0.01"
+              readOnly={minTopup === maxTopup}
               required
               value={rechargeAmt}
               onChange={(e) => setRechargeAmt(Number(e.target.value))}
               className="acct-input font-mono-num"
             />
           </div>
-          {paymentMethods.length > 0 ? (
+          {!!history.data?.unavailable.length && (
+            <button type="button" className="text-xs underline" onClick={() => void history.refetch()}>
+              {history.data.unavailable.join(' · ')} · {acc.affRetryBtn}
+            </button>
+          )}
+          {history.isLoading ? (
+            <Loader2 className="animate-spin" />
+          ) : history.error ? (
+            <button type="button" onClick={() => void history.refetch()}>
+              {acc.affRetryBtn}
+            </button>
+          ) : paymentMethods.length > 0 ? (
             <label className="block space-y-1">
               <span className="block text-xs font-semibold">{acc.rechargePaymentLabel}</span>
               <select
@@ -155,7 +183,8 @@ export function AccountRechargeTab({
               </select>
             </label>
           ) : (
-            bootstrap && (
+            bootstrap &&
+            !history.data?.unavailable.length && (
               <div className="space-y-2">
                 <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
                   {acc.rechargeNoPaymentMethods}
@@ -178,6 +207,17 @@ export function AccountRechargeTab({
                 )}
               </div>
             )
+          )}
+          {provider === 'Epay' && !__ACCTHUB_SANDBOX__ && (
+            <select
+              aria-label="Epay"
+              className="acct-input"
+              value={channel}
+              onChange={(e) => setChannel(e.target.value === 'wxpay' ? 'wxpay' : 'alipay')}
+            >
+              <option value="alipay">Alipay</option>
+              <option value="wxpay">WeChat Pay</option>
+            </select>
           )}
           <button
             type="submit"
@@ -292,23 +332,23 @@ export function AccountRechargeTab({
           </button>
         </form>
       </div>
-      <AsyncCashierModal
-        intent={activeIntent}
-        onClose={() => setActiveIntent(null)}
-        onPaid={({ balance }) => {
-          setActiveIntent(null);
-          onRefreshUser();
-          void invalidateAccount();
-          if (activeIntent && typeof balance === 'number') {
-            onToast(
-              fmt(acc.rechargeSuccessToast, {
-                added: activeIntent.amount_cny.toFixed(2),
-                balance: balance.toFixed(2),
-              })
-            );
-          }
-        }}
-      />
+      <RecentRecharges items={history.data?.items ?? []} select={setActiveIntent} />
+      {activeIntent && (
+        <RechargeReceipt
+          key={activeIntent.id}
+          initial={activeIntent}
+          onClose={() => {
+            setActiveIntent(null);
+            void history.refetch();
+          }}
+          onPaid={() => {
+            onRefreshUser();
+            void invalidateAccount();
+            void queryClient.invalidateQueries({ queryKey: ['store'] });
+            void queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
+          }}
+        />
+      )}
     </div>
   );
 }

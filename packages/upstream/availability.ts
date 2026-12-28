@@ -1,11 +1,14 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { budget } from './budget.ts';
-import { routes, sources } from './index.ts';
+import { routeState, sources } from './index.ts';
 import { funds, permitted, products, remoteProduct } from './protocol.ts';
 
 export async function availability(db: Db, tenant: string) {
-  const providers = sources(tenant);
+  const { settings, active } = await routeState(db, tenant);
+  const providers = sources(tenant).filter(
+    (s) => !settings.some((item) => item.source === s.id && !item.enabled)
+  );
   const stock = await Promise.all(
     providers.map(async (source) => {
       const [wallet, items] = await Promise.all([funds(source), products(source)]);
@@ -16,7 +19,7 @@ export async function availability(db: Db, tenant: string) {
   const local = await db.execute<{ sku: string; cost: string; available: number; held: boolean }>(sql`
  select sku,cost::text,available,exists(select 1 from upstream_orders u where u.tenant=o.tenant and u.sku=o.sku and state in ('unknown','review')) as held
  from offers o where tenant=${tenant} and kind='card'`);
-  const rows = routes(tenant).map(({ sku, choices }) => {
+  const rows = active.map(({ sku, choices }) => {
     const item = local.find((r) => r.sku === sku);
     if (!item || item.held || item.cost === '0') return { sku, local: item?.available ?? 0, purchasable: 0 };
     const seen = new Set<string>();

@@ -51,7 +51,59 @@ export function routes(tenant: string) {
   return entries.map(({ sku, choices }) => ({ sku, choices }));
 }
 
-type Input = { source: string; remoteSku: string; sku: string; cents: string; requestId: string };
+export const choice = z.strictObject({
+  source: sourceId,
+  remoteSku: identifier,
+  priority: z.int().min(0).max(99999),
+  enabled: z.boolean(),
+});
+export const ruleInput = z.strictObject({
+  sku: z.uuid().toLowerCase(),
+  version: z.int().min(0).max(2147483646),
+  choices: z.array(choice).max(4),
+});
+export async function routeState(db: Db, tenant: string) {
+  const rules = new Map<string, z.infer<typeof ruleInput> & { at: string | null }>();
+  for (const r of routes(tenant))
+    rules.set(r.sku, {
+      sku: r.sku,
+      version: 0,
+      at: null,
+      choices: r.choices.map((c, i) => ({ ...c, enabled: true, priority: (i + 1) * 10 })),
+    });
+  const rows = await db.execute<{ sku: string; version: number; choices: unknown; at: string }>(sql`
+    SELECT DISTINCT ON(sku) sku,version,choices,created_at AS at FROM upstream_route_changes
+    WHERE tenant=${tenant} ORDER BY sku,version DESC`);
+  for (const row of rows) rules.set(row.sku, { ...row, choices: z.array(choice).parse(row.choices) });
+  const settings = await db.execute<{
+    source: string;
+    version: number;
+    name: string;
+    enabled: boolean;
+    threshold: string;
+  }>(sql`
+    SELECT DISTINCT ON(source) source,version,name,enabled,threshold::text FROM upstream_source_settings
+    WHERE tenant=${tenant} ORDER BY source,version DESC`);
+  const available = new Set(sources(tenant).map((s) => s.id));
+  for (const s of settings) if (!s.enabled) available.delete(s.source);
+  const active = Array.from(rules.values(), (r) => ({
+    sku: r.sku,
+    choices: r.choices
+      .filter((c) => c.enabled && available.has(c.source))
+      .sort((a, b) => a.priority - b.priority)
+      .map(({ source, remoteSku }) => ({ source, remoteSku })),
+  })).filter((r) => r.choices.length);
+  return { rules: [...rules.values()], settings, active };
+}
+
+type Input = {
+  source: string;
+  remoteSku: string;
+  sku: string;
+  cents: string;
+  requestId: string;
+  bindingVersion?: number;
+};
 type Intent = Input & {
   protocol: Provider['protocol'];
   mapping: string | null;
@@ -113,7 +165,7 @@ export async function sourceOne(db: Db, actor: Actor, cmd: Pick<Input, 'sku' | '
     return sync(db, tenant, row, false);
   }
   if (prior) return replay(prior);
-  const choices = routes(tenant).find((r) => r.sku === cmd.sku)?.choices;
+  const choices = (await routeState(db, tenant)).active.find((r) => r.sku === cmd.sku)?.choices;
   if (!choices) throw new Conflict('NOT_FOUND');
   const candidates = await Promise.all(
     choices.map(async (item) => {
@@ -160,6 +212,23 @@ export async function purchase(db: Db, actor: Actor, input: Input, routed = fals
     }
     const source = config(tenant, input.source);
     const remoteSku = remoteProduct(source.protocol, input.remoteSku);
+    const state = await routeState(tx, tenant);
+    if (state.settings.some((s) => s.source === input.source && !s.enabled))
+      throw new Conflict('UNAVAILABLE');
+    if (
+      input.bindingVersion !== undefined &&
+      state.rules.find((r) => r.sku === input.sku)?.version !== input.bindingVersion
+    )
+      throw new Conflict('STALE');
+    if (
+      (routed || input.bindingVersion !== undefined) &&
+      !state.active
+        .find((r) => r.sku === input.sku)
+        ?.choices.some(
+          (c) => c.source === input.source && remoteProduct(source.protocol, c.remoteSku) === remoteSku
+        )
+    )
+      throw new Conflict('STALE');
     if (!permitted(source, remoteSku, input.cents)) throw new Conflict('UNAVAILABLE');
     await assertCardKeys(tx, tenant);
     const [inserted] = await tx.execute<Intent>(sql`

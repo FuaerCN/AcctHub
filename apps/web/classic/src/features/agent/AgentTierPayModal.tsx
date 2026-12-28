@@ -140,7 +140,7 @@ export function AgentTierPayModal({
 
   // 首次开通时对用户输入的二级域名前缀做防抖实时查重
   useEffect(() => {
-    if (!open || isUpgrade) return;
+    if (!__ACCTHUB_SANDBOX__ || !open || isUpgrade) return;
     const checkResult = validateCandidateAgentSlug(desiredSlug, {
       minErr: ag.bdSlugMinErr,
       formatErr: ag.payModalSlugRequiredErr,
@@ -254,7 +254,7 @@ export function AgentTierPayModal({
 
   const selectedOption = options.find((o) => o.id === selected);
   const balanceInsufficient = Boolean(selectedOption?.isBalance && userBalance < amountDue);
-  const slugReady = isAgentTierSlugReady(isUpgrade, desiredSlug, slugCheck);
+  const slugReady = !__ACCTHUB_SANDBOX__ || isAgentTierSlugReady(isUpgrade, desiredSlug, slugCheck);
 
   const portSuffix = typeof window !== 'undefined' && window.location.port ? `:${window.location.port}` : '';
   const suffixDomain = neutralBaseDomain ? `.${neutralBaseDomain}` : `.localhost${portSuffix}`;
@@ -313,7 +313,7 @@ export function AgentTierPayModal({
             </p>
           </div>
 
-          {!isUpgrade && (
+          {__ACCTHUB_SANDBOX__ && !isUpgrade && (
             <div className="space-y-3">
               <div>
                 <div className="text-xs font-semibold mb-1">{ag.payModalBrandLabel}</div>

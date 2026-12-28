@@ -29,6 +29,7 @@ export type {
 };
 
 export interface UpstreamSourceRecord {
+  version?: number;
   id: number;
   name: string;
   adapter_type: UpstreamAdapterType | string;

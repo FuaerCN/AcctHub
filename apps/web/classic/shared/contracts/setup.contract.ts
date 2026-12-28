@@ -2,9 +2,9 @@ import { z } from 'zod';
 
 /** 生产冷启动初始化向导入参契约 */
 export const setupInitializeInputSchema = z.object({
-  setup_secret: z.string().trim().min(1, '请输入初始化口令（对应环境变量 ADMIN_SECRET）').max(128),
+  setup_secret: z.string().trim().min(32, '请输入初始化口令（对应环境变量 STORE_SETUP_SECRET）').max(128),
   admin_email: z.string().trim().email('请输入有效的管理员邮箱地址'),
-  admin_password: z.string().min(8, '管理员密码至少需要 8 位字符').max(128),
+  admin_password: z.string().min(12, '管理员密码至少需要 12 位字符').max(128),
   totp_code: z.string().trim().max(12).optional(),
   admin_display_name: z
     .string()

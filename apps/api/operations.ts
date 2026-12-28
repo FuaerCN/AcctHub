@@ -1,12 +1,33 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
-import { detail, filters, refund, refundInput, search } from '../../packages/operations/index.ts';
+import {
+  detail,
+  distribution,
+  filters,
+  refund,
+  refundInput,
+  saleFilters,
+  sales,
+  search,
+} from '../../packages/operations/index.ts';
 import type { Actor } from '../../packages/store/index.ts';
 export function installOperations(app: Hono<{ Variables: { actor: Actor } }>, db: PostgresJsDatabase) {
   app.use('/api/manage/orders/*', async (c, next) => {
     if (c.get('actor').role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
     await next();
+  });
+  app.get('/api/manage/distribution', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    return c.json(await distribution(db, actor.tenant));
+  });
+  app.get('/api/manage/sales', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const input = saleFilters.safeParse(c.req.query());
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await sales(db, actor.tenant, input.data));
   });
   app.get('/api/manage/orders', async (c) => {
     const actor = c.get('actor');

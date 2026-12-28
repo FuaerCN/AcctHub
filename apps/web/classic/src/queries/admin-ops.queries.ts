@@ -13,7 +13,7 @@ import { invalidateOuterStorefrontQueries } from '../app/query-client';
 import { queryKeys } from './query-keys';
 
 export function useAdminAuditLogsQuery(
-  filters: { action?: string; target_type?: string; q?: string; days?: number },
+  filters: { action?: string; target_type?: string; q?: string; days?: number; before?: string },
   enabled = true
 ) {
   return useQuery({
@@ -219,7 +219,8 @@ export function useAdminRefundPolicyQuery(enabled = true) {
 export function useSaveRefundPolicyMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (mode: RefundMode) => adminRefundApi.saveRefundPolicy(mode),
+    mutationFn: ({ mode, version }: { mode: RefundMode; version: number }) =>
+      adminRefundApi.saveRefundPolicy(mode, version),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.adminRefundPolicy() });
     },
@@ -263,15 +264,18 @@ export function useReplyAdminTicketMutation() {
   return useMutation({
     mutationFn: ({
       id,
+      revision,
       content,
       status = 'admin_replied',
     }: {
       id: number;
+      revision: number;
       content: string;
       status?: 'admin_replied' | 'resolved' | 'closed';
-    }) => adminApi.replyTicket(id, content, status),
+    }) => adminApi.replyTicket(id, revision, content, status),
     onSuccess: (_res, vars) => {
       void qc.invalidateQueries({ queryKey: queryKeys.adminTicket(vars.id) });
+      void qc.invalidateQueries({ queryKey: queryKeys.adminTickets() });
       void qc.invalidateQueries({ queryKey: ['admin', 'overview'] });
     },
   });
@@ -280,9 +284,11 @@ export function useReplyAdminTicketMutation() {
 export function useUpdateAdminTicketStatusMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, status }: { id: number; status: string }) => adminApi.updateTicketStatus(id, status),
+    mutationFn: ({ id, revision, status }: { id: number; revision: number; status: 'resolved' | 'closed' }) =>
+      adminApi.updateTicketStatus(id, revision, status),
     onSuccess: (_res, vars) => {
       void qc.invalidateQueries({ queryKey: queryKeys.adminTicket(vars.id) });
+      void qc.invalidateQueries({ queryKey: queryKeys.adminTickets() });
       void qc.invalidateQueries({ queryKey: ['admin', 'overview'] });
     },
   });
@@ -478,6 +484,7 @@ export function useDeleteAdminCouponMutation() {
 export function useGenerateAdminCdksMutation() {
   const qc = useQueryClient();
   return useMutation({
+    gcTime: 0,
     mutationFn: (payload: Parameters<typeof adminApi.generateCdks>[0]) => adminApi.generateCdks(payload),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.adminCdks() });

@@ -1,8 +1,8 @@
 import { z } from 'zod';
+import { type Navigation, navigation } from '../../../../../packages/contracts/navigation';
 import { catalog, type Offer } from '../../../../../packages/contracts/store';
 import { api } from '../../../shop';
 import type { BootstrapPayload, Product, UserProfile } from '../types';
-import type { HelpArticle } from '../types/storefront';
 import { ApiRequestError, getAuthToken } from './http';
 
 type Role = 'admin' | 'member' | 'agent';
@@ -22,7 +22,7 @@ export function supplyPreview(value: Preview) {
   preview = value;
 }
 const requested = new URLSearchParams(location.search).get('shop') ?? 'main';
-async function shop() {
+export async function shop() {
   const { slug } = await api(z.object({ slug: z.string().nullable() }), '', '/site');
   return z
     .string()
@@ -31,6 +31,7 @@ async function shop() {
 }
 const person = z.object({
   buyer: z.uuid(),
+  displayName: z.string().optional(),
   slug: z.string(),
   email: z.string(),
   role: z.enum(['admin', 'agent', 'member']),
@@ -42,7 +43,11 @@ export function yuan(cents: string) {
 }
 // 仅在同一标签页给原版组件分配数字键。服务端始终使用真实身份和商品 UUID。
 const indices = new Map<string, number>();
-function key(value: string) {
+export function skuFor(id: number | undefined) {
+  for (const [value, index] of indices) if (index === id) return z.uuid().parse(value);
+  throw new Error('INVALID');
+}
+export function key(value: string) {
   const id = indices.get(value) ?? indices.size + 1;
   indices.set(value, id);
   return id;
@@ -54,7 +59,7 @@ export async function identify(token: string, signal?: AbortSignal): Promise<Use
     id: key(me.buyer),
     buyer: me.buyer,
     email: me.email,
-    display_name: me.email.split('@')[0],
+    display_name: me.displayName ?? me.email.split('@')[0],
     role: me.role === 'member' ? 'user' : me.role,
     balance: yuan(wallet.balance),
   };
@@ -62,7 +67,14 @@ export async function identify(token: string, signal?: AbortSignal): Promise<Use
 export async function enter(
   input:
     | { role: Role }
-    | { action: 'register' | 'login'; email: string; password: string; code?: string; invite?: string }
+    | {
+        action: 'register' | 'login';
+        email: string;
+        password: string;
+        code?: string;
+        invite?: string;
+        displayName?: string;
+      }
 ) {
   let token: string;
   if ('role' in input) {
@@ -90,14 +102,28 @@ export async function enter(
 export function leave(token: string) {
   return api(z.object({ ok: z.literal(true) }), token, '/auth/logout', { method: 'POST' });
 }
-export function directory(offers: Offer[], brand: string, notice: string) {
-  const groups: BootstrapPayload['groups'] = [];
+export function directory(offers: Offer[], brand: string, notice: string, sections: Navigation = []) {
+  const ordered = (a: { sort_order: number }, b: { sort_order: number }) => a.sort_order - b.sort_order;
+  const groups: BootstrapPayload['groups'] = sections
+    .map((g) => ({
+      ...g,
+      is_collapsible: 1,
+      categories: g.categories.map((c) => ({ ...c, group_id: g.id, product_count: 0 })).sort(ordered),
+    }))
+    .sort(ordered);
+  const sources = new Map(sections.flatMap((g) => g.categories.map((c) => [c.id, c.source] as const)));
+  const sourceGroup = new Map(sections.flatMap((g) => g.categories.map((c) => [c.source, g.id] as const)));
+  let groupId = groups.reduce((n, g) => Math.max(g.id, n), 0),
+    categoryId = Math.max(0, ...sources.keys());
+
   const items: Product[] = offers.map((offer, sort_order) => {
     const [family, ...parts] = (offer.category || brand).split('/');
     const name = parts.join('/') || family;
-    let group = groups.find((g) => g.name === family);
+    const source = offer.category ?? '';
+    const existing = sourceGroup.get(source);
+    let group = groups.find((g) => (existing !== undefined ? g.id === existing : g.name === family));
     if (!group) {
-      const id = groups.length + 1;
+      const id = ++groupId;
       group = {
         id,
         slug: String(id),
@@ -109,9 +135,11 @@ export function directory(offers: Offer[], brand: string, notice: string) {
       };
       groups.push(group);
     }
-    let category = group.categories.find((c) => c.name === name);
+    let category = group.categories.find((c) => sources.get(c.id) === source);
     if (!category) {
-      const id = key(JSON.stringify(['category', family, name]));
+      const id = ++categoryId;
+      sources.set(id, source);
+      sourceGroup.set(source, group.id);
       category = {
         id,
         group_id: group.id,
@@ -196,13 +224,40 @@ export function directory(offers: Offer[], brand: string, notice: string) {
       : [],
     payment_methods: [{ id: 'balance', name: 'CNY', enabled: 1, description: '' }],
   };
-  return { items, bootstrap, offers };
+  const tree: Navigation = groups.map((g) => ({
+    id: g.id,
+    name: g.name,
+    name_en: g.name_en,
+    slug: g.slug,
+    sort_order: g.sort_order,
+    is_active: g.is_active === 0 ? 0 : 1,
+    categories: g.categories.map((c) => ({
+      id: c.id,
+      slug: c.slug,
+      name: c.name,
+      name_en: c.name_en,
+      sort_order: c.sort_order,
+      icon: c.icon,
+      badge_text: c.badge_text,
+      schema_type: c.schema_type,
+      is_active: c.is_active === 0 ? 0 : 1,
+      source: sources.get(c.id) ?? '',
+    })),
+  }));
+  return { items, bootstrap, offers, tree };
 }
 export async function loadDirectory() {
   const session = getAuthToken();
   if (session) {
     const store = await api(catalog, session, '/store');
-    return directory(store.offers, 'AcctHub', '');
+    if (preview) return directory(store.offers, preview.brand, preview.announcement);
+    const { slug } = await api(person, session, '/auth/me');
+    const info = await api(
+      z.object({ brand: z.string(), announcement: z.string(), sections: navigation.nullish() }),
+      '',
+      `/shops/${slug}`
+    );
+    return directory(store.offers, info.brand || 'AcctHub', info.announcement, info.sections ?? []);
   }
   if (preview) return directory(preview.offers, preview.brand, preview.announcement);
   const data = await api(
@@ -211,11 +266,12 @@ export async function loadDirectory() {
       brand: z.string(),
       announcement: z.string(),
       paused: z.boolean(),
+      sections: navigation.nullish(),
     }),
     '',
     `/shops/${await shop()}`
   );
-  return directory(data.paused ? [] : data.offers, data.brand, data.announcement);
+  return directory(data.paused ? [] : data.offers, data.brand, data.announcement, data.sections ?? []);
 }
 export function icon(title: string) {
   if (/api/i.test(title)) return 'cpu';
@@ -243,34 +299,4 @@ export function icon(title: string) {
             ? 'midjourney'
             : 'puzzle')
   );
-}
-
-export async function articles(): Promise<{ articles: HelpArticle[] }> {
-  if (preview) return { articles: [] };
-  const rows = await api(
-    z.array(
-      z.object({
-        id: z.uuid(),
-        published: z.boolean(),
-        kind: z.enum(['help', 'notice']),
-        body: z.string(),
-        title: z.string(),
-      })
-    ),
-    '',
-    `/shops/${await shop()}/articles`
-  );
-  return {
-    articles: rows
-      .filter((x) => x.published && x.kind === 'help')
-      .map((row, sort_order) => ({
-        id: key(row.id),
-        category: '',
-        title: row.title,
-        content: row.body,
-        title_en: '',
-        content_en: '',
-        sort_order,
-      })),
-  };
 }

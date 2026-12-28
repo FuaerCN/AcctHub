@@ -83,6 +83,7 @@ it('人工审批后才能确认，映射变动、暂停和手工打款均被拦�
   await expect(review(db, admin, id, 'reject', null)).rejects.toThrow(FinanceConflict);
   expect(await balance(db, tenant, 'payout_pending')).toBe(500n);
   const data = await finance(db, admin);
+  expect(data.withdrawals[0]).not.toHaveProperty('recipient');
   expect(JSON.stringify(data)).not.toContain(payload.recipient);
   expect(data.withdrawals[0]).toMatchObject({ gateway: 'unknown', state: 'approved' });
   paid = true;

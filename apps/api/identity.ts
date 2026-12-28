@@ -1,5 +1,6 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import { staffChange } from '../../packages/contracts/staff.ts';
 import { platformDatabase, tenantDatabase, withTenant } from '../../packages/database/scope.ts';
@@ -9,14 +10,20 @@ import {
   changePassword,
   configureFactor,
   credentials,
+  displayNameSchema,
+  initializeStore,
   logout,
   passwordSchema,
   type SignedIn,
   session,
+  setupInput,
+  setupStatus,
+  updateDisplayName,
 } from '../../packages/identity/index.ts';
 import { codeSchema, confirm, revoke, security } from '../../packages/identity/security.ts';
+import { exchangeSso, issueSso, prepareSso } from '../../packages/identity/sso.ts';
 import { assign, staff } from '../../packages/identity/staff.ts';
-import { mappedSlug } from '../../packages/sites/index.ts';
+import { agentOrigin, mappedSlug } from '../../packages/sites/index.ts';
 import type { Actor } from '../../packages/store/index.ts';
 
 const change = z
@@ -29,11 +36,64 @@ export function installIdentity(app: Hono<{ Variables: { actor: Actor } }>, root
     c.header('Cache-Control', 'no-store');
     await next();
   });
+  const cookieName = '__Host-accthub-workbench';
+  const cookieFlags = { secure: true, httpOnly: true, path: '/', sameSite: 'Lax' } as const;
+  const sourceOrigin = () => {
+    const origin = process.env.STORE_ORIGIN;
+    return origin?.startsWith('https://') &&
+      URL.canParse(origin) &&
+      new URL(origin).origin === origin &&
+      !mappedSlug(origin)
+      ? origin
+      : null;
+  };
+  app.post('/api/auth/sso/prepare', (c) => {
+    const source = sourceOrigin(),
+      target = new URL(c.req.url).origin,
+      slug = mappedSlug(c.req.url);
+    if (!source || !slug || agentOrigin(slug) !== target || c.req.header('Origin') !== target)
+      return c.json({ code: 'FORBIDDEN' }, 403);
+    const { cookie, challenge } = prepareSso();
+    setCookie(c, cookieName, cookie, { ...cookieFlags, maxAge: 120 });
+    return c.json({ redirect_url: `${source}/sso/callback?challenge=${challenge}` });
+  });
+  app.post('/api/auth/sso/exchange', async (c) => {
+    const target = new URL(c.req.url).origin,
+      slug = mappedSlug(c.req.url),
+      cookie = getCookie(c, cookieName);
+    if (
+      !sourceOrigin() ||
+      !slug ||
+      agentOrigin(slug) !== target ||
+      c.req.header('Origin') !== target ||
+      !cookie
+    )
+      return c.json({ code: 'FORBIDDEN' }, 403);
+    const parsed = z
+      .strictObject({ ticket: z.string().regex(/^[0-9a-f]{64}$/) })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ code: 'INVALID' }, 400);
+    const token = await exchangeSso(platform, slug, target, parsed.data.ticket, cookie);
+    if (!token) return c.json({ code: 'UNAUTHORIZED' }, 401);
+    deleteCookie(c, cookieName, cookieFlags);
+    return c.json({ token });
+  });
+  app.get('/api/setup/status', async (c) => c.json(await setupStatus(platform)));
+  app.post('/api/setup/initialize', async (c) => {
+    const bound = mappedSlug(c.req.url);
+    if (bound && bound !== 'main') return c.json({ code: 'FORBIDDEN' }, 403);
+    if (!(await setupStatus(platform)).has_admin_secret) return c.json({ code: 'FORBIDDEN' }, 403);
+    const input = setupInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    if (!(await allowance(platform, 'install:first', 6))) return c.json({ code: 'RATE_LIMITED' }, 429);
+    const result = await initializeStore(platform, input.data);
+    return result ? c.json(result) : c.json({ code: 'FORBIDDEN' }, 403);
+  });
   for (const action of ['register', 'login'] as const) {
     app.post(`/api/auth/${action}`, async (c) => {
       const schema =
         action === 'register'
-          ? credentials.extend({ invite: z.uuid().optional() })
+          ? credentials.extend({ invite: z.uuid().optional(), displayName: displayNameSchema.optional() })
           : credentials.extend({ code: codeSchema.optional() });
       const parsed = schema.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success) return c.json({ code: 'INVALID' }, 400);
@@ -63,9 +123,51 @@ export function installIdentity(app: Hono<{ Variables: { actor: Actor } }>, root
     c.set('actor', actor);
     await withTenant(actor.tenant, next);
   });
+  app.post('/api/auth/sso/issue', async (c) => {
+    const actor = c.get('actor') as SignedIn;
+    if (actor.role !== 'agent') return c.json({ code: 'FORBIDDEN' }, 403);
+    const parsed = z
+      .strictObject({
+        redirect_path: z.literal('/agent'),
+        challenge: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional(),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ code: 'INVALID' }, 400);
+    const source = sourceOrigin(),
+      target = agentOrigin(actor.slug);
+    if (!source || !target || source !== new URL(c.req.url).origin) return c.json({ redirect_url: '/agent' });
+    if (c.req.header('Origin') !== source) return c.json({ code: 'FORBIDDEN' }, 403);
+    if (!parsed.data.challenge) return c.json({ redirect_url: `${target}/sso/callback?prepare=1` });
+    if (!(await allowance(db, `sso:${actor.tenant}:${actor.buyer}`, 6)))
+      return c.json({ code: 'RATE_LIMITED' }, 429);
+    const ticket = await issueSso(db, actor, target, parsed.data.challenge);
+    return ticket
+      ? c.json({ redirect_url: `${target}/sso/callback#ticket=${ticket}` })
+      : c.json({ code: 'UNAUTHORIZED' }, 401);
+  });
   app.get('/api/auth/me', (c) => {
-    const { buyer, email, slug, role, guest, duty } = c.get('actor') as SignedIn;
-    return c.json({ buyer, email, slug, role, guest, duty: duty ?? undefined });
+    const { buyer, email, slug, role, guest, duty, displayName } = c.get('actor') as SignedIn;
+    return c.json({
+      buyer,
+      email,
+      slug,
+      role,
+      guest,
+      displayName: displayName ?? undefined,
+      duty: duty ?? undefined,
+    });
+  });
+  app.put('/api/account/profile', async (c) => {
+    const parsed = z
+      .strictObject({ display_name: displayNameSchema })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ code: 'INVALID' }, 400);
+    return (await updateDisplayName(db, c.get('actor'), parsed.data.display_name))
+      ? c.json({ ok: true, display_name: parsed.data.display_name })
+      : c.json({ code: 'FORBIDDEN' }, 403);
   });
   app.get('/api/staff', async (c) => c.json(await staff(db, c.get('actor'))));
   app.post('/api/staff', async (c) => {

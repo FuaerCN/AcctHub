@@ -1,3 +1,4 @@
+import { note } from '../../api/upstream-console';
 /**
  * 上游货源连接器配置侧滑抽屉（4 标签页组合、保存与保存并同步）
  */
@@ -295,7 +296,10 @@ export function UpstreamSourceDrawer({
         }
       } else {
         targetId = editingSourceId as number;
-        await updateSourceMutation.mutateAsync({ id: targetId, payload });
+        await updateSourceMutation.mutateAsync({
+          id: targetId,
+          payload: { ...payload, version: editingSourceMeta?.version },
+        });
       }
       if (andSync) {
         const syncRes = await syncSourceMutation.mutateAsync(targetId);
@@ -371,34 +375,36 @@ export function UpstreamSourceDrawer({
           className="px-6 py-2.5 border-b flex items-center gap-1.5 overflow-x-auto shrink-0"
           style={{ borderColor: 'var(--border-color)', backgroundColor: 'var(--bg-canvas)' }}
         >
-          {drawerTabs.map((t) => {
-            const Icon = t.icon;
-            const active = drawerTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onMouseEnter={() => {
-                  if (t.id === 'protocol') void loadProtocolTab();
-                  else if (t.id === 'filters' || t.id === 'pricing') void loadRulesModule();
-                }}
-                onFocus={() => {
-                  if (t.id === 'protocol') void loadProtocolTab();
-                  else if (t.id === 'filters' || t.id === 'pricing') void loadRulesModule();
-                }}
-                onClick={() => setDrawerTab(t.id)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
-                style={{
-                  backgroundColor: active ? 'var(--accent)' : 'var(--bg-surface)',
-                  color: active ? '#FAF9F5' : 'var(--ink-secondary)',
-                  border: `1px solid ${active ? 'transparent' : 'var(--border-color)'}`,
-                }}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {t.label}
-              </button>
-            );
-          })}
+          {drawerTabs
+            .filter((t) => __ACCTHUB_SANDBOX__ || t.id === 'connection')
+            .map((t) => {
+              const Icon = t.icon;
+              const active = drawerTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onMouseEnter={() => {
+                    if (t.id === 'protocol') void loadProtocolTab();
+                    else if (t.id === 'filters' || t.id === 'pricing') void loadRulesModule();
+                  }}
+                  onFocus={() => {
+                    if (t.id === 'protocol') void loadProtocolTab();
+                    else if (t.id === 'filters' || t.id === 'pricing') void loadRulesModule();
+                  }}
+                  onClick={() => setDrawerTab(t.id)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
+                  style={{
+                    backgroundColor: active ? 'var(--accent)' : 'var(--bg-surface)',
+                    color: active ? '#FAF9F5' : 'var(--ink-secondary)',
+                    border: `1px solid ${active ? 'transparent' : 'var(--border-color)'}`,
+                  }}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {t.label}
+                </button>
+              );
+            })}
         </div>
 
         <div className="p-6 overflow-y-auto flex-1 space-y-4 text-xs">
@@ -411,7 +417,53 @@ export function UpstreamSourceDrawer({
             </div>
           )}
 
-          {drawerTab === 'connection' && (
+          {!__ACCTHUB_SANDBOX__ && (
+            <>
+              <p className="text-xs">{note(11)}</p>
+              {editingSourceId !== 'new' && (
+                <>
+                  <label className="block font-semibold">
+                    {d.connNameLabel}
+                    <input
+                      className="acct-input"
+                      value={sourceDraft.name}
+                      onChange={(e) => setSourceDraft({ ...sourceDraft, name: e.target.value })}
+                    />
+                  </label>
+                  <label className="block font-semibold">
+                    {d.pricingLowBalLabel}
+                    <input
+                      className="acct-input"
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={sourceDraft.low_balance_threshold ?? 0}
+                      onChange={(e) =>
+                        setSourceDraft({ ...sourceDraft, low_balance_threshold: Number(e.target.value) })
+                      }
+                    />
+                  </label>
+                  <label className="block font-semibold">
+                    {d.pricingStatusLabel}
+                    <select
+                      className="acct-input"
+                      value={sourceDraft.status}
+                      onChange={(e) =>
+                        setSourceDraft({
+                          ...sourceDraft,
+                          status: e.target.value === 'active' ? 'active' : 'paused',
+                        })
+                      }
+                    >
+                      <option value="active">{d.pricingStatusActive}</option>
+                      <option value="paused">{d.pricingStatusDisabled}</option>
+                    </select>
+                  </label>
+                </>
+              )}
+            </>
+          )}
+          {__ACCTHUB_SANDBOX__ && drawerTab === 'connection' && (
             <UpstreamDrawerConnectionTab
               sourceDraft={sourceDraft}
               setSourceDraft={setSourceDraft}
@@ -470,7 +522,7 @@ export function UpstreamSourceDrawer({
           </button>
           <button
             type="button"
-            disabled={savingMode !== null}
+            disabled={savingMode !== null || (!__ACCTHUB_SANDBOX__ && editingSourceId === 'new')}
             onClick={() => void persistSource(false)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer"
             style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
@@ -480,7 +532,7 @@ export function UpstreamSourceDrawer({
           </button>
           <button
             type="button"
-            disabled={savingMode !== null}
+            disabled={savingMode !== null || (!__ACCTHUB_SANDBOX__ && editingSourceId === 'new')}
             onClick={() => void persistSource(true)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
             style={{ backgroundColor: 'var(--accent)', color: '#FAF9F5' }}

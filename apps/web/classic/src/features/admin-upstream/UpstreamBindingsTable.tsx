@@ -1,3 +1,4 @@
+import { note } from '../../api/upstream-console';
 /**
  * SKU 级多上游路由矩阵与一键预拉囤货表格组件
  */
@@ -29,7 +30,7 @@ export function UpstreamBindingsTable({
   const pullCardsMutation = usePullUpstreamCardsMutation();
   const updateBindingMutation = useUpdateUpstreamBindingMutation();
   const deleteBindingMutation = useDeleteUpstreamBindingMutation();
-  const [pullQtyMap, setPullQtyMap] = useState<Record<number, string>>({});
+
   const [pullingBindingId, setPullingBindingId] = useState<number | null>(null);
   const [busyBindingId, setBusyBindingId] = useState<number | null>(null);
   const [priorityDrafts, setPriorityDrafts] = useState<Record<number, string>>({});
@@ -48,8 +49,7 @@ export function UpstreamBindingsTable({
 
   const handlePullCards = async (b: UpstreamBindingRecord) => {
     if (pullingBindingId !== null) return;
-    const rawQty = Number(pullQtyMap[b.id] ?? 5);
-    const qty = Math.max(1, Math.min(50, Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 5));
+    const qty = 1;
     const ok = await openConfirm({
       title: au.pullConfirmTitle,
       description: fmt(au.pullConfirmDesc, {
@@ -81,6 +81,7 @@ export function UpstreamBindingsTable({
 
   return (
     <div className="paper-card rounded-2xl p-5 space-y-4">
+      <p className="text-xs">{note(4)}</p>
       <div
         className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b"
         style={{ borderColor: 'var(--border-color)' }}
@@ -177,7 +178,7 @@ export function UpstreamBindingsTable({
                       <select
                         aria-label={au.bindModeLabel}
                         value={b.fulfillment_mode}
-                        disabled={busyBindingId === b.id}
+                        disabled={!__ACCTHUB_SANDBOX__ || busyBindingId === b.id}
                         onChange={(e) => {
                           const nextMode = e.target.value as 'local_first' | 'upstream_only';
                           void runBindingAction(b.id, async () => {
@@ -198,7 +199,7 @@ export function UpstreamBindingsTable({
                       <select
                         aria-label={au.bindStrategyLabel}
                         value={b.routing_strategy}
-                        disabled={busyBindingId === b.id}
+                        disabled={!__ACCTHUB_SANDBOX__ || busyBindingId === b.id}
                         onChange={(e) => {
                           const nextStrategy = e.target.value as 'priority' | 'lowest_cost';
                           void runBindingAction(b.id, async () => {
@@ -223,7 +224,7 @@ export function UpstreamBindingsTable({
                       className="text-[11px]"
                       style={{ color: b.cached_stock > 0 ? 'var(--success)' : 'var(--danger)' }}
                     >
-                      {fmt(au.cachedStockLabel, { stock: b.cached_stock })}
+                      {b.cached_stock < 0 ? '—' : fmt(au.cachedStockLabel, { stock: b.cached_stock })}
                     </div>
                   </td>
                   <td className="py-2.5 pr-3">
@@ -288,33 +289,15 @@ export function UpstreamBindingsTable({
                       <input
                         type="number"
                         min={1}
-                        max={50}
-                        value={pullQtyMap[b.id] ?? '5'}
-                        onChange={(e) =>
-                          setPullQtyMap((prev) => ({
-                            ...prev,
-                            [b.id]: e.target.value,
-                          }))
-                        }
-                        onBlur={() => {
-                          const raw = pullQtyMap[b.id];
-                          if (raw === undefined) return;
-                          const parsed = Number(raw);
-                          const clamped = Math.max(
-                            1,
-                            Math.min(50, Number.isFinite(parsed) && parsed > 0 ? parsed : 1)
-                          );
-                          setPullQtyMap((prev) => ({ ...prev, [b.id]: String(clamped) }));
-                        }}
+                        max={1}
+                        readOnly
+                        value={1}
                         className="acct-input w-14 py-1 px-1.5 text-[11px] font-mono-num text-center"
                         title={au.pullQtyTitle}
                       />
                       <button
                         type="button"
-                        disabled={
-                          pullingBindingId === b.id ||
-                          (__ACCTHUB_SANDBOX__ && b.adapter_type === 'mock_sandbox')
-                        }
+                        disabled={!b.is_enabled || b.source_status === 'paused' || pullingBindingId !== null}
                         onClick={() => void handlePullCards(b)}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer disabled:opacity-50"
                         style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}

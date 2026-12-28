@@ -59,7 +59,7 @@ export const adminUpstreamZhCN = {
   previewColStatus: '状态',
 
   // UpstreamBindingsTable
-  pullConfirmTitle: '确认向上游批量预拉卡密入本地库',
+  pullConfirmTitle: '确认采购入库',
   pullConfirmDesc:
     '将立即调用「{sourceName}」下单采购 {qty} 件（预计成本 ¥{estCost}），成功后自动写入本地商品卡密库。',
   pullConfirmBtn: '立即预拉 {qty} 件',
@@ -147,9 +147,11 @@ export const adminUpstreamZhCN = {
   followPriceBadge: '跟价',
   inspectJsonTooltip: '查看原始 JSON',
   bindExistingSkuBtn: '绑已有 SKU',
-  adoptSuccessToast: '已采纳「{title}」并自动生成 SKU 直采路由',
-  adoptBtn: '采纳上架',
-  ignoreSuccessToast: '已停用并忽略「{title}」',
+  adoptSuccessToast: '已为「{title}」创建未上架草稿并绑定货源',
+  adoptBtn: '采纳为草稿',
+  ignoreSuccessToast: '已从选品池忽略「{title}」，现有绑定不变',
+  restoreItemBtn: '恢复显示',
+  restoreItemToast: '已恢复「{title}」',
   ignoreBtn: '排除',
 
   // UpstreamExceptionQueue

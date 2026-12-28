@@ -1,9 +1,10 @@
-import { Loader2 } from 'lucide-react';
+import { KeyRound, Loader2 } from 'lucide-react';
 import { useState } from 'react';
-import type { OAuthProvider, PublicOAuthProviderDto } from '../../../shared/contracts/oauth.contract';
+import type { PublicOAuthProviderDto } from '../../../shared/contracts/oauth.contract';
+import type { LoginProvider as OAuthProvider } from '../../api/oauth.api';
 import { useOAuthI18n } from '../../i18n/namespaces/oauth';
 import { isSafeNavigateUrl, sanitizeSafeRedirectPath } from '../../lib/uiHelpers';
-import { useStartOAuthMutation } from '../../queries/oauth.queries';
+import { usePublicOAuthProvidersQuery, useStartOAuthMutation } from '../../queries/oauth.queries';
 
 interface SocialLoginButtonsProps {
   providers?: PublicOAuthProviderDto[];
@@ -17,6 +18,7 @@ function isWeChatBrowser(): boolean {
 }
 
 function ProviderIcon({ provider }: { provider: OAuthProvider }) {
+  if (provider === 'oidc') return <KeyRound className="w-4 h-4 shrink-0" />;
   if (provider === 'google') {
     return (
       <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
@@ -62,11 +64,15 @@ export function SocialLoginButtons({ providers = [], referralCode, onError }: So
   const startOAuthMutation = useStartOAuthMutation();
   const [starting, setStarting] = useState<OAuthProvider | null>(null);
 
-  const rawProviders = providers.filter((p) => p.enabled).map((p) => p.provider);
+  const available = usePublicOAuthProvidersQuery(!__ACCTHUB_SANDBOX__);
+  const rawProviders: OAuthProvider[] = (available.data?.providers ?? providers)
+    .filter((p) => p.enabled)
+    .map((p) => p.provider);
   const inWeChat = isWeChatBrowser();
 
   // 智能挑选当前浏览器下最合适的按钮集合（微信端优先公众号免扫码，非微信端走 PC 扫码）
   const visibleButtons: Array<{ provider: OAuthProvider; label: string }> = [];
+  if (rawProviders.includes('oidc')) visibleButtons.push({ provider: 'oidc', label: 'OpenID Connect' });
   if (rawProviders.includes('google')) visibleButtons.push({ provider: 'google', label: oa.btnGoogle });
   if (rawProviders.includes('github')) visibleButtons.push({ provider: 'github', label: oa.btnGithub });
   if (rawProviders.includes('qq')) visibleButtons.push({ provider: 'qq', label: oa.btnQq });

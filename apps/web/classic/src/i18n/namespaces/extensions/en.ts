@@ -20,6 +20,11 @@ export const extensionsEn: ExtensionsDict = {
     'Allow buyers to pre-select cards by public label (Import: label||card or label||fee||card)',
   editorCardSelectFeeLabel: 'Default Selection Fee (CNY, 0 = free)',
 
+  factorPassword: 'Current password',
+  factorRecovery: 'Save these single-use recovery codes now. They cannot be displayed again.',
+  factorSaved: 'I saved the codes',
+  factorUnavailable: 'Two-factor authentication is unavailable.',
+  factorError: 'Verification failed. Check your password and code.',
   admin2FaSubTab: 'Admin 2FA',
   admin2FaTitle: 'Administrator Login 2FA Protection (TOTP)',
   admin2FaDesc:
@@ -34,9 +39,9 @@ export const extensionsEn: ExtensionsDict = {
   admin2FaDisableBtn: 'Verify & Disable 2FA',
   admin2FaEnabledToast: 'Admin 2FA enabled and active on next login',
   admin2FaDisabledToast: 'Admin 2FA disabled',
-  authTotpPromptTitle: 'Admin Two-Factor Verification',
-  authTotpPromptDesc: 'Enter the 6-digit code from your authenticator app to complete login.',
-  authTotpPlaceholder: '6-digit TOTP code',
+  authTotpPromptTitle: 'Two-factor authentication',
+  authTotpPromptDesc: 'If enabled, enter a 6-digit authenticator code or 32-character recovery code.',
+  authTotpPlaceholder: 'Authenticator or recovery code',
 
   webhooksSubTab: 'Webhooks',
   webhooksTitle: 'Outbound Business Webhooks & External Fulfillment',

@@ -93,6 +93,7 @@ export function useAgentBrandUpdateMutation() {
 export function useAgentRotateKeyMutation() {
   const qc = useQueryClient();
   return useMutation({
+    gcTime: 0,
     mutationFn: () => agentApi.rotateKey(),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.agentMe() });

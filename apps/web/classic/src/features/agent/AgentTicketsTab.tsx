@@ -222,6 +222,7 @@ export function AgentTicketsTab({ seenMap = {}, onMarkTicketSeen, onToast }: Age
               replyBusyRef.current = true;
               try {
                 await replyMutation.mutateAsync({
+                  revision: activeStoreTicket.ticket.last_message_id ?? 0,
                   id: activeStoreTicket.ticket.id,
                   content: storeReplyText,
                 });

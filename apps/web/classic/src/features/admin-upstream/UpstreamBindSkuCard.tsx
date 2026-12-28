@@ -1,10 +1,11 @@
+import { note } from '../../api/upstream-console';
 /**
  * 将上游商品挂载为本地已有商品 SKU 主/备货源的内联配置卡片
  */
 
 import { GitBranch, X } from 'lucide-react';
 import type React from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { UpstreamItemRecord } from '../../api/upstream.api';
 import { fmt } from '../../i18n';
 import { useAdminUpstreamI18n } from '../../i18n/namespaces/admin-upstream';
@@ -16,6 +17,7 @@ export interface AdminProductBrief {
   id: number;
   title: string;
   specs: ProductSpec[];
+  cost?: number;
 }
 
 interface UpstreamBindSkuCardProps {
@@ -28,11 +30,15 @@ interface UpstreamBindSkuCardProps {
 
 export function UpstreamBindSkuCard({
   item,
-  products,
+  products: allProducts,
   onClose,
   onStorefrontUpdated,
   showToast,
 }: UpstreamBindSkuCardProps) {
+  const products = useMemo(
+    () => allProducts.filter((p) => p.cost === undefined || p.cost === item?.raw_price),
+    [allProducts, item]
+  );
   const au = useAdminUpstreamI18n();
   const m = useCommonModalsI18n();
   const saveBindingMutation = useSaveUpstreamBindingMutation();
@@ -95,6 +101,7 @@ export function UpstreamBindSkuCard({
           <X className="w-4 h-4" />
         </button>
       </div>
+      <p className="text-xs">{products.length ? note(4) : note(5)}</p>
       <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
         <div>
           <div className="block text-[11px] font-semibold mb-1">{au.bindTargetProduct}</div>
@@ -140,6 +147,7 @@ export function UpstreamBindSkuCard({
           {item.raw_specs && item.raw_specs.length > 0 ? (
             <select
               aria-label={au.bindUpstreamSpec}
+              disabled={!__ACCTHUB_SANDBOX__}
               value={upstreamSpecId}
               onChange={(e) => setUpstreamSpecId(e.target.value)}
               className="acct-input text-xs"
@@ -164,6 +172,7 @@ export function UpstreamBindSkuCard({
           <div className="block text-[11px] font-semibold mb-1">{au.bindModeLabel}</div>
           <select
             aria-label={au.bindModeLabel}
+            disabled={!__ACCTHUB_SANDBOX__}
             value={mode}
             onChange={(e) => setMode(e.target.value as 'local_first' | 'upstream_only')}
             className="acct-input text-xs"
@@ -176,6 +185,7 @@ export function UpstreamBindSkuCard({
           <div className="block text-[11px] font-semibold mb-1">{au.bindStrategyLabel}</div>
           <select
             aria-label={au.bindStrategyLabel}
+            disabled={!__ACCTHUB_SANDBOX__}
             value={strategy}
             onChange={(e) => setStrategy(e.target.value as 'priority' | 'lowest_cost')}
             className="acct-input text-xs"

@@ -59,7 +59,7 @@ export const adminUpstreamKo: AdminUpstreamDict = {
   previewColStock: '재고',
   previewColStatus: '상태',
 
-  pullConfirmTitle: '업스트림 일괄 선매입 후 로컬 창고 적재 확인',
+  pullConfirmTitle: '매입 확인',
   pullConfirmDesc:
     '"{sourceName}"에서 {qty}개를 주문(예상 원가 ¥{estCost})하여 로컬 카드 재고함에 자동 적재하시겠습니까?',
   pullConfirmBtn: '{qty}개 즉시 선매입',
@@ -146,9 +146,11 @@ export const adminUpstreamKo: AdminUpstreamDict = {
   followPriceBadge: '자동 추종',
   inspectJsonTooltip: '원본 JSON 보기',
   bindExistingSkuBtn: 'SKU 연결',
-  adoptSuccessToast: '"{title}" 채택 및 SKU 직매입 라우팅 생성 완료',
-  adoptBtn: '채택 등록',
-  ignoreSuccessToast: '"{title}" 비활성화 및 제외 완료',
+  adoptSuccessToast: '{title} 비공개 초안을 만들고 공급처를 연결했습니다',
+  adoptBtn: '초안 생성',
+  ignoreSuccessToast: '{title}을 숨겼습니다. 기존 연결은 유지됩니다.',
+  restoreItemBtn: '다시 표시',
+  restoreItemToast: '{title}을 복원했습니다',
   ignoreBtn: '제외',
 
   exQueueTitle: '예외 미이행 & 비동기 확인 대기열 ({count})',

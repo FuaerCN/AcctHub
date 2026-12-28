@@ -146,6 +146,16 @@ it('紧急暂停只阻断新交易，重试和存量退款不受影响，旧版�
       headers: f.headers,
       body: JSON.stringify({ paused, version, reason: '检查' }),
     });
+  const control = (mode: string, delivery: number) =>
+    app.request('/api/manage/controls', {
+      method: 'POST',
+      headers: f.headers,
+      body: JSON.stringify({ mode, delivery, version: 0, reason: '演练' }),
+    });
+  expect((await control('hold_delivery', 0)).status).toBe(200);
+  expect(await (await f.send(`/${id}/claim`)).json()).toMatchObject({ code: 'PAUSED' });
+  expect((await control('normal', 0)).status).toBe(409);
+  expect((await control('normal', 1)).status).toBe(200);
   const results = await Promise.all([update(true, 0), update(true, 0)]);
   expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
   expect(await (await f.buy()).json()).toEqual({ code: 'PAUSED' });

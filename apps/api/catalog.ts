@@ -3,7 +3,16 @@ import type { Hono } from 'hono';
 import { z } from 'zod';
 import { uuid } from '../../packages/contracts/store.ts';
 import { reveal } from '../../packages/store/cards.ts';
-import { change, issue, list, redeem } from '../../packages/store/catalog.ts';
+import {
+  change,
+  issue,
+  list,
+  redeem,
+  revokeVoucher,
+  voucherBatch,
+  voucherHistory,
+} from '../../packages/store/catalog.ts';
+import { archive, cards, editProduct, removeCard, saveProduct } from '../../packages/store/editor.ts';
 import type { Actor } from '../../packages/store/index.ts';
 
 const cents = z.string().regex(/^[1-9]\d{0,11}$/);
@@ -15,6 +24,75 @@ const item = z.strictObject({
   available: z.int().min(0).max(1000000),
 });
 export function installCatalog(app: Hono<{ Variables: { actor: Actor } }>, db: PostgresJsDatabase) {
+  app.get('/api/manage/vouchers', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    return c.json(await voucherHistory(db, actor.tenant));
+  });
+  app.post('/api/manage/vouchers', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const input = z
+      .strictObject({
+        cents,
+        count: z.int().min(1).max(50),
+        note: z.string().trim().max(160).default(''),
+        prefix: z
+          .string()
+          .trim()
+          .toUpperCase()
+          .regex(/^[A-Z0-9-]{0,12}$/)
+          .default(''),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    c.header('Cache-Control', 'private, no-store');
+    return c.json(await voucherBatch(db, actor, input.data));
+  });
+  app.delete('/api/manage/vouchers/:id', async (c) => {
+    const actor = c.get('actor');
+    if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const id = uuid.safeParse(c.req.param('id'));
+    if (!id.success) return c.json({ code: 'INVALID' }, 400);
+    return (await revokeVoucher(db, actor, id.data))
+      ? c.json({ ok: true })
+      : c.json({ code: 'CONFLICT' }, 409);
+  });
+  app.post('/api/manage/products', async (c) => {
+    const a = c.get('actor');
+    if (a.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const value = editProduct.safeParse(await c.req.json().catch(() => null));
+    if (!value.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await saveProduct(db, a, value.data));
+  });
+  app.post('/api/manage/products/:sku/archive', async (c) => {
+    const a = c.get('actor');
+    if (a.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const sku = uuid.safeParse(c.req.param('sku'));
+    const body = z
+      .strictObject({ version: z.int().positive() })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success || !sku.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await archive(db, a, sku.data, body.data.version));
+  });
+  app.get('/api/manage/products/:sku/cards', async (c) => {
+    const a = c.get('actor');
+    if (a.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const sku = uuid.safeParse(c.req.param('sku'));
+    if (!sku.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await cards(db, a, sku.data));
+  });
+  app.delete('/api/manage/products/:sku/cards/:id', async (c) => {
+    const a = c.get('actor');
+    if (a.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const sku = uuid.safeParse(c.req.param('sku'));
+    const id = z
+      .string()
+      .regex(/^[1-9]\d{0,17}$/)
+      .safeParse(c.req.param('id'));
+    if (!id.success || !sku.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await removeCard(db, a, sku.data, id.data));
+  });
   app.get('/api/manage', async (c) => {
     const actor = c.get('actor');
     if (actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
@@ -67,7 +145,7 @@ export function installCatalog(app: Hono<{ Variables: { actor: Actor } }>, db: P
         code: z
           .string()
           .trim()
-          .regex(/^[0-9a-f]{36}$/i),
+          .regex(/^[a-z0-9-]{0,12}[0-9a-f]{36}$/i),
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!v.success) return c.json({ code: 'INVALID' }, 400);

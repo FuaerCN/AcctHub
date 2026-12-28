@@ -1,66 +1,71 @@
+import { z } from 'zod';
+import { api } from '../../../shop';
+import { getStoredLocale } from '../i18n';
 import { getAuthToken } from './http';
-import { enter, identify, leave } from './platform';
+import { enter, identify, leave, shop } from './platform';
 /**
  * 认证与租户隔离会话（Auth）领域 API 客户端
  */
-
-import type { UserProfile } from '../types';
-import { apiRequest } from './http';
 
 export const authApi = {
   me: async (signal?: AbortSignal) => ({ user: await identify(getAuthToken() ?? '', signal) }),
   logout: leave,
   login: (email: string, password: string, _turnstile?: string, code?: string) =>
     enter({ action: 'login', email, password, code: code || undefined }),
-  register: (email: string, password: string, _name: string, _turnstile?: string, invite?: string) =>
-    enter({ action: 'register', email, password, invite: invite || undefined }),
-  issueSso: (redirect_path = '/agent') =>
-    apiRequest<{
-      ok: boolean;
-      ticket: string;
-      target_origin: string;
-      redirect_url: string;
-      expires_in_sec: number;
-    }>('/api/auth/sso/issue', {
-      method: 'POST',
-      body: JSON.stringify({ redirect_path }),
+  register: (email: string, password: string, name: string, _turnstile?: string, invite?: string) =>
+    enter({
+      action: 'register',
+      email,
+      password,
+      displayName: name.trim() || undefined,
+      invite: invite || undefined,
     }),
-
-  exchangeSso: (ticket: string) =>
-    apiRequest<{
-      ok: boolean;
-      token: string;
-      redirect_path: string;
-      user: UserProfile;
-    }>('/api/auth/sso/exchange', {
+  issueSso: async (redirect_path = '/agent', challenge?: string) => {
+    if (__ACCTHUB_SANDBOX__) return { redirect_url: '/agent' };
+    return api(z.object({ redirect_url: z.string() }), getAuthToken() ?? '', '/auth/sso/issue', {
+      method: 'POST',
+      body: JSON.stringify({ redirect_path, challenge }),
+    });
+  },
+  prepareSso: async () => {
+    if (__ACCTHUB_SANDBOX__) throw new Error('UNAVAILABLE');
+    return api(z.object({ redirect_url: z.string() }), '', '/auth/sso/prepare', { method: 'POST' });
+  },
+  exchangeSso: async (ticket: string) => {
+    if (__ACCTHUB_SANDBOX__) throw new Error('UNAVAILABLE');
+    const { token } = await api(z.object({ token: z.string() }), '', '/auth/sso/exchange', {
       method: 'POST',
       body: JSON.stringify({ ticket }),
-    }),
+    });
+    try {
+      return { token, user: await identify(token) };
+    } catch (err) {
+      await leave(token).catch(() => undefined);
+      throw err;
+    }
+  },
 
-  forgotPassword: (email: string) =>
-    apiRequest<{ ok: boolean; message: string }>('/api/auth/forgot-password', {
+  forgotPassword: async (email: string) =>
+    api(z.object({ ok: z.literal(true) }), '', '/auth/mail/request', {
       method: 'POST',
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ slug: await shop(), email, lang: getStoredLocale() }),
     }),
 
-  resetPassword: (email: string, code: string, new_password: string, totp_code?: string) =>
-    apiRequest<{ ok: boolean; message: string }>('/api/auth/reset-password', {
+  resetPassword: async (email: string, reset: string, password: string, code?: string) =>
+    api(z.object({ ok: z.literal(true) }), '', '/auth/mail/reset', {
       method: 'POST',
       body: JSON.stringify({
+        slug: await shop(),
         email,
-        code,
-        new_password,
-        ...(totp_code?.trim() ? { totp_code: totp_code.trim() } : {}),
+        reset,
+        password,
+        code: code?.trim() || undefined,
+        lang: getStoredLocale(),
       }),
     }),
-
-  changePassword: (current_password: string, new_password: string, totp_code?: string) =>
-    apiRequest<{ ok: boolean; token: string; message: string }>('/api/auth/change-password', {
+  changePassword: (currentPassword: string, newPassword: string, code?: string) =>
+    api(z.object({ ok: z.literal(true) }), getAuthToken() ?? '', '/auth/password', {
       method: 'POST',
-      body: JSON.stringify({
-        current_password,
-        new_password,
-        ...(totp_code?.trim() ? { totp_code: totp_code.trim() } : {}),
-      }),
+      body: JSON.stringify({ currentPassword, newPassword, code: code?.trim() || undefined }),
     }),
 };

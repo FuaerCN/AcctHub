@@ -30,6 +30,10 @@
 | 演示身份快捷登录                                                                        | 代理中心                                                                                  |
 | [![演示登录](docs/assets/shot-demo-login.png)](docs/assets/shot-demo-login.png)         | [![代理中心](docs/assets/shot-agent-portal.png)](docs/assets/shot-agent-portal.png)       |
 
+## Beta 2 界面与发布分离
+
+`apps/web/classic` 是以 Beta 2 源码为基础的独立入口。运行 `pnpm run test:classic` 会依次检查空库安装、正式登录和演示站三种身份。模拟登录与渠道仅用于演示构建。页面加载测试不覆盖全部写操作，当前自托管包仍使用默认商城入口。
+
 ## 版本与安装方式
 
 本分支提供 PostgreSQL 16 版，当前候选版本为 `v1.0.0-rc.1`。已发布的 `v0.1.0-beta.2` 使用旧架构。两者的账户、资金、订单和部署方式不互通。首次使用请从同一标签或提交获取应用与文档。已有店铺先阅读[切换与回退指南](docs/release.md)。

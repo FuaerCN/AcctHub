@@ -35,12 +35,13 @@ export function AgentAffiliateConfigCard({ agentSlug, onToast, onError }: AgentA
   }, [cfgQuery.data]);
 
   const handleSave = async () => {
-    if (saving) return;
+    if (saving || !cfgQuery.data) return;
     onError('');
     try {
       await updateCfgMutation.mutateAsync({
+        version: cfgQuery.data.version,
         enabled,
-        commission_rate: Math.min(0.5, Math.max(0, Number(commissionRate) || 0)),
+        commission_rate: Number(commissionRate),
         min_order_amount: Math.max(0, Number(minOrderAmount) || 0),
         max_reward: Math.max(0, Number(maxReward) || 0),
       });

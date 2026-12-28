@@ -63,13 +63,14 @@ export function AccountTicketDetail({
     if (!confirmed) return;
     onError?.('');
     try {
-      await closeTicketMutation.mutateAsync(ticket.id);
+      await closeTicketMutation.mutateAsync({ id: ticket.id, revision: ticket.last_message_id ?? 0 });
       await onRefresh();
       onToast(acc.tkDetailClosedToast);
     } catch (err) {
       const msg = err instanceof Error ? err.message : acc.tkDetailCloseFailErr;
       onError?.(msg);
       toast.error(msg);
+      await onRefresh();
     }
   };
 
@@ -93,10 +94,10 @@ export function AccountTicketDetail({
           <h2 className="font-editorial text-lg font-semibold mt-1">{ticket.subject}</h2>
         </div>
         <div className="flex items-center gap-2">
-          {ticket.status !== 'closed' && (
+          {ticket.status !== 'closed' && ticket.status !== 'resolved' && (
             <button
               type="button"
-              disabled={closing}
+              disabled={closing || replySending}
               onClick={() => void handleCloseTicket()}
               className="px-3 py-1.5 rounded-lg border text-xs cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
               style={{ borderColor: 'var(--border-color)' }}
@@ -155,20 +156,25 @@ export function AccountTicketDetail({
         })}
       </div>
 
-      {ticket.status !== 'closed' && (
+      {ticket.status !== 'closed' && (ticket.status !== 'resolved' || ticket.category === 'after_sale') && (
         <form
           onSubmit={async (e) => {
             e.preventDefault();
             if (!replyText.trim() || replySending) return;
             onError?.('');
             try {
-              await replyTicketMutation.mutateAsync({ id: ticket.id, content: replyText });
+              await replyTicketMutation.mutateAsync({
+                id: ticket.id,
+                revision: ticket.last_message_id ?? 0,
+                content: replyText,
+              });
               setReplyText('');
               await onRefresh();
             } catch (err) {
               const msg = err instanceof Error ? err.message : acc.tkDetailReplyFailErr;
               onError?.(msg);
               toast.error(msg);
+              await onRefresh();
             }
           }}
           className="flex gap-2 pt-2"
@@ -176,6 +182,7 @@ export function AccountTicketDetail({
           <input
             type="text"
             aria-label={acc.tkDetailReplyPlaceholder}
+            maxLength={1500}
             value={replyText}
             onChange={(e) => setReplyText(e.target.value)}
             placeholder={acc.tkDetailReplyPlaceholder}
@@ -183,7 +190,7 @@ export function AccountTicketDetail({
           />
           <button
             type="submit"
-            disabled={replySending}
+            disabled={closing || replySending}
             className="px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
             style={{ backgroundColor: 'var(--accent)', color: '#FAF9F5' }}
           >

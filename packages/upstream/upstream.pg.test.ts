@@ -9,6 +9,8 @@ import { installUpstream } from '../../apps/api/upstream.ts';
 import { issueSession } from '../identity/index.ts';
 import { balance, post } from '../ledger/index.ts';
 import type { Actor } from '../store/index.ts';
+import { saveRule, settings, updateItem } from './console.ts';
+import { purchase } from './index.ts';
 
 const url = process.env.ACCT_TEST_URL;
 if (!url) throw new Error('缺少测试数据库');
@@ -30,6 +32,58 @@ function request(token: string, path: string, data?: unknown) {
     body: data ? JSON.stringify(data) : undefined,
   });
 }
+it('上游目录采集只生成未发布的空库存商品，路由更新防并发覆盖并遵守停用设置', async () => {
+  const tenant = randomUUID(),
+    buyer = randomUUID(),
+    member = randomUUID(),
+    remoteSku = randomUUID();
+  const actor = { tenant, buyer, role: 'admin' } as const;
+  const source = 'one',
+    key = `ah_${randomBytes(32).toString('hex')}`;
+  vi.stubEnv(
+    'UPSTREAM_SOURCES',
+    JSON.stringify([{ tenant, id: source, key, origin: 'https://supplier.invalid' }])
+  );
+  vi.stubEnv('UPSTREAM_ROUTES', '[]');
+  await db.execute(sql`INSERT INTO tenants(tenant,slug) VALUES(${tenant},${tenant})`);
+  await db.execute(sql`INSERT INTO accounts(tenant,buyer,email,role,password_hash) VALUES
+   (${tenant},${buyer},'owner@test.org','admin','-'),(${tenant},${member},'member@test.org','member','-')`);
+  const admin = await issueSession(db, tenant, buyer),
+    user = await issueSession(db, tenant, member);
+  const gateway = vi.fn(async (path: string) =>
+    path.endsWith('/balance')
+      ? Response.json({ currency: 'CNY', cents: '200' })
+      : Response.json({
+          products: [{ sku: remoteSku, title: '选品', price: '99', available: 2, kind: 'card' }],
+        })
+  );
+  vi.stubGlobal('fetch', gateway);
+  expect((await request(user, '/console')).status).toBe(403);
+  expect((await request(user, '/sync/one', {})).status).toBe(403);
+  expect(gateway).not.toHaveBeenCalled();
+  expect(await (await request(admin, '/sync/one', {})).json()).toMatchObject({ total: 1, balance: '200' });
+  const cmd = { source, remoteSku, expected: '99', action: 'collect' } as const;
+  const { sku } = (await (await request(admin, '/items', cmd)).json()) as { sku: string };
+  const [item] = await db.execute(
+    sql`SELECT kind,published,available FROM offers WHERE tenant=${tenant} AND sku=${sku}`
+  );
+  expect(item).toMatchObject({ kind: 'card', published: false, available: 0 });
+  await expect(updateItem(db, actor, cmd)).rejects.toThrow('DUPLICATE');
+  const rule = { sku, version: 1, choices: [{ source, remoteSku, priority: 8, enabled: true }] };
+  const attempts = await Promise.allSettled([saveRule(db, actor, rule), saveRule(db, actor, rule)]);
+  expect(attempts.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+  const state = await (await request(admin, '/console')).json();
+  expect(JSON.stringify(state)).not.toContain(key);
+  expect(state).toMatchObject({ rules: [{ version: 2, sku }], logs: [{ total: 1, succeeded: true }] });
+  const draft = { requestId: randomUUID(), source, remoteSku, sku, cents: '99', bindingVersion: 1 };
+  await expect(purchase(db, actor, draft)).rejects.toThrow('STALE');
+  const config = { source, version: 0, name: '仓库', enabled: false, threshold: '100' };
+  await settings(db, actor, config);
+  await expect(settings(db, actor, config)).rejects.toThrow('STALE');
+  await expect(purchase(db, actor, { ...draft, bindingVersion: 2 })).rejects.toThrow('UNAVAILABLE');
+  expect(await db.execute(sql`SELECT 1 FROM upstream_orders WHERE tenant=${tenant}`)).toHaveLength(0);
+  expect(await (await request(admin, '')).json()).toMatchObject({ routes: [] });
+});
 it('模拟上游采购响应丢失，按原号并发查单只入库一次，密钥与卡密不回传', async () => {
   const tenant = randomUUID(),
     buyer = randomUUID(),

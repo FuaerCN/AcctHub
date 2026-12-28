@@ -355,30 +355,8 @@ export function AgentDomainCard({ agent, domainConfig, onToast, onError }: Agent
                     </div>
                   )}
 
-                  <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={async () => {
-                        if (busyId !== null) return;
-                        setBusyId(d.id);
-                        try {
-                          const res = await verifyDomainMutation.mutateAsync(d.id);
-                          onToast(res.message);
-                        } catch (err) {
-                          onError(err instanceof Error ? err.message : ag.bdDomainVerifyErr);
-                        } finally {
-                          setBusyId(null);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer"
-                      style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)' }}
-                    >
-                      <RefreshCw className={`w-3 h-3 ${busy ? 'animate-spin' : ''}`} />
-                      {ss.domVerifyNowBtn}
-                    </button>
-
-                    {!d.is_primary && d.status === 'active' && (
+                  {__ACCTHUB_SANDBOX__ && (
+                    <div className="flex items-center gap-1.5 flex-wrap pt-1">
                       <button
                         type="button"
                         disabled={busy}
@@ -386,8 +364,54 @@ export function AgentDomainCard({ agent, domainConfig, onToast, onError }: Agent
                           if (busyId !== null) return;
                           setBusyId(d.id);
                           try {
-                            await setPrimaryMutation.mutateAsync(d.id);
-                            onToast(ss.domSetPrimaryToast);
+                            const res = await verifyDomainMutation.mutateAsync(d.id);
+                            onToast(res.message);
+                          } catch (err) {
+                            onError(err instanceof Error ? err.message : ag.bdDomainVerifyErr);
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer"
+                        style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)' }}
+                      >
+                        <RefreshCw className={`w-3 h-3 ${busy ? 'animate-spin' : ''}`} />
+                        {ss.domVerifyNowBtn}
+                      </button>
+
+                      {!d.is_primary && d.status === 'active' && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={async () => {
+                            if (busyId !== null) return;
+                            setBusyId(d.id);
+                            try {
+                              await setPrimaryMutation.mutateAsync(d.id);
+                              onToast(ss.domSetPrimaryToast);
+                            } catch (err) {
+                              onError(err instanceof Error ? err.message : ag.bdDomainBindErr);
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer"
+                          style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
+                        >
+                          <Star className="w-3 h-3" />
+                          {ss.domSetPrimaryBtn}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          if (busyId !== null) return;
+                          setBusyId(d.id);
+                          try {
+                            await deleteDomainMutation.mutateAsync(d.id);
+                            onToast(ss.domUnbindDoneToast);
                           } catch (err) {
                             onError(err instanceof Error ? err.message : ag.bdDomainBindErr);
                           } finally {
@@ -395,35 +419,13 @@ export function AgentDomainCard({ agent, domainConfig, onToast, onError }: Agent
                           }
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer"
-                        style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
+                        style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
                       >
-                        <Star className="w-3 h-3" />
-                        {ss.domSetPrimaryBtn}
+                        <Trash2 className="w-3 h-3" />
+                        {ss.domUnbindConfirmBtn}
                       </button>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={async () => {
-                        if (busyId !== null) return;
-                        setBusyId(d.id);
-                        try {
-                          await deleteDomainMutation.mutateAsync(d.id);
-                          onToast(ss.domUnbindDoneToast);
-                        } catch (err) {
-                          onError(err instanceof Error ? err.message : ag.bdDomainBindErr);
-                        } finally {
-                          setBusyId(null);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer"
-                      style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      {ss.domUnbindConfirmBtn}
-                    </button>
-                  </div>
+                    </div>
+                  )}
                 </div>
               );
             })}

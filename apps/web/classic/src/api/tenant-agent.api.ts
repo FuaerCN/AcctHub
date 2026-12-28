@@ -1,3 +1,8 @@
+import { publish } from './articles';
+import { branchSession } from './branch';
+import * as desk from './branch-content';
+import * as products from './branch-products';
+import * as settings from './branch-settings';
 /**
  * 分站 SaaS 自治能力 API 客户端（多域名授权、跨站入口、扩展配置、分站优惠券与帮助文章）
  */
@@ -89,28 +94,32 @@ export interface AgentHelpItem {
 }
 
 export const tenantAgentApi = {
-  getMyStoreEntry: () =>
-    apiRequest<{
-      agent_id: number;
-      slug: string;
-      brand_name: string;
-      target_origin: string | null;
-    }>('/api/agent/my-store-entry'),
+  getMyStoreEntry: async () =>
+    !__ACCTHUB_SANDBOX__
+      ? settings.entry()
+      : apiRequest<{
+          agent_id: number;
+          slug: string;
+          brand_name: string;
+          target_origin: string | null;
+        }>('/api/agent/my-store-entry'),
 
-  listDomains: () =>
-    apiRequest<{
-      items: TenantDomainItem[];
-      quota: {
-        allow_custom_domain: boolean;
-        max_custom_domains: number;
-        used_custom_domains: number;
-      };
-      domain_config: {
-        neutral_base_domain: string;
-        saas_cname_target: string;
-        cf_saas_enabled: boolean;
-      };
-    }>('/api/agent/domains'),
+  listDomains: async () =>
+    !__ACCTHUB_SANDBOX__
+      ? settings.domains()
+      : apiRequest<{
+          items: TenantDomainItem[];
+          quota: {
+            allow_custom_domain: boolean;
+            max_custom_domains: number;
+            used_custom_domains: number;
+          };
+          domain_config: {
+            neutral_base_domain: string;
+            saas_cname_target: string;
+            cf_saas_enabled: boolean;
+          };
+        }>('/api/agent/domains'),
 
   bindDomain: (payload: { hostname: string; is_primary?: boolean }) =>
     apiRequest<{ ok: boolean; domain: TenantDomainItem; message: string }>('/api/agent/domains', {
@@ -129,26 +138,31 @@ export const tenantAgentApi = {
 
   deleteDomain: (id: number) => apiRequest<{ ok: boolean }>(`/api/agent/domains/${id}`, { method: 'DELETE' }),
 
-  getSiteSettings: () =>
-    apiRequest<{ show_api_docs: boolean; inherit_platform_help: boolean; header_links_json?: string }>(
-      '/api/agent/site-settings'
-    ),
+  getSiteSettings: async () =>
+    !__ACCTHUB_SANDBOX__
+      ? desk.siteSettings()
+      : apiRequest<{ show_api_docs: boolean; inherit_platform_help: boolean; header_links_json?: string }>(
+          '/api/agent/site-settings'
+        ),
 
-  updateSiteSettings: (payload: {
+  updateSiteSettings: async (payload: {
     show_api_docs?: boolean;
     inherit_platform_help?: boolean;
     header_links_json?: string;
   }) =>
-    apiRequest<{
-      ok: boolean;
-      show_api_docs: boolean;
-      inherit_platform_help: boolean;
-      header_links_json?: string;
-    }>('/api/agent/site-settings', { method: 'PUT', body: JSON.stringify(payload) }),
+    !__ACCTHUB_SANDBOX__
+      ? desk.siteSettings(payload)
+      : apiRequest<{
+          ok: boolean;
+          show_api_docs: boolean;
+          inherit_platform_help: boolean;
+          header_links_json?: string;
+        }>('/api/agent/site-settings', { method: 'PUT', body: JSON.stringify(payload) }),
 
-  listCoupons: () => apiRequest<{ items: AgentCouponItem[] }>('/api/agent/coupons'),
+  listCoupons: async () =>
+    !__ACCTHUB_SANDBOX__ ? desk.campaigns() : apiRequest<{ items: AgentCouponItem[] }>('/api/agent/coupons'),
 
-  createCoupon: (payload: {
+  createCoupon: async (payload: {
     code: string;
     name: string;
     discount_type: 'fixed' | 'percent';
@@ -157,22 +171,30 @@ export const tenantAgentApi = {
     max_uses: number;
     expires_at?: string;
   }) =>
-    apiRequest<{ ok: boolean; id: number }>('/api/agent/coupons', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    !__ACCTHUB_SANDBOX__
+      ? desk.campaign(payload)
+      : apiRequest<{ ok: boolean; id: number }>('/api/agent/coupons', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
 
-  toggleCoupon: (id: number, is_active: boolean) =>
-    apiRequest<{ ok: boolean }>(`/api/agent/coupons/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify({ is_active }),
-    }),
+  toggleCoupon: async (id: number, is_active: boolean) =>
+    !__ACCTHUB_SANDBOX__
+      ? desk.updateCampaign(id, is_active)
+      : apiRequest<{ ok: boolean }>(`/api/agent/coupons/${id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ is_active }),
+        }),
 
-  deleteCoupon: (id: number) => apiRequest<{ ok: boolean }>(`/api/agent/coupons/${id}`, { method: 'DELETE' }),
+  deleteCoupon: async (id: number) =>
+    !__ACCTHUB_SANDBOX__
+      ? desk.updateCampaign(id, null)
+      : apiRequest<{ ok: boolean }>(`/api/agent/coupons/${id}`, { method: 'DELETE' }),
 
-  listHelp: () => apiRequest<{ items: AgentHelpItem[] }>('/api/agent/help'),
+  listHelp: async () =>
+    !__ACCTHUB_SANDBOX__ ? desk.help() : apiRequest<{ items: AgentHelpItem[] }>('/api/agent/help'),
 
-  createHelp: (payload: {
+  createHelp: async (payload: {
     category: string;
     title: string;
     title_en?: string;
@@ -180,12 +202,14 @@ export const tenantAgentApi = {
     content_en?: string;
     sort_order?: number;
   }) =>
-    apiRequest<{ ok: boolean; id: number }>('/api/agent/help', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    !__ACCTHUB_SANDBOX__
+      ? publish('help', payload, undefined, false, branchSession())
+      : apiRequest<{ ok: boolean; id: number }>('/api/agent/help', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
 
-  updateHelp: (
+  updateHelp: async (
     id: number,
     payload: {
       category?: string;
@@ -197,69 +221,88 @@ export const tenantAgentApi = {
       is_active?: boolean;
     }
   ) =>
-    apiRequest<{ ok: boolean }>(`/api/agent/help/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
+    !__ACCTHUB_SANDBOX__
+      ? publish('help', payload, id, payload.is_active === false, branchSession())
+      : apiRequest<{ ok: boolean }>(`/api/agent/help/${id}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        }),
 
-  deleteHelp: (id: number) => apiRequest<{ ok: boolean }>(`/api/agent/help/${id}`, { method: 'DELETE' }),
+  deleteHelp: async (id: number) =>
+    !__ACCTHUB_SANDBOX__
+      ? publish('help', {}, id, true, branchSession())
+      : apiRequest<{ ok: boolean }>(`/api/agent/help/${id}`, { method: 'DELETE' }),
 
   // 分站私有商品与自有卡密库存
-  listPrivateProducts: () =>
-    apiRequest<{
-      categories?: Array<{ id: number; name: string }>;
-      items: AgentPrivateProductItem[];
-    }>('/api/agent/private-products'),
+  listPrivateProducts: async () =>
+    !__ACCTHUB_SANDBOX__
+      ? products.products()
+      : apiRequest<{
+          categories?: Array<{ id: number; name: string }>;
+          items: AgentPrivateProductItem[];
+        }>('/api/agent/private-products'),
 
-  createPrivateProduct: (payload: Record<string, unknown>) =>
-    apiRequest<{ ok: boolean; id: number; slug: string }>('/api/agent/private-products', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  createPrivateProduct: async (payload: Record<string, unknown>) =>
+    !__ACCTHUB_SANDBOX__
+      ? products.write(payload)
+      : apiRequest<{ ok: boolean; id: number; slug: string }>('/api/agent/private-products', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
 
-  updatePrivateProduct: (id: number, payload: Record<string, unknown>) =>
-    apiRequest<{ ok: boolean }>(`/api/agent/private-products/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
+  updatePrivateProduct: async (id: number, payload: Record<string, unknown>) =>
+    !__ACCTHUB_SANDBOX__
+      ? products.write(payload, id)
+      : apiRequest<{ ok: boolean }>(`/api/agent/private-products/${id}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        }),
 
-  deletePrivateProduct: (id: number) =>
-    apiRequest<{ ok: boolean }>(`/api/agent/private-products/${id}`, { method: 'DELETE' }),
+  deletePrivateProduct: async (id: number) =>
+    !__ACCTHUB_SANDBOX__
+      ? products.archive(id)
+      : apiRequest<{ ok: boolean }>(`/api/agent/private-products/${id}`, { method: 'DELETE' }),
 
-  listPrivateCards: (productId: number) =>
-    apiRequest<{
-      cards: Array<{
-        id: number;
-        spec_id: string;
-        card_content: string;
-        status: string;
-        is_loop?: number;
-        order_no: string | null;
-        created_at: string;
-      }>;
-    }>(`/api/agent/private-products/${productId}/cards`),
+  listPrivateCards: async (productId: number) =>
+    !__ACCTHUB_SANDBOX__
+      ? products.cards(productId)
+      : apiRequest<{
+          cards: Array<{
+            id: number;
+            spec_id: string;
+            card_content: string;
+            status: string;
+            is_loop?: number;
+            order_no: string | null;
+            created_at: string;
+          }>;
+        }>(`/api/agent/private-products/${productId}/cards`),
 
-  importPrivateCards: (
+  importPrivateCards: async (
     productId: number,
     lines: string,
     spec_id = 'default',
     options?: { is_loop?: boolean; dedupe?: boolean }
   ) =>
-    apiRequest<{ ok: boolean; imported: number; duplicates?: number }>(
-      `/api/agent/private-products/${productId}/cards`,
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          spec_id,
-          lines,
-          is_loop: options?.is_loop,
-          dedupe: options?.dedupe,
-        }),
-      }
-    ),
+    !__ACCTHUB_SANDBOX__
+      ? products.importCards(productId, lines, spec_id, options)
+      : apiRequest<{ ok: boolean; imported: number; duplicates?: number }>(
+          `/api/agent/private-products/${productId}/cards`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              spec_id,
+              lines,
+              is_loop: options?.is_loop,
+              dedupe: options?.dedupe,
+            }),
+          }
+        ),
 
-  deletePrivateCard: (cardId: number) =>
-    apiRequest<{ ok: boolean }>(`/api/agent/private-cards/${cardId}`, { method: 'DELETE' }),
+  deletePrivateCard: async (cardId: number) =>
+    !__ACCTHUB_SANDBOX__
+      ? products.deleteCard(cardId)
+      : apiRequest<{ ok: boolean }>(`/api/agent/private-cards/${cardId}`, { method: 'DELETE' }),
 
   // 分站自有收款通道与待补款订单补发
   listOwnPaymentPlugins: () =>
@@ -293,6 +336,7 @@ export const tenantAgentApi = {
     if (params.status && params.status !== 'all') sp.set('status', params.status);
     if (params.page) sp.set('page', String(params.page));
     if (params.limit) sp.set('limit', String(params.limit));
+    if (!__ACCTHUB_SANDBOX__) return desk.actualOrders(sp);
     return apiRequest<{
       total: number;
       page: number;
@@ -322,6 +366,7 @@ export const tenantAgentApi = {
     if (params.q) sp.set('q', params.q);
     if (params.page) sp.set('page', String(params.page));
     if (params.limit) sp.set('limit', String(params.limit));
+    if (!__ACCTHUB_SANDBOX__) return desk.actualMembers(sp);
     return apiRequest<{
       total: number;
       page: number;

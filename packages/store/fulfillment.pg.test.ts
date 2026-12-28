@@ -8,7 +8,7 @@ import { installFulfillment } from '../../apps/api/fulfillment.ts';
 import { installIdentity } from '../../apps/api/identity.ts';
 import { issueSession } from '../identity/index.ts';
 import { balance, post } from '../ledger/index.ts';
-import { issueKey, place, withAgent } from '../reseller/index.ts';
+import { accessList, issueKey, place, withAgent } from '../reseller/index.ts';
 import { fulfillment } from './fulfillment.ts';
 import { type Actor, buy, finish } from './index.ts';
 import { history } from './promotions.ts';
@@ -49,7 +49,7 @@ async function fixture() {
   const command = () => ({ sku, requestId: randomUUID(), expectedCents: '100' });
   const reseller = (input: ReturnType<typeof command>) =>
     withAgent(db, key, (tx, user) => place(tx, user, input));
-  return { actor, request, command, reseller, agent, staff };
+  return { actor, request, command, reseller, agent, staff, key };
 }
 it('跨渠道并发领取共用额度，重放不再计件，超额不扣款且允许退款', async () => {
   const { actor, request, command, reseller, agent } = await fixture();
@@ -143,4 +143,16 @@ it('普通订单实付达到审核阈值需独立放行，改规则不追溯，�
   expect(await claim()).toMatchObject({ state: 'claimed' });
   expect(await (await a.request(undefined, undefined, '/reviews')).json()).toMatchObject({ items: [] });
   expect((await fulfillment(db, a.actor.tenant)).used).toBe(3);
+});
+
+it('分销地址限制校验 IPv4 和 IPv6，未知来源拒绝，清空后恢复', async () => {
+  const { actor, key } = await fixture();
+  const allowed = (address?: string) => withAgent(db, key, async () => true, address);
+  await accessList(db, actor, ['192.0.2.1', '2001:db8::1']);
+  expect(await allowed()).toBeNull();
+  expect(await allowed('192.0.2.2')).toBeNull();
+  expect(await allowed('192.0.2.1')).toBe(true);
+  expect(await allowed('2001:db8::1')).toBe(true);
+  await accessList(db, actor, []);
+  expect(await allowed()).toBe(true);
 });

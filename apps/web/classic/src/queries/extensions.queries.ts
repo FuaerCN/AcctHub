@@ -29,15 +29,16 @@ export function useAdmin2FaStatusQuery() {
 
 export function useSetupAdmin2FaMutation() {
   return useMutation({
-    mutationFn: () => extensionsApi.setupAdmin2Fa(),
+    gcTime: 0,
+    mutationFn: (password: string) => extensionsApi.setupAdmin2Fa(password),
   });
 }
 
 export function useEnableAdmin2FaMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ secret, code }: { secret: string; code: string }) =>
-      extensionsApi.enableAdmin2Fa(secret, code),
+    gcTime: 0,
+    mutationFn: (code: string) => extensionsApi.enableAdmin2Fa(code),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: extensionsQueryKeys.admin2Fa() });
     },
@@ -47,7 +48,9 @@ export function useEnableAdmin2FaMutation() {
 export function useDisableAdmin2FaMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (code: string) => extensionsApi.disableAdmin2Fa(code),
+    gcTime: 0,
+    mutationFn: ({ password, code }: { password: string; code: string }) =>
+      extensionsApi.disableAdmin2Fa(password, code),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: extensionsQueryKeys.admin2Fa() });
     },

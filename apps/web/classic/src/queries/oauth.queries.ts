@@ -3,14 +3,14 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { OAuthProvider } from '../../shared/contracts/oauth.contract';
-import { getCurrentHostScope } from '../api/http';
+import { getAuthScope, getCurrentHostScope } from '../api/http';
+import type { LoginProvider as OAuthProvider } from '../api/oauth.api';
 import { oauthApi, type SiteOAuthConfigUpdatePayload } from '../api/oauth.api';
 import { invalidateOuterStorefrontQueries } from '../app/query-client';
 
 export const oauthQueryKeys = {
   publicProviders: () => ['oauth', 'public-providers', getCurrentHostScope()] as const,
-  myBindings: () => ['oauth', 'my-bindings', getCurrentHostScope()] as const,
+  myBindings: () => ['oauth', 'my-bindings', getAuthScope()] as const,
   siteConfig: (mode: 'admin' | 'agent') => ['oauth', 'site-config', mode, getCurrentHostScope()] as const,
 };
 
@@ -39,17 +39,6 @@ export function useStartOAuthMutation() {
       redirect_path?: string;
       referral_code?: string;
     }) => oauthApi.startAuthorize(input),
-  });
-}
-
-export function useExchangeOAuthMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (ticket: string) => oauthApi.exchangeTicket(ticket),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: oauthQueryKeys.myBindings() });
-      void invalidateOuterStorefrontQueries({ me: true, catalog: false, bootstrap: false });
-    },
   });
 }
 

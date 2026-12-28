@@ -185,9 +185,8 @@ export const accountEn: AccountDict = {
   affUnavailableDesc:
     'Affiliate referral rewards are currently disabled on this storefront. Existing promo credits remain usable at checkout.',
   affTitle: 'Refer & Earn · Promo Credits',
-  affDescPart1: 'Friends who register via your link are permanently bound; earn',
-  affDescPart2:
-    'non-withdrawable promo credits on every qualified order over ¥{minAmt} on this store (1:1 checkout offset).',
+  affDescPart1: 'When a referred friend claims an eligible order, you earn',
+  affDescPart2: 'of its gross profit as credit. Orders with commissions or credit payments are excluded.',
   affPausedBanner:
     'New referral payouts are currently paused or disabled on this storefront. Existing promo credits remain 1:1 usable at checkout.',
   affSiteBadgeMain: 'Storefront: {brand}',
@@ -195,7 +194,8 @@ export const accountEn: AccountDict = {
   affSwitchToMySubBtn: 'Switch to My Store "{brand}"',
   affSwitchToMainBtn: 'Switch to Main Store',
   affPromoLabel: 'Promo Credits (Non-withdrawable)',
-  affPromoHint: 'Check at checkout for 1:1 payment offset',
+  affPromoHint: 'Use credit on eligible purchases. Transfers and withdrawals are unavailable.',
+  affPending: 'Future rewards will first offset ¥{amount} in reversed credits.',
   affReferredLabel: 'Bound Referrals',
   affReferredCount: '{count} users',
   affReferredHint: 'Lifetime attribution · Excludes reseller orders',
@@ -209,7 +209,7 @@ export const accountEn: AccountDict = {
   affNextPage: 'Next',
   affRetryBtn: 'Retry',
   affLedgerEmpty: 'No referral commissions yet. Share your link to start earning.',
-  affLedgerItemMeta: 'Paid ¥{amount} × {rate}% · {time}',
+  affLedgerItemMeta: 'Order ¥{amount} · {rate}% of gross profit · {time}',
   affLedgerClawedBack: 'Clawed Back ¥{amount}',
   affTxTitle: 'Promo Credit Transactions',
   affTxEmpty: 'No promo credit transactions',
@@ -269,7 +269,7 @@ export const accountEn: AccountDict = {
   secPwdFailErr: 'Failed to update password',
   secPwdHeading: 'Change Password',
   secCurPwdLabel: 'Current Password',
-  secNewPwdLabel: 'New Password (min 6 chars)',
+  secNewPwdLabel: 'New Password (min 12 chars)',
   secChangePwdBtn: 'Update Password',
   secLogsHeading: 'Active sessions',
   secLogsEmpty: 'No active sessions',
@@ -303,6 +303,6 @@ export const accountEn: AccountDict = {
   tkDetailClosingBtn: 'Closing...',
   tkDetailCloseFailErr: 'Failed to close ticket',
   tkDetailReplyFailErr: 'Failed to send reply',
-  secTotpCodeLabel: '6-Digit 2FA Verification Code',
-  secTotpCodePlaceholder: 'Enter 6-digit authenticator code',
+  secTotpCodeLabel: 'Authenticator or recovery code',
+  secTotpCodePlaceholder: '6-digit code or 32-character recovery code',
 };

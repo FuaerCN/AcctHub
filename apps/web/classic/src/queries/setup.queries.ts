@@ -20,6 +20,7 @@ export function useSetupStatusQuery(enabled = true, retry: boolean | number = fa
 export function useInitializeSetupMutation() {
   const qc = useQueryClient();
   return useMutation({
+    gcTime: 0,
     mutationFn: (payload: SetupInitializeInput) => setupApi.initialize(payload),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.setupStatus() });

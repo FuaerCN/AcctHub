@@ -1,9 +1,11 @@
+import { z } from 'zod';
+import { api } from '../../../shop';
 import type {
   BusinessWebhookEvent,
   OutboundWebhookDto,
   SelectableCardPublicDto,
 } from '../../shared/contracts/extensions.contract';
-import { apiRequest } from './http';
+import { apiRequest, getAuthToken } from './http';
 
 export const extensionsApi = {
   listSelectableCards: (productIdOrSlug: string, specId?: string) => {
@@ -17,25 +19,29 @@ export const extensionsApi = {
 
   // 管理员 2FA
   getAdmin2FaStatus: () =>
-    apiRequest<{ enabled: boolean; email: string }>('/api/admin/2fa/status', {}, { admin: true }),
-  setupAdmin2Fa: () =>
-    apiRequest<{ secret: string; otpauth_url: string; already_enabled: boolean }>(
-      '/api/admin/2fa/setup',
-      { method: 'POST' },
-      { admin: true }
+    api(
+      z.object({ enabled: z.boolean(), available: z.boolean(), remaining: z.number() }),
+      getAuthToken() ?? '',
+      '/auth/security'
     ),
-  enableAdmin2Fa: (secret: string, code: string) =>
-    apiRequest<{ ok: boolean; enabled: boolean }>(
-      '/api/admin/2fa/enable',
-      { method: 'POST', body: JSON.stringify({ secret, code }) },
-      { admin: true }
-    ),
-  disableAdmin2Fa: (code: string) =>
-    apiRequest<{ ok: boolean; enabled: boolean }>(
-      '/api/admin/2fa/disable',
-      { method: 'POST', body: JSON.stringify({ code }) },
-      { admin: true }
-    ),
+  setupAdmin2Fa: async (password: string) => {
+    const { uri } = await api(z.object({ uri: z.string() }), getAuthToken() ?? '', '/auth/mfa/start', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+    const secret = z.string().min(1).parse(new URL(uri).searchParams.get('secret'));
+    return { secret, otpauth_url: uri };
+  },
+  enableAdmin2Fa: (code: string) =>
+    api(z.object({ codes: z.array(z.string()).min(1) }), getAuthToken() ?? '', '/auth/mfa/confirm', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+  disableAdmin2Fa: (password: string, code: string) =>
+    api(z.object({ ok: z.literal(true) }), getAuthToken() ?? '', '/auth/mfa/disable', {
+      method: 'POST',
+      body: JSON.stringify({ password, code }),
+    }),
 
   // 业务出站 Webhook
   listWebhooks: () =>

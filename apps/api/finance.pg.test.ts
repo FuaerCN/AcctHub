@@ -34,6 +34,70 @@ async function user(tenant: string, email: string, role: string) {
   return { email, buyer, send, read, headers };
 }
 
+it('后台折扣券、批量卡密、审计与对账使用同一租户下的真实交易', async () => {
+  const tenant = randomUUID(),
+    sku = randomUUID();
+  await db.execute(sql`insert into tenants(tenant,slug) values(${tenant},${tenant})`);
+  const admin = await user(tenant, 'manager@test.dev', 'admin');
+  const member = await user(tenant, 'buyer@test.dev', 'member');
+  const get = (path: string, headers = admin.headers) => app.request(`/api/${path}`, { headers });
+  const revoke = (id: string) =>
+    app.request(`/api/manage/vouchers/${id}`, { method: 'DELETE', headers: admin.headers });
+  for (const path of ['manage/coupons', 'manage/vouchers', 'finance/reconciliation?days=7']) {
+    expect((await get(path, member.headers)).status).toBe(403);
+  }
+  await db.execute(
+    sql`insert into offers(tenant,sku,title,price,cost,available) values(${tenant},${sku},'测试',501,100,1)`
+  );
+  const coupon = 'SAVE10';
+  const created = await admin.send('manage/coupons', {
+    code: coupon,
+    label: '满五元减一成',
+    value: '1000',
+    minimum: '500',
+    percent: true,
+    limit: 0,
+  });
+  expect(created.status).toBe(200);
+  const { id } = (await created.json()) as { id: string };
+  expect(await (await get('manage/coupons')).json()).toMatchObject([{ id, bps: 1000, active: true }]);
+  expect(await (await member.send('quote', { sku, coupon })).json()).toMatchObject({
+    price: '451',
+    pricing: { discount: '50' },
+  });
+  expect((await admin.send(`manage/coupons/${id}`, { revision: 0, active: false })).status).toBe(200);
+  expect((await admin.send(`manage/coupons/${id}`, { revision: 0, active: true })).status).toBe(409);
+  expect((await member.send('quote', { sku, coupon })).status).toBe(409);
+  const issued = await admin.send('manage/vouchers', { cents: '210', count: 2, prefix: 'X-', note: '测试' });
+  expect(issued.status).toBe(200);
+  const { codes } = (await issued.json()) as { codes: string[] };
+  expect(new Set(codes).size).toBe(2);
+  expect((await member.send('redeem', { code: codes[0] })).status).toBe(200);
+  const rows = (await (await get('manage/vouchers')).json()) as { id: string; redeemed: string | null }[];
+  expect(rows).toHaveLength(2);
+  for (const code of codes) expect(JSON.stringify(rows)).not.toContain(code);
+  for (const row of rows) expect((await revoke(row.id)).status).toBe(row.redeemed ? 409 : 200);
+  expect((await member.send('redeem', { code: codes[1] })).status).toBe(409);
+  const statement = (await (await get('finance/reconciliation?days=7')).json()) as {
+    daily: unknown[];
+    checks: Record<string, number>;
+  };
+  expect(statement).toMatchObject({ snapshot: { others: '210' }, total: { cost: '210', profit: '-210' } });
+  expect(statement.daily).toHaveLength(7);
+  expect(Object.values(statement.checks)).toEqual(Array(10).fill(0));
+  const day = (delta: number) => new Date(Date.now() + delta * 86400000).toISOString().slice(0, 10);
+  const audit = (await (await get(`audit?from=${day(-1)}&to=${day(1)}&kind=cdks`)).json()) as {
+    items: unknown[];
+  };
+  expect(audit.items).toHaveLength(4);
+  expect(audit.items).toContainEqual(
+    expect.objectContaining({ action: 'revokeVoucher', actor: admin.buyer })
+  );
+  const changes = await (await get(`audit?from=${day(-1)}&to=${day(1)}&action=disableCoupon`)).json();
+  expect(changes).toMatchObject({ items: [{ target: id, actor: admin.buyer }] });
+  for (const code of codes) expect(JSON.stringify(audit)).not.toContain(code);
+});
+
 it('下单时确定分润，领取后结算。提现可驳回或核对打款，重放不重记', async () => {
   const tenant = randomUUID(),
     sku = randomUUID();
@@ -142,4 +206,93 @@ it('会员调整幂等、越额扣减回滚、冻结恢复后旧会话仍失效'
     expect((await app.request('/api/auth/me', { headers: b.headers })).status).toBe(401);
   }
   expect(await a.read()).toMatchObject({ report: { issues: 0 } });
+});
+
+it('会员目录全店汇总、筛选及钱包流水仅可由本店管理员读取，旧版本调账不重扣', async () => {
+  const tenant = randomUUID(),
+    other = randomUUID();
+  await db.execute(sql`insert into tenants(tenant,slug) values(${tenant},${tenant}),(${other},${other})`);
+  const admin = await user(tenant, 'admin@test.dev', 'admin');
+  const member = await user(tenant, 'member@test.dev', 'member');
+  const outsider = await user(other, member.email, 'member');
+  await post(db, tenant, 'voucher:trial', 'voucher_expense', `wallet:${member.buyer}`, 120n);
+  await post(db, other, 'voucher:other', 'voucher_expense', `wallet:${outsider.buyer}`, 999n);
+  const get = (path: string, headers = admin.headers) => app.request(`/api/finance/${path}`, { headers });
+  for (const path of ['directory', 'cashflows', `directory/${member.buyer}`]) {
+    expect((await get(path, member.headers)).status).toBe(403);
+  }
+  expect((await get(`directory/${outsider.buyer}`)).status).toBe(404);
+  expect((await get('directory?size=101')).status).toBe(400);
+  expect(await (await get('directory?role=member&q=MEMBER')).json()).toMatchObject({
+    summary: { users: 2, members: 1, total: 1, wallet: '120', promo: '0' },
+    rows: [{ buyer: member.buyer, version: 0, recharged: '120', wallet: '120' }],
+  });
+  expect(await (await get('cashflows')).json()).toMatchObject({
+    tiers: [],
+    deposits: [{ cents: '120', email: member.email }],
+  });
+  const cmd = {
+    version: 0,
+    email: member.email,
+    requestId: randomUUID(),
+    action: 'debit',
+    cents: '20',
+    reason: '撤销补差',
+  };
+  expect((await admin.send('finance/members', cmd)).status).toBe(200);
+  expect((await admin.send('finance/members', cmd)).status).toBe(200);
+  expect((await admin.send('finance/members', { ...cmd, requestId: randomUUID() })).status).toBe(409);
+  expect(await (await get(`directory/${member.buyer}`)).json()).toMatchObject({
+    account: { email: member.email, wallet: '100' },
+    lines: [{ delta: '-20' }, { delta: '120' }],
+  });
+});
+it('会员删除仅限本店管理员和无历史的空账号，删除同步撤销会话，配置按版本更新', async () => {
+  const tenant = randomUUID(),
+    other = randomUUID();
+  await db.execute(sql`insert into tenants(tenant,slug) values(${tenant},${tenant}),(${other},${other})`);
+  const admin = await user(tenant, 'admin@test.dev', 'admin');
+  const member = await user(tenant, 'member@test.dev', 'member');
+  const empty = await user(tenant, 'empty@test.dev', 'member');
+  const outsider = await user(other, 'member@test.dev', 'member');
+  const remove = (buyer: string, version = 0, headers = admin.headers) =>
+    app.request(`/api/finance/directory/${buyer}`, {
+      method: 'DELETE',
+      headers,
+      body: JSON.stringify({ version }),
+    });
+  expect((await remove(empty.buyer, 0, member.headers)).status).toBe(403);
+  expect((await remove(outsider.buyer)).status).toBe(409);
+  expect((await remove(admin.buyer)).status).toBe(409);
+  expect((await remove(empty.buyer, 1)).status).toBe(409);
+  await post(db, tenant, 'credit', 'cash', `wallet:${member.buyer}`, 100n);
+  await post(db, tenant, 'debit', `wallet:${member.buyer}`, 'cash', 100n);
+  expect((await remove(member.buyer)).status).toBe(409);
+  expect((await remove(empty.buyer)).status).toBe(200);
+  const replacement = await user(tenant, empty.email, 'member');
+  expect(
+    (
+      await admin.send('finance/members', {
+        email: empty.email,
+        buyer: empty.buyer,
+        version: 0,
+        requestId: randomUUID(),
+        action: 'credit',
+        reason: '旧账号',
+        cents: '1',
+      })
+    ).status
+  ).toBe(409);
+  expect((await replacement.read()).wallet).toBe('0');
+  expect((await app.request('/api/auth/me', { headers: empty.headers })).status).toBe(401);
+  expect((await app.request('/api/auth/me', { headers: member.headers })).status).toBe(200);
+  const path = 'finance/refund-policy';
+  const policy = { version: 0, mode: 'automatic' };
+  expect((await member.send(path, policy)).status).toBe(403);
+  expect(await (await admin.send(path, policy)).json()).toEqual({ mode: 'automatic', version: 1 });
+  expect((await admin.send(path, policy)).status).toBe(409);
+  expect(await (await app.request(`/api/${path}`, { headers: admin.headers })).json()).toEqual({
+    mode: 'automatic',
+    version: 1,
+  });
 });

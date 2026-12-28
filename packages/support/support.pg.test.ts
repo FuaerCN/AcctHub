@@ -52,6 +52,71 @@ async function fixture(days: number) {
     admin: await issueSession(db, tenant, staff),
   };
 }
+it('普通咨询不依赖订单，只允许本人及本租户客服查看，并发回复与关单按版本互斥', async () => {
+  const { user, admin, tenant } = await fixture(0);
+  const other = await fixture(0);
+  const buyer = randomUUID();
+  await db.execute(
+    sql`INSERT INTO accounts(tenant,buyer,email,role,password_hash) VALUES(${tenant},${buyer},'other@test.org','member','-')`
+  );
+  const peer = await issueSession(db, tenant, buyer);
+  const input = { topic: 'account_issue', subject: '账户问题', body: '请核对昵称' };
+  const create = await request(user, input, '/tickets');
+  expect(create.status).toBe(200);
+  const { id } = (await create.json()) as { id: number };
+  const path = `/tickets/${id}`;
+  expect((await request(user, undefined, '/tickets?view=inbox')).status).toBe(403);
+  expect(await (await request(user, undefined, '/tickets')).json()).toMatchObject({
+    total: 1,
+    items: [{ id, subject: input.subject, messages: null }],
+  });
+  expect(await (await request(admin, undefined, '/tickets?view=inbox')).json()).toMatchObject({
+    total: 1,
+    items: [{ id, own: false }],
+  });
+  expect((await request(peer, undefined, path)).status).toBe(404);
+  expect((await request(other.admin, undefined, path)).status).toBe(404);
+  const reply = { revision: 1, action: 'message', body: '已核对' };
+  expect((await request(other.admin, reply, path)).status).toBe(404);
+  expect((await request(peer, reply, path)).status).toBe(404);
+  const races = await Promise.all([request(admin, reply, path), request(admin, reply, path)]);
+  expect(races.map((r) => r.status).sort()).toEqual([200, 409]);
+  expect((await request(user, { revision: 1, action: 'close' }, path)).status).toBe(409);
+  expect((await request(user, { revision: 2, action: 'close' }, path)).status).toBe(200);
+  expect((await request(admin, { ...reply, revision: 3 }, path)).status).toBe(409);
+  expect(await (await request(user, undefined, path)).json()).toMatchObject({
+    action: 'close',
+    messages: [{ staff: false, body: input.body }, { staff: true, body: reply.body }, { action: 'close' }],
+  });
+});
+
+it('售后工单使用原有质保事件并校验订单归属，两个入口并发更新共享一个版本', async () => {
+  const { user, admin, orderId } = await fixture(3);
+  const other = await fixture(1);
+  const input = { topic: 'after_sale', subject: '请协助', body: '无法打开' };
+  expect((await request(user, input, '/tickets')).status).toBe(400);
+  expect((await request(other.user, { ...input, orderId }, '/tickets')).status).toBe(404);
+  expect((await request(admin, { ...input, topic: 'order_issue', orderId }, '/tickets')).status).toBe(404);
+  const created = await request(user, { ...input, orderId }, '/tickets');
+  expect(created.status).toBe(200);
+  const { id } = (await created.json()) as { id: number };
+  const path = `/tickets/${id}`;
+  expect((await request(user, { ...input, orderId }, '/tickets')).status).toBe(409);
+  expect(await (await request(admin, undefined, path)).json()).toMatchObject({
+    orderId,
+    subject: input.subject,
+    revision: 1,
+    price: '300',
+  });
+  const reply = { action: 'message', body: '正在核实', revision: 1 };
+  const race = await Promise.all([request(admin, reply, path), request(admin, { ...reply, orderId })]);
+  expect(race.map((r) => r.status).sort()).toEqual([200, 409]);
+  expect((await request(admin, { action: 'close', revision: 2 }, path)).status).toBe(200);
+  expect(await (await request(user)).json()).toMatchObject([
+    { id: orderId, messages: [{ revision: 1 }, { revision: 2 }, { revision: 3, action: 'close' }] },
+  ]);
+});
+
 it('工单消息按租户与订单归属隔离，并发补发只扣一次，原卡永久隔离', async () => {
   const { tenant, orderId, user, admin } = await fixture(7);
   const other = await fixture(0);

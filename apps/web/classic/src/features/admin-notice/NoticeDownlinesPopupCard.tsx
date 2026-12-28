@@ -97,7 +97,10 @@ export function NoticeDownlinesPopupCard({
               try {
                 const next = { ...settingsDraft, downline_popup_version: String(Date.now()) };
                 setSettingsDraft(next);
-                await onSaveSettings(next, an.downlinePopupSavedToast);
+                await onSaveSettings(
+                  Object.fromEntries(Object.entries(next).filter(([k]) => k.startsWith('downline_popup_'))),
+                  an.downlinePopupSavedToast
+                );
               } finally {
                 setSaving(false);
               }

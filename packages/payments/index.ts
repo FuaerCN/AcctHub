@@ -194,7 +194,7 @@ export async function start(db: Db, g: Gateway, { tenant, buyer }: Owner, reques
     new URL(url).origin !== 'https://checkout.stripe.com'
   )
     throw new PaymentConflict();
-  return { url };
+  return { id: row.id, url };
 }
 export async function check(db: Db, g: Gateway, { tenant, buyer }: Owner, id: string) {
   if (tenant !== g.tenant) return null;

@@ -22,6 +22,26 @@ export const filter = z
       ])
       .default('all'),
     id: z.uuid().optional(),
+    q: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .max(160)
+      .refine((v) => !v.includes('\0'))
+      .optional(),
+    action: z.string().trim().max(80).optional(),
+    kind: z
+      .enum([
+        'products',
+        'orders',
+        'withdrawals',
+        'agents',
+        'payment-plugins',
+        'settings',
+        'upstreams',
+        'cdks',
+      ])
+      .optional(),
     before: z
       .string()
       .max(220)
@@ -91,9 +111,20 @@ function sampleIds(value: unknown) {
 export async function audit(db: PostgresJsDatabase, tenant: string, input: z.infer<typeof filter>) {
   const [stamp, key] = input.before?.split('|') ?? [null, null];
   const id = input.id ?? null;
+  const kind = input.kind ?? '';
   const rows = await db.execute<Entry>(sql`
  WITH records(category,action,ts,actor,target,ref,cents,detail,samples) AS (
  SELECT 'member',action,created_at,actor,buyer,request_id::text,nullif(cents,0),NULL::text,NULL::jsonb FROM member_actions WHERE tenant=${tenant}
+ UNION ALL SELECT 'member','remove',created_at,actor,buyer,buyer::text,NULL,NULL,NULL FROM member_removals WHERE tenant=${tenant}
+ UNION ALL SELECT 'config','refundPolicy',created_at,actor,NULL,version::text,NULL,mode,NULL FROM refund_policies WHERE tenant=${tenant}
+ UNION ALL SELECT 'config','issueVoucher',issued_at,issued_by,NULL,id::text,cents,NULL,NULL FROM vouchers WHERE tenant=${tenant}
+ UNION ALL SELECT 'config','redeemVoucher',redeemed_at,redeemed_by,NULL,id::text,cents,NULL,NULL FROM vouchers WHERE tenant=${tenant} AND redeemed_at IS NOT NULL
+ UNION ALL SELECT 'config','issueCoupon',created_at,issued_by,id,id::text,cents,NULL,NULL FROM coupons WHERE tenant=${tenant} AND created_at IS NOT NULL
+ UNION ALL SELECT 'config',a.action,a.created_at,a.actor,a.target,a.id::text,v.cents,NULL,NULL
+ FROM promotion_actions a LEFT JOIN vouchers v ON a.action='revokeVoucher' AND v.tenant=a.tenant AND v.id=a.target
+ WHERE a.tenant=${tenant}
+ UNION ALL SELECT 'config','revokeVoucher',v.revoked_at,NULL,NULL,v.id::text,v.cents,NULL,NULL FROM vouchers v WHERE v.tenant=${tenant} AND v.revoked_at IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM promotion_actions a WHERE a.tenant=v.tenant AND a.action='revokeVoucher' AND a.target=v.id)
  UNION ALL SELECT 'member','grant',granted_at,granted_by,buyer,buyer::text,NULL,NULL,NULL FROM agent_grants WHERE tenant=${tenant}
  UNION ALL SELECT 'config','resale',created_at,actor,buyer,buyer||':'||version,NULL,bps||' bp',NULL FROM reseller_rates WHERE tenant=${tenant}
  UNION ALL SELECT 'config','referral',created_at,owner_id,NULL,id::text,NULL,bps||' bp',NULL FROM referral_rates WHERE tenant=${tenant}
@@ -144,6 +175,18 @@ export async function audit(db: PostgresJsDatabase, tenant: string, input: z.inf
  SELECT *,lower(action)||':'||ref||':'||coalesce(target::text,'') AS k FROM records
  WHERE ts>=${input.from}::date::timestamp AT TIME ZONE 'UTC' AND ts<${input.to}::date::timestamp AT TIME ZONE 'UTC'
  AND (${input.group}='all' OR category=${input.group})
+ AND (${input.action ?? ''}='' OR action=${input.action ?? ''})
+ AND strpos(lower(concat_ws(' ',action,category,actor,target,ref,detail)),${input.q ?? ''})>0
+ AND (case ${kind}
+      when 'products' then category in ('catalog','stock')
+      when 'orders' then category='refund' or action in ('approve','replace','settle')
+      when 'withdrawals' then category='payout'
+      when 'agents' then category in ('branch','commission','member') or action='resale'
+      when 'payment-plugins' then category in ('refund','alert') or action='refundPolicy'
+      when 'settings' then category='config'
+      when 'upstreams' then action in ('budget','import')
+      when 'cdks' then action in ('issueVoucher','redeemVoucher','revokeVoucher')
+      else true end)
  AND (${id}::uuid IS NULL OR actor=${id} OR target=${id} OR split_part(ref,':',1)=${id}::uuid::text)
  )
  SELECT to_char(ts AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at,k AS key,category,action,actor,target,ref,cents::text,detail,samples

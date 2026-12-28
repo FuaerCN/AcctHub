@@ -59,7 +59,7 @@ export const adminUpstreamJa: AdminUpstreamDict = {
   previewColStock: '在庫',
   previewColStatus: '状態',
 
-  pullConfirmTitle: '上流からローカル在庫へ一括事前調達を確認',
+  pullConfirmTitle: '仕入れを確定',
   pullConfirmDesc:
     '「{sourceName}」へ {qty} 件を発注し（推定原価 ¥{estCost}）、取得後にローカル在庫庫へ自動登録しますか？',
   pullConfirmBtn: '{qty} 件を事前調達',
@@ -146,9 +146,11 @@ export const adminUpstreamJa: AdminUpstreamDict = {
   followPriceBadge: '価格追従',
   inspectJsonTooltip: '生 JSON を表示',
   bindExistingSkuBtn: '既存 SKU 紐付',
-  adoptSuccessToast: '「{title}」を採用し SKU 直採ルートを自動生成しました',
-  adoptBtn: '採用公開',
-  ignoreSuccessToast: '「{title}」を無効化し除外しました',
+  adoptSuccessToast: '「{title}」の非公開下書きを作成し、仕入先を登録しました',
+  adoptBtn: '下書きを作成',
+  ignoreSuccessToast: '「{title}」を非表示にしました。既存の設定は変わりません。',
+  restoreItemBtn: '再表示',
+  restoreItemToast: '「{title}」を再表示しました',
   ignoreBtn: '除外',
 
   exQueueTitle: '異常未履行 & 非同期確認キュー ({count})',

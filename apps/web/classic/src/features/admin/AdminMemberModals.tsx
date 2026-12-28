@@ -63,7 +63,7 @@ export function AdminMemberAdjustModal({ target, onClose, onDone, showToast }: A
       setReason('');
       handleClose();
       await onDone();
-      showToast(fmt(ao.memAdjustOkToast, { refNo: res.ref_no, balance: res.balance.toFixed(2) }));
+      showToast(fmt(ao.memAdjustOkToast, { refNo: res.ref_no, balance: res.balance?.toFixed(2) ?? '—' }));
     } catch (err) {
       showToast(err instanceof Error ? err.message : ao.finLoadError);
     }

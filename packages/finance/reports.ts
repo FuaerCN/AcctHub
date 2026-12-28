@@ -1,6 +1,8 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
+import { reconcile } from '../ledger/index.ts';
+import { checkFinance, checkPurchases } from './reconcile.ts';
 
 const day = z.iso.date().refine((s) => s >= '0001-01-01');
 export const period = z
@@ -58,6 +60,74 @@ export function reports(db: PostgresJsDatabase, tenant: string, { from, to }: z.
       const alerts = await tx.execute(sql`SELECT id::text,checked_at AS at,issues,samples FROM finance_alerts
       WHERE tenant=${tenant} ORDER BY checked_at DESC,id DESC LIMIT 10`);
       return { from, to, total: daily[0], days: daily.slice(1), status: status ?? null, alerts };
+    },
+    { isolationLevel: 'repeatable read', accessMode: 'read only' }
+  );
+}
+
+// 会员负债是快照。利润、订单量和现金流按 UTC 过账日期统计，不将余额支付再次计为现金流入。
+export function reconciliation(db: PostgresJsDatabase, tenant: string, days: number) {
+  return db.transaction(
+    async (tx) => {
+      const [shop] = await tx.execute<{
+        slug: string;
+        brand: string;
+        today: string;
+        first: string;
+        tomorrow: string;
+      }>(sql`
+      select slug,brand,d::text as today,(d+1)::text as tomorrow,
+      case when ${days}::int>0 then (d-${days}::int+1)::text else
+        coalesce((select min(posted_at at time zone 'UTC')::date::text from ledger_entries where tenant=${tenant}),d::text) end as first
+      from tenants cross join (select (transaction_timestamp() at time zone 'UTC')::date as d) period where tenant=${tenant}`);
+      const [total, ...daily] = await dailyReport(tx, tenant, { from: shop.first, to: shop.tomorrow });
+      const range = sql`posted_at>=${shop.first}::date::timestamp at time zone 'UTC' and posted_at<${shop.tomorrow}::date::timestamp at time zone 'UTC'`;
+      const activity = await tx.execute(sql`select to_char(posted_at at time zone 'UTC','YYYY-MM-DD') as day,
+     count(*) filter(where credit='sales')::int as sold,
+     count(*) filter(where credit='tier_income')::int as upgrades,
+     count(*) filter(where debit in ('sales','unearned') and credit like 'wallet:%')::int as refunded,
+     coalesce(sum(cents) filter(where event like 'tier_reward:%'),0)::text as reward,
+     coalesce(sum(cents) filter(where debit='voucher_expense'),0)::text as vouchers,
+     coalesce(sum(cents) filter(where event like 'promo_spend:%'),0)::text as promo
+     from ledger_entries where tenant=${tenant} and ${range} group by 1`);
+      const [snapshot] = await tx.execute(sql`
+     select coalesce(sum(w.cents) filter(where a.role='agent'),0)::text as agents,
+      coalesce(sum(w.cents) filter(where a.role<>'agent'),0)::text as others,
+      coalesce(sum(greatest(b.cents,0)),0)::text as promo,
+      (select coalesce(sum(remaining),0)::text from commission_debts where tenant=${tenant}) as debt,
+      (select count(*)::int from commission_debts where tenant=${tenant} and remaining>0) as debts,
+      (select count(*)::int from checkouts where tenant=${tenant} and state='pending' and expires_at>clock_timestamp()) as pending,
+      (select coalesce(sum(cents),0)::text from withdrawals where tenant=${tenant} and state in ('pending','approved')) as withdrawals,
+      (select coalesce(sum(discount),0)::text from purchases where tenant=${tenant} and coupon is not null and state='claimed'
+        and finished_at>=${shop.first}::date::timestamp at time zone 'UTC' and finished_at<${shop.tomorrow}::date::timestamp at time zone 'UTC') as discounts
+     from accounts a left join ledger_balances w on w.tenant=a.tenant::text and w.account='wallet:'||a.buyer
+     left join ledger_balances b on b.tenant=a.tenant::text and b.account='promo:'||a.buyer where a.tenant=${tenant}`);
+      const balances = await reconcile(tx, tenant);
+      const orders = await checkPurchases(tx, tenant);
+      const events = await checkFinance(tx, tenant);
+      const [negative] = await tx.execute<{
+        count: number;
+      }>(sql`select count(*)::int as count from ledger_balances
+       where tenant=${tenant} and account like 'wallet:%' and cents<0`);
+      const mismatches = (pattern: RegExp) => events.filter((row) => pattern.test(String(row.event))).length;
+      const checks = {
+        commission_overflow: mismatches(/^commission(_invalid)?:/),
+        refund_reversal:
+          orders.filter((row) => row.event.startsWith('refund:')).length +
+          mismatches(/^(reversal|invalid_reversal|overpaid|clawback|offset|return_\w+|route_\w+):/),
+        negative_balance: negative.count,
+        async_payment_sync: mismatches(/^(topup|epay|alipay|usdt|tier_fee|route_invalid):/),
+        promo_ledger_conservation:
+          balances.filter((row) => row.account.startsWith('promo:')).length +
+          mismatches(/^promo_/) +
+          orders.filter((row) => row.event.startsWith('promo_')).length,
+        wallet_ledger_conservation: balances.filter((row) => row.account.startsWith('wallet:')).length,
+        l1_orphan_deductions: orders.filter((row) => row.actual !== null && row.expected === null).length,
+        wallets: balances.length,
+        orders: orders.length,
+        events: events.length,
+      };
+      return { shop, total, daily, activity, snapshot, checks };
     },
     { isolationLevel: 'repeatable read', accessMode: 'read only' }
   );

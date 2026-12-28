@@ -31,6 +31,7 @@ export function AgentApiTab({ agent, myDiscountFloor, apiBaseOrigin, onToast, on
   const rotateKeyMutation = useAgentRotateKeyMutation();
   const updateWhitelistMutation = useAgentUpdateIpWhitelistMutation();
   const testResellerMutation = useTestResellerApiMutation();
+  const [currentKey, setCurrentKey] = useState(agent.api_key);
   const [copiedKey, setCopiedKey] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
   const [apiOutput, setApiOutput] = useState('');
@@ -62,7 +63,9 @@ export function AgentApiTab({ agent, myDiscountFloor, apiBaseOrigin, onToast, on
     if (!ok) return;
     onError('');
     try {
-      await rotateKeyMutation.mutateAsync();
+      const generated = await rotateKeyMutation.mutateAsync();
+      setCurrentKey(generated.api_key);
+      rotateKeyMutation.reset();
       onToast(ag.apiRotatedToast);
     } catch (err) {
       onError(err instanceof Error ? err.message : aa.domActionFailErr);
@@ -70,9 +73,9 @@ export function AgentApiTab({ agent, myDiscountFloor, apiBaseOrigin, onToast, on
   };
 
   const runLiveTest = async (endpoint: '/balance' | '/products') => {
-    if (!agent.api_key || apiTesting) return;
+    if (!currentKey || apiTesting) return;
     try {
-      const data = await testResellerMutation.mutateAsync({ apiKey: agent.api_key, endpoint });
+      const data = await testResellerMutation.mutateAsync({ apiKey: currentKey, endpoint });
       setApiOutput(JSON.stringify(data, null, 2));
     } catch (err) {
       setApiOutput(JSON.stringify({ error: err instanceof Error ? err.message : 'Request failed' }, null, 2));
@@ -109,20 +112,21 @@ export function AgentApiTab({ agent, myDiscountFloor, apiBaseOrigin, onToast, on
             className="flex-1 min-w-[240px] px-4 py-2.5 rounded-xl border font-mono-num text-xs truncate"
             style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-canvas)' }}
           >
-            {agent.api_key}
+            {currentKey}
           </div>
           <button
             type="button"
+            disabled={!currentKey}
             onClick={async () => {
               try {
-                await navigator.clipboard.writeText(agent.api_key);
+                await navigator.clipboard.writeText(currentKey);
                 setCopiedKey(true);
                 if (copyTimerRef.current !== null) {
                   window.clearTimeout(copyTimerRef.current);
                 }
                 copyTimerRef.current = window.setTimeout(() => setCopiedKey(false), 1800);
               } catch {
-                onToast(agent.api_key);
+                onError(aa.domActionFailErr);
               }
             }}
             className="px-4 py-2.5 rounded-xl border text-xs font-medium cursor-pointer inline-flex items-center gap-1.5"
@@ -158,16 +162,16 @@ export function AgentApiTab({ agent, myDiscountFloor, apiBaseOrigin, onToast, on
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2 font-mono-num text-[11.5px]">
             <div>
               {ag.apiCatalogEndpoint}
-              <span style={{ color: 'var(--accent)' }}>{apiBaseOrigin}/api/v1/reseller/compat/catalog</span>
+              <span style={{ color: 'var(--accent)' }}>{apiBaseOrigin}/api/reseller/v1/products</span>
             </div>
             <div>
               {ag.apiPurchaseEndpoint}
-              <span style={{ color: 'var(--accent)' }}>{apiBaseOrigin}/api/v1/reseller/order</span>
+              <span style={{ color: 'var(--accent)' }}>{apiBaseOrigin}/api/reseller/v1/orders</span>
             </div>
             <div>{ag.apiAuthHint}</div>
             <div>
               {ag.apiBalanceEndpoint}
-              <span style={{ color: 'var(--accent)' }}>{apiBaseOrigin}/api/v1/reseller/balance</span>
+              <span style={{ color: 'var(--accent)' }}>{apiBaseOrigin}/api/reseller/v1/balance</span>
             </div>
           </div>
         </div>

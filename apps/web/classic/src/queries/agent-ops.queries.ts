@@ -350,12 +350,14 @@ export function useReplyAgentTicketMutation() {
     mutationFn: ({
       id,
       content,
+      revision,
       markResolved = false,
     }: {
       id: number;
       content: string;
+      revision: number;
       markResolved?: boolean;
-    }) => agentApi.replyTicket(id, content, markResolved),
+    }) => agentApi.replyTicket(id, content, markResolved, revision),
     onSuccess: (_res, vars) => {
       void qc.invalidateQueries({ queryKey: queryKeys.agentTicket(vars.id) });
       void qc.invalidateQueries({ queryKey: queryKeys.agentTickets() });

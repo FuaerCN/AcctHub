@@ -5,17 +5,29 @@ import type { Actor } from '../../packages/store/index.ts';
 import { availability } from '../../packages/upstream/availability.ts';
 import { BudgetExceeded, budgetInput, setBudget } from '../../packages/upstream/budget.ts';
 import {
+  configured,
+  consoleState,
+  itemAction,
+  preference,
+  saveRule,
+  settings,
+  synchronize,
+  updateItem,
+} from '../../packages/upstream/console.ts';
+import {
   overview,
   products,
   purchase,
   recover,
-  routes,
+  routeState,
+  ruleInput,
   sourceOne,
   sources,
 } from '../../packages/upstream/index.ts';
-import { identifier, permitted } from '../../packages/upstream/protocol.ts';
+import { funds, identifier, permitted } from '../../packages/upstream/protocol.ts';
 
 const request = z.strictObject({
+  bindingVersion: z.int().min(0).optional(),
   requestId: z.uuid().toLowerCase(),
   source: z.string().regex(/^[a-z0-9_-]{1,48}$/),
   remoteSku: identifier,
@@ -27,6 +39,29 @@ export function installUpstream(app: Hono<{ Variables: { actor: Actor } }>, db: 
     if (c.get('actor').role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
     await next();
   });
+  app.get('/api/upstream/console', async (c) => c.json(await consoleState(db, c.get('actor'))));
+  app.post('/api/upstream/settings', async (c) => {
+    const input = preference.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await settings(db, c.get('actor'), input.data));
+  });
+  app.post('/api/upstream/bindings', async (c) => {
+    const input = ruleInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await saveRule(db, c.get('actor'), input.data));
+  });
+  app.post('/api/upstream/items', async (c) => {
+    const input = itemAction.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await updateItem(db, c.get('actor'), input.data));
+  });
+  app.get('/api/upstream/balance/:source', async (c) => {
+    const amount = await funds(configured(c.get('actor').tenant, c.req.param('source')));
+    return amount === null ? c.json({ code: 'UPSTREAM' }, 502) : c.json({ cents: amount });
+  });
+  app.post('/api/upstream/sync/:source', async (c) =>
+    c.json(await synchronize(db, c.get('actor'), c.req.param('source')))
+  );
   app.post('/api/upstream/budget', async (c) => {
     const input = budgetInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ code: 'INVALID' }, 400);
@@ -37,7 +72,7 @@ export function installUpstream(app: Hono<{ Variables: { actor: Actor } }>, db: 
   app.get('/api/upstream', async (c) => {
     const { tenant } = c.get('actor');
     return c.json({
-      routes: routes(tenant),
+      routes: (await routeState(db, tenant)).active,
       sources: sources(tenant).map((s) => s.id),
       ...(await overview(db, tenant)),
     });

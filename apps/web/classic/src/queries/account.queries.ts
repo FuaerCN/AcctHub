@@ -78,10 +78,10 @@ export function useAccountTransactionsQuery(type: string | undefined, enabled: b
   });
 }
 
-export function useAccountTicketsQuery(enabled: boolean) {
+export function useAccountTicketsQuery(enabled: boolean, page = 1) {
   return useQuery({
-    queryKey: queryKeys.accountTickets(),
-    queryFn: () => accountApi.listTickets(),
+    queryKey: [...queryKeys.accountTickets(), page],
+    queryFn: () => accountApi.listTickets(page),
     enabled,
   });
 }
@@ -109,7 +109,8 @@ export function useCreateTicketMutation() {
 export function useReplyTicketMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, content }: { id: number; content: string }) => accountApi.replyTicket(id, content),
+    mutationFn: ({ id, revision, content }: { id: number; revision: number; content: string }) =>
+      accountApi.replyTicket(id, revision, content),
     onSuccess: (_res, vars) => {
       void qc.invalidateQueries({ queryKey: queryKeys.accountTicket(vars.id) });
       void qc.invalidateQueries({ queryKey: queryKeys.accountTickets() });
@@ -120,8 +121,8 @@ export function useReplyTicketMutation() {
 export function useCloseTicketMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: number) => accountApi.closeTicket(id),
-    onSuccess: (_res, id) => {
+    mutationFn: ({ id, revision }: { id: number; revision: number }) => accountApi.closeTicket(id, revision),
+    onSuccess: (_res, { id }) => {
       void qc.invalidateQueries({ queryKey: queryKeys.accountTicket(id) });
       void qc.invalidateQueries({ queryKey: queryKeys.accountTickets() });
       void qc.invalidateQueries({ queryKey: queryKeys.accountSummary() });

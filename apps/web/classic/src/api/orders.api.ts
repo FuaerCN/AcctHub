@@ -82,7 +82,7 @@ export const ordersApi = {
       payload.payment_method !== 'balance' ||
       payload.spec_id ||
       payload.selected_card_id ||
-      payload.coupon_code ||
+      (payload.coupon_code && payload.saleId) ||
       payload.use_promo_balance ||
       Object.keys(payload.custom_inputs ?? {}).length
     )
@@ -107,6 +107,7 @@ export const ordersApi = {
       method: 'POST',
       body: JSON.stringify({
         sku: payload.sku,
+        coupon: payload.coupon_code,
         expectedCents: payload.expectedCents,
         requestId: requestId(payload.idempotency_key),
       }),

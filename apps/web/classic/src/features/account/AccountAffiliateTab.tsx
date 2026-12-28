@@ -135,9 +135,9 @@ export function AccountAffiliateTab({ onToast }: AccountAffiliateTabProps) {
         <div>
           <h1 className="font-editorial text-2xl sm:text-3xl font-semibold">{acc.affTitle}</h1>
           <p className="text-xs mt-1" style={{ color: 'var(--ink-muted)' }}>
-            {fmt(acc.affDescPart1, { minAmt: data.min_order_amount })}{' '}
-            <strong style={{ color: 'var(--accent)' }}>{(data.commission_rate * 100).toFixed(1)}%</strong>{' '}
-            {fmt(acc.affDescPart2, { minAmt: data.min_order_amount })}
+            {acc.affDescPart1}{' '}
+            <strong style={{ color: 'var(--accent)' }}>{(data.commission_rate * 100).toFixed(2)}%</strong>{' '}
+            {acc.affDescPart2}
           </p>
         </div>
       </div>
@@ -166,7 +166,7 @@ export function AccountAffiliateTab({ onToast }: AccountAffiliateTabProps) {
             ¥{data.promo_balance.toFixed(2)}
           </div>
           <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-            {acc.affPromoHint}
+            {data.pending > 0 ? fmt(acc.affPending, { amount: data.pending.toFixed(2) }) : acc.affPromoHint}
           </div>
         </div>
 
@@ -245,7 +245,7 @@ export function AccountAffiliateTab({ onToast }: AccountAffiliateTabProps) {
                     <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
                       {fmt(acc.affLedgerItemMeta, {
                         amount: l.order_amount.toFixed(2),
-                        rate: (l.commission_rate * 100).toFixed(1),
+                        rate: (l.commission_rate * 100).toFixed(2),
                         time: l.created_at,
                       })}
                     </div>

@@ -67,7 +67,9 @@ export function Header({
   const isOwnerAgent = Boolean(
     isSubDomain && user?.role === 'agent' && user.agent?.id && user.agent.id === tenant?.agentId
   );
-  const isMainAgent = Boolean(!isSubDomain && user?.role === 'agent' && user.agent?.status === 'active');
+  const isMainAgent = Boolean(
+    !isSubDomain && user?.role === 'agent' && (!user.agent || user.agent.status === 'active')
+  );
 
   const isAdmin = user?.role === 'admin' && !isSubDomain;
   const showBackendEntry = isAdmin || isOwnerAgent || isMainAgent;

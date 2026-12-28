@@ -73,7 +73,7 @@ export function SetupPage({ onInitialized }: SetupPageProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submitting || !statusQuery.data?.has_admin_secret) return;
     toast.clearErrors();
     try {
       const res = await initMutation.mutateAsync({
@@ -84,17 +84,21 @@ export function SetupPage({ onInitialized }: SetupPageProps) {
         brand_name: brandName,
         brand_tagline: brandTagline,
       });
+      setSetupSecret('');
+      setAdminPassword('');
+      initMutation.reset();
       setAuthToken(res.token);
       await onInitialized();
       navigate('/admin', { replace: true });
     } catch (err) {
+      initMutation.reset();
       toast.error(err instanceof Error ? err.message : m.stpInitErr);
     }
   };
 
   const isProduction = Boolean(statusQuery.data?.is_production);
   const hasAdminSecret = Boolean(statusQuery.data?.has_admin_secret);
-  const secretReady = !isProduction || hasAdminSecret;
+  const secretReady = statusQuery.isSuccess && hasAdminSecret;
   const setupSteps = [
     { label: m.stpStep1, done: true, active: false },
     { label: m.stpStep2, done: secretReady, active: !secretReady },
@@ -182,12 +186,6 @@ export function SetupPage({ onInitialized }: SetupPageProps) {
               <span>{m.stpSecretMissingTitle}</span>
             </div>
             <p className="leading-relaxed opacity-90">{m.stpSecretMissingDesc}</p>
-            <pre
-              className="p-2.5 rounded-lg text-[11px] font-mono-num overflow-x-auto"
-              style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--ink-primary)' }}
-            >
-              {`pnpm exec wrangler secret put ADMIN_SECRET --env production\npnpm exec wrangler secret put JWT_SECRET --env production`}
-            </pre>
           </div>
         )}
 
@@ -203,6 +201,9 @@ export function SetupPage({ onInitialized }: SetupPageProps) {
               />
               <input
                 id="setup-secret"
+                minLength={32}
+                maxLength={128}
+                autoComplete="off"
                 type="password"
                 required
                 value={setupSecret}
@@ -220,6 +221,7 @@ export function SetupPage({ onInitialized }: SetupPageProps) {
               </label>
               <input
                 id="setup-email"
+                maxLength={254}
                 type="email"
                 required
                 value={adminEmail}
@@ -234,6 +236,7 @@ export function SetupPage({ onInitialized }: SetupPageProps) {
               </label>
               <input
                 id="setup-name"
+                maxLength={32}
                 type="text"
                 required
                 minLength={2}
@@ -257,7 +260,9 @@ export function SetupPage({ onInitialized }: SetupPageProps) {
                 id="setup-password"
                 type="password"
                 required
-                minLength={8}
+                minLength={12}
+                maxLength={128}
+                autoComplete="new-password"
                 value={adminPassword}
                 onChange={(e) => setAdminPassword(e.target.value)}
                 placeholder={m.stpPassPlaceholder}
@@ -273,6 +278,7 @@ export function SetupPage({ onInitialized }: SetupPageProps) {
               </label>
               <input
                 id="setup-brand"
+                maxLength={48}
                 type="text"
                 required
                 minLength={2}
@@ -287,6 +293,7 @@ export function SetupPage({ onInitialized }: SetupPageProps) {
               </label>
               <input
                 id="setup-tagline"
+                maxLength={120}
                 type="text"
                 value={brandTagline}
                 onChange={(e) => setBrandTagline(e.target.value)}
@@ -297,7 +304,7 @@ export function SetupPage({ onInitialized }: SetupPageProps) {
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || !secretReady}
             className="w-full py-3 rounded-xl text-sm font-semibold cursor-pointer inline-flex items-center justify-center gap-2"
             style={{ backgroundColor: 'var(--accent)', color: '#FAF9F5' }}
           >

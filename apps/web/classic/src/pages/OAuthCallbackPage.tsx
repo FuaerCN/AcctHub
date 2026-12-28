@@ -1,78 +1,116 @@
-/**
- * 第三方 OAuth 授权登录回调承接页（支持主站与独立分站各自域名的登录与账号绑定）
- * 通过 60 秒一次性票据安全核销换取当前域名 JWT 会话，避免在 URL 中暴露凭证。
- */
-
+/** OIDC 回调只从同源 HttpOnly Cookie 核销，不从 URL 读取令牌。 */
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { setAuthToken } from '../api/http';
-import type { OAuthExchangeResponse } from '../api/oauth.api';
+import { getAuthToken, setAuthToken } from '../api/http';
+import { oauthApi } from '../api/oauth.api';
+import { leave } from '../api/platform';
+import { useExtensionsI18n } from '../i18n/namespaces/extensions';
 import { useOAuthI18n } from '../i18n/namespaces/oauth';
 import { toast } from '../lib/toast';
 import { sanitizeSafeRedirectPath } from '../lib/uiHelpers';
-import { useExchangeOAuthMutation } from '../queries/oauth.queries';
 import type { UserProfile } from '../types';
-
-const inflightOAuthExchanges = new Map<string, Promise<OAuthExchangeResponse>>();
-
-function exchangeOAuthTicketOnce(
-  ticket: string,
-  executor: (t: string) => Promise<OAuthExchangeResponse>
-): Promise<OAuthExchangeResponse> {
-  const existing = inflightOAuthExchanges.get(ticket);
-  if (existing) return existing;
-  const req = executor(ticket);
-  inflightOAuthExchanges.set(ticket, req);
-  return req;
-}
 
 export function OAuthCallbackPage({ onSuccess }: { onSuccess: (user: UserProfile) => void }) {
   const oa = useOAuthI18n();
-  const [searchParams] = useSearchParams();
+  const pc = useExtensionsI18n();
+  const [params] = useSearchParams();
   const navigate = useNavigate();
-  const exchangeMutation = useExchangeOAuthMutation();
-  const exchangeRef = useRef(exchangeMutation.mutateAsync);
-  exchangeRef.current = exchangeMutation.mutateAsync;
-  const urlError = (searchParams.get('error') || '').trim().slice(0, 200);
-  const ticket = (searchParams.get('ticket') || '').trim();
-  const [error, setError] = useState<string | null>(urlError || null);
+  const result = params.get('oidc');
+  const [error, setError] = useState(false);
+  const [factor, setFactor] = useState(false);
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState<{ code?: string }>({});
+  const active = useRef<ReturnType<typeof oauthApi.complete> | null>(null);
   const onSuccessRef = useRef(onSuccess);
   onSuccessRef.current = onSuccess;
-
   useEffect(() => {
-    if (urlError) {
-      setError(urlError);
-      return;
-    }
-    if (!ticket) {
-      setError(oa.callbackFailedTitle);
-      return;
-    }
-
     let cancelled = false;
-    exchangeOAuthTicketOnce(ticket, (t) => exchangeRef.current(t))
-      .then((res) => {
+    const previous = getAuthToken();
+    const key = 'accthub.oidc.return';
+    async function finish() {
+      if (__ACCTHUB_SANDBOX__) throw new Error('UNAVAILABLE');
+      if (result === 'linked') {
+        const { bindings } = await oauthApi.listMyBindings();
         if (cancelled) return;
-        setAuthToken(res.token);
-        onSuccessRef.current(res.user);
-        toast.success(res.action === 'bind' ? oa.callbackBindSuccess : oa.callbackLoginSuccess);
-        const fallbackPath = res.action === 'bind' ? '/account/security' : '/';
-        const nextPath = sanitizeSafeRedirectPath(res.redirect_path, fallbackPath);
-        navigate(nextPath, { replace: true });
+        if (!bindings.length || !previous || getAuthToken() !== previous) throw new Error('INVALID');
+        sessionStorage.removeItem(key);
+        toast.success(oa.callbackBindSuccess);
+        navigate('/account/security', { replace: true });
+        return;
+      }
+      if (result !== 'continue') throw new Error('INVALID');
+      active.current ??= oauthApi.complete(attempt.code);
+      const res = await active.current;
+      if (cancelled) return;
+      if ('factorRequired' in res) {
+        setFactor(true);
+        return;
+      }
+      if (getAuthToken() !== previous) {
+        await leave(res.token);
+        throw new Error('STALE');
+      }
+      const target = sanitizeSafeRedirectPath(sessionStorage.getItem(key) ?? '/', '/');
+      sessionStorage.removeItem(key);
+      setAuthToken(res.token);
+      onSuccessRef.current(res.user);
+      toast.success(oa.callbackLoginSuccess);
+      navigate(target, { replace: true });
+    }
+    void finish()
+      .catch(() => {
+        if (!cancelled) setError(true);
       })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : oa.callbackFailedTitle);
+      .finally(() => {
+        if (!cancelled) setBusy(false);
       });
-
     return () => {
       cancelled = true;
     };
-  }, [navigate, oa.callbackBindSuccess, oa.callbackFailedTitle, oa.callbackLoginSuccess, ticket, urlError]);
-
+  }, [result, attempt, navigate, oa.callbackBindSuccess, oa.callbackLoginSuccess]);
   return (
     <div className="max-w-md mx-auto px-4 py-24 text-center">
-      {error ? (
+      {factor ? (
+        <form
+          className="paper-card rounded-2xl p-6 space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (busy) return;
+            active.current = null;
+            setError(false);
+            setBusy(true);
+            setAttempt({ code: code.trim() });
+            setCode('');
+          }}
+        >
+          <label className="text-xs font-semibold">
+            {pc.authTotpPromptDesc}
+            <input
+              className="acct-input mt-3"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              autoComplete="one-time-code"
+              pattern="(?:[0-9]{6}|[a-fA-F0-9]{32})"
+              maxLength={32}
+              required
+            />
+          </label>
+          {error && (
+            <p role="alert" className="text-xs" style={{ color: 'var(--danger)' }}>
+              {oa.callbackFailedTitle}
+            </p>
+          )}
+          <button
+            type="submit"
+            className="rounded-xl px-4 py-2 text-xs text-white cursor-pointer"
+            style={{ background: 'var(--accent)' }}
+            disabled={busy}
+          >
+            {pc.authTotpPromptTitle}
+          </button>
+        </form>
+      ) : error ? (
         <div
           className="rounded-2xl border p-6 space-y-3"
           style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-color)' }}
@@ -81,7 +119,7 @@ export function OAuthCallbackPage({ onSuccess }: { onSuccess: (user: UserProfile
             {oa.callbackFailedTitle}
           </div>
           <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
-            {error}
+            {oa.startFailed}
           </p>
           <button
             type="button"

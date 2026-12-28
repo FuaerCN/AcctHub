@@ -5,6 +5,7 @@ import { dispatchRestock } from '../../packages/content/index.ts';
 import { verifyAtStartup } from '../../packages/database/availability.ts';
 import { platformDatabase, tenantDatabase, withTenant } from '../../packages/database/scope.ts';
 import { reconcilePayouts } from '../../packages/finance/payout.ts';
+import { claimAutomaticRefunds } from '../../packages/finance/refund-routing.ts';
 import { runSentinel } from '../../packages/finance/sentinel.ts';
 import { pullStatements } from '../../packages/finance/statements.ts';
 import { expireGroups } from '../../packages/group/index.ts';
@@ -17,13 +18,15 @@ import { drainMail } from '../../packages/mail/index.ts';
 import { dispatchPrices } from '../../packages/operations/notifications.ts';
 import { gateways } from '../../packages/payments/index.ts';
 import { recoverTopups } from '../../packages/payments/recover.ts';
-import { channelGateways, recoverChannelReturns } from '../../packages/returns/channels.ts';
-import { recoverReturns } from '../../packages/returns/index.ts';
+import { channelGateways, channelReturn, recoverChannelReturns } from '../../packages/returns/channels.ts';
+import { recoverReturns, start } from '../../packages/returns/index.ts';
 import { dispatchExpiry } from '../../packages/seats/index.ts';
 import { expireCheckouts } from '../../packages/store/checkout.ts';
 import { purgeForms } from '../../packages/store/forms.ts';
 import { expireBatches } from '../../packages/store/supply.ts';
+import { networks } from '../../packages/usdt/index.ts';
 import { pollUsdt } from '../../packages/usdt/poll.ts';
+import { refund } from '../../packages/usdt/returns.ts';
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error('缺少 DATABASE_URL');
@@ -42,7 +45,37 @@ try {
 const controller = new AbortController();
 const providers = gateways();
 const channels = channelGateways();
+async function submitRefunds() {
+  const rows = await claimAutomaticRefunds(db);
+  for (const row of rows) {
+    if (controller.signal.aborted) return;
+    const actor = { tenant: row.tenant, buyer: row.buyer, role: 'admin' as const };
+    const reason = '按照店铺退款策略原路退回';
+    try {
+      await withTenant(row.tenant, async () => {
+        if (row.provider === 'usdt') return refund(scoped, actor, row.receipt, networks());
+        if (row.provider === 'stripe') {
+          const gateway = providers.find((p) => p.tenant === row.tenant);
+          if (!gateway) throw new Error('未配置退款渠道');
+          return start(scoped, gateway, actor, row.receipt, reason);
+        }
+        return channelReturn(
+          scoped,
+          channels.filter((c) => c.tenant === row.tenant && c.provider === row.provider),
+          actor,
+          row.receipt,
+          reason
+        );
+      });
+    } catch {
+      console.error(
+        JSON.stringify({ task: 'automatic-refunds', provider: row.provider, result: 'unconfirmed' })
+      );
+    }
+  }
+}
 const loops = [
+  schedule('automatic-refunds', 60000, controller.signal, submitRefunds),
   schedule('prices', 30000, controller.signal, () => dispatchPrices(db)),
   schedule('forms', 600000, controller.signal, () => purgeForms(db)),
   schedule('batch-expiry', 60000, controller.signal, () => expireBatches(db)),

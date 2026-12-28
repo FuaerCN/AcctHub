@@ -19,15 +19,16 @@ import {
   subscribeAuthChanges,
 } from '../api/http';
 import { storefrontApi } from '../api/storefront.api';
-import { invalidateOuterStorefrontQueries, queryClient as sessionClient } from '../app/query-client';
+import { queryClient as sessionClient } from '../app/query-client';
 import type { UserProfile } from '../types';
 import { queryKeys } from './query-keys';
 
-export function useBootstrapQuery() {
+export function useBootstrapQuery(enabled = true) {
   const host = getCurrentHostScope();
   return useQuery({
     queryKey: queryKeys.bootstrap(host),
     queryFn: () => storefrontApi.bootstrap(),
+    enabled,
     staleTime: 60_000,
     retry: (failureCount, err) => {
       if (err && typeof err === 'object' && 'status' in err && Number(err.status) === 403) return false;
@@ -133,6 +134,7 @@ export function useMeQuery(scope: string) {
 
 export function useLoginMutation() {
   return useMutation({
+    gcTime: 0,
     mutationFn: (input: { email: string; password: string; turnstile_token?: string; totp_code?: string }) =>
       authApi.login(input.email, input.password, input.turnstile_token, input.totp_code),
   });
@@ -140,6 +142,7 @@ export function useLoginMutation() {
 
 export function useRegisterMutation() {
   return useMutation({
+    gcTime: 0,
     mutationFn: (input: {
       email: string;
       password: string;
@@ -159,12 +162,14 @@ export function useRegisterMutation() {
 
 export function useForgotPasswordMutation() {
   return useMutation({
+    gcTime: 0,
     mutationFn: (email: string) => authApi.forgotPassword(email),
   });
 }
 
 export function useResetPasswordMutation() {
   return useMutation({
+    gcTime: 0,
     mutationFn: (input: { email: string; code: string; new_password: string; totp_code?: string }) =>
       authApi.resetPassword(input.email, input.code, input.new_password, input.totp_code),
   });
@@ -172,16 +177,8 @@ export function useResetPasswordMutation() {
 
 export function useIssueSsoMutation() {
   return useMutation({
+    gcTime: 0,
     mutationFn: (redirectPath?: string) => authApi.issueSso(redirectPath),
-  });
-}
-
-export function useExchangeSsoMutation() {
-  return useMutation({
-    mutationFn: (ticket: string) => authApi.exchangeSso(ticket),
-    onSuccess: () => {
-      void invalidateOuterStorefrontQueries({ me: true, catalog: false, bootstrap: false });
-    },
   });
 }
 

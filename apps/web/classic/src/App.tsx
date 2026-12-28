@@ -1,5 +1,5 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { BrowserRouter, Link, Route, Routes, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { resolveLocalizedField } from '../shared/domain/i18n';
 import {
   AccountCenterPage,
@@ -48,7 +48,7 @@ function AppShell() {
   const { locale, messages: t } = useI18n();
   const m = useCommonModalsI18n();
   const navigate = useNavigate();
-  const bootstrapQuery = useBootstrapQuery();
+  const bootstrapQuery = useBootstrapQuery(useLocation().pathname !== '/setup');
   const bootstrap = bootstrapQuery.data ?? null;
   const { authScope, privateScope, privateClient, user, awaitingIdentity, actions } = useAppSession();
 

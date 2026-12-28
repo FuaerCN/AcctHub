@@ -6,6 +6,7 @@ import { ArrowLeft, Loader2, Menu } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { Link } from 'react-router-dom';
 import { WelcomePopupModal } from '../../AppLazyViews';
+import { currentBranch } from '../../api/branch';
 import { fmt } from '../../i18n';
 import { useAdminCoreI18n } from '../../i18n/namespaces/admin-core';
 import { useAgentI18n } from '../../i18n/namespaces/agent';
@@ -22,6 +23,7 @@ import {
 import type { Announcement, BootstrapPayload, UserProfile } from '../../types';
 import type { AdminSidebar as AdminSidebarType } from '../admin/AdminSidebar';
 import { AgentOnboardingView, AgentSuperAdminGuard } from './AgentOnboardingView';
+import { BranchAccess } from './BranchAccess';
 
 const LazyAdminSidebar = lazy(() =>
   import('../admin/AdminSidebar').then((m) => ({ default: m.AdminSidebar }))
@@ -114,13 +116,15 @@ export function AgentPortalPage({
   const meData = meQuery.data;
   const directSubCount = meData?.direct_sub_count ?? 0;
   const capabilities = bootstrap?.tenant?.capabilities;
+  const [, refreshBranch] = useState(0);
+  const canManage = __ACCTHUB_SANDBOX__ || Boolean(currentBranch());
   const agent = meQuery.data?.agent ?? null;
   const isOnOwnStoreDomain = Boolean(
     (bootstrap?.tenant?.isSubAgent && agent?.id && bootstrap.tenant.agentId === agent.id) ||
-      (__ACCTHUB_SANDBOX__ && agent?.id && user?.role === 'agent')
+      (!bootstrap?.tenant?.isSubAgent && agent?.id && user?.role === 'agent')
   );
   const noticesQuery = useAgentNoticesQuery(Boolean(agent?.id && isOnOwnStoreDomain), user?.id);
-  const ticketsQuery = useAgentTicketsQuery(Boolean(agent?.id && isOnOwnStoreDomain));
+  const ticketsQuery = useAgentTicketsQuery(Boolean(canManage && agent?.id && isOnOwnStoreDomain));
   const [ticketSeenMap, setTicketSeenMap] = useState<TicketSeenMap>({});
   const unreadTicketsCount = useMemo(
     () => (ticketsQuery.data?.tickets ?? []).filter((tk) => isAgentTicketUnread(tk, ticketSeenMap)).length,
@@ -138,7 +142,7 @@ export function AgentPortalPage({
         dict: ag,
         saasDict: ss,
         rfDict: rf,
-        allowPrivateProducts: Boolean(capabilities?.allow_private_products),
+        allowPrivateProducts: !__ACCTHUB_SANDBOX__ || Boolean(capabilities?.allow_private_products),
       }),
     [ag, capabilities?.allow_private_products, directSubCount, rf, ss, unreadTicketsCount]
   );
@@ -268,11 +272,16 @@ export function AgentPortalPage({
   };
   const myDiscountFloor = currentTier?.discount_rate ?? 0.9;
   const primaryHostname = bootstrap?.tenant?.primaryHostname;
-  const storefrontPublicUrl = primaryHostname
-    ? `https://${primaryHostname}`
-    : domainConfig.neutral_base_domain
-      ? `https://${agent.slug}.${domainConfig.neutral_base_domain}`
-      : window.location.origin;
+  const storefrontPublicUrl =
+    !__ACCTHUB_SANDBOX__ && meData?.branch
+      ? meData.branch.domains.length
+        ? `https://${meData.branch.domains[0]}`
+        : `${window.location.origin}/?shop=${meData.branch.slug}`
+      : primaryHostname
+        ? `https://${primaryHostname}`
+        : domainConfig.neutral_base_domain
+          ? `https://${agent.slug}.${domainConfig.neutral_base_domain}`
+          : window.location.origin;
   const upstreamPopup = noticesQuery.data?.upstream_popup ?? null;
   const currentNav = allNavItems.find((i) => i.id === activeTab) || allNavItems[0];
   const loadingFallback = (label: string) => (
@@ -366,6 +375,9 @@ export function AgentPortalPage({
             />
           </Suspense>
 
+          {!__ACCTHUB_SANDBOX__ && meData && (
+            <BranchAccess data={meData} changed={() => refreshBranch((n) => n + 1)} />
+          )}
           {activeTab === 'overview' && (
             <Suspense fallback={loadingFallback(ag.loadingProducts)}>
               <LazyAgentOverviewTab
@@ -389,7 +401,7 @@ export function AgentPortalPage({
             </Suspense>
           )}
 
-          {activeTab !== 'overview' && (
+          {activeTab !== 'overview' && (canManage || activeTab === 'api' || activeTab === 'distribution') && (
             <Suspense
               fallback={loadingFallback(activeTab === 'notices' ? ag.loadingNotices : ag.loadingProducts)}
             >
@@ -401,13 +413,14 @@ export function AgentPortalPage({
                 <AgentPricingPanel tenantSlug={agent.slug} storeName={agent.brand_name} />
               )}
 
-              {activeTab === 'private_catalog' && capabilities?.allow_private_products && (
-                <AgentPrivateCatalogTab
-                  agentTiers={myDownlineTiers}
-                  onToast={showToast}
-                  onError={showError}
-                />
-              )}
+              {activeTab === 'private_catalog' &&
+                (!__ACCTHUB_SANDBOX__ || capabilities?.allow_private_products) && (
+                  <AgentPrivateCatalogTab
+                    agentTiers={myDownlineTiers}
+                    onToast={showToast}
+                    onError={showError}
+                  />
+                )}
 
               {activeTab === 'distribution' && (
                 <AgentDistributionTab

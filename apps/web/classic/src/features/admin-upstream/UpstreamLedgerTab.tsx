@@ -1,5 +1,8 @@
+import { upstreamApi } from '../../api/upstream.api';
+import { displayBudget, note, parseBudget } from '../../api/upstream-console';
+import { useAdminUpstreamDrawerI18n } from '../../i18n/namespaces/admin-upstream-drawer';
 /**
- * 上游直采毛利 KPI、异常待履约队列与全量幂等对账台账视图
+ * 上游采购日预算、异常待履约队列与全量幂等对账台账视图
  */
 
 import { useState } from 'react';
@@ -14,13 +17,7 @@ import { usePollUpstreamOrderMutation } from '../../queries/upstream.queries';
 import { UpstreamExceptionQueue } from './UpstreamExceptionQueue';
 
 interface UpstreamLedgerTabProps {
-  profitSummary: {
-    delivered_count: number;
-    gross_revenue: number;
-    total_commission: number;
-    total_upstream_cost: number;
-    net_profit: number;
-  };
+  budget?: { day: string; version: number; cents: string; spent: string; held: string; remaining: string };
   exceptionOrders: UpstreamExceptionOrderRecord[];
   upOrders: UpstreamOrderLedgerRecord[];
   sources: UpstreamSourceRecord[];
@@ -30,7 +27,7 @@ interface UpstreamLedgerTabProps {
 }
 
 export function UpstreamLedgerTab({
-  profitSummary,
+  budget,
   exceptionOrders,
   upOrders,
   sources,
@@ -39,44 +36,89 @@ export function UpstreamLedgerTab({
   showToast,
 }: UpstreamLedgerTabProps) {
   const au = useAdminUpstreamI18n();
+  const d = useAdminUpstreamDrawerI18n();
+  const [saving, setSaving] = useState(false);
   const pollOrderMutation = usePollUpstreamOrderMutation();
   const [pollingLedgerId, setPollingLedgerId] = useState<number | null>(null);
 
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {[
-          { label: au.kpiDelivered, value: String(profitSummary.delivered_count) },
-          { label: au.kpiGross, value: `¥${profitSummary.gross_revenue.toFixed(2)}` },
-          { label: au.kpiUpCost, value: `¥${profitSummary.total_upstream_cost.toFixed(2)}` },
-          {
-            label: au.kpiNetProfit,
-            value: `¥${profitSummary.net_profit.toFixed(2)}`,
-            highlight: profitSummary.net_profit >= 0 ? 'var(--success)' : 'var(--danger)',
-          },
-        ].map((k) => (
-          <div key={k.label} className="paper-card rounded-2xl p-4">
-            <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-              {k.label}
+        {(['cents', 'spent', 'held', 'remaining'] as const)
+          .map((field, i) => ({
+            label: note(6 + i),
+            value: budget ? `¥${displayBudget(budget[field])}` : '—',
+          }))
+          .map((k) => (
+            <div key={k.label} className="paper-card rounded-2xl p-4">
+              <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                {k.label}
+              </div>
+              <div
+                className="font-mono-num text-xl font-semibold mt-1"
+                style={{ color: 'var(--ink-primary)' }}
+              >
+                {k.value}
+              </div>
             </div>
-            <div
-              className="font-mono-num text-xl font-semibold mt-1"
-              style={{ color: k.highlight || 'var(--ink-primary)' }}
-            >
-              {k.value}
-            </div>
-          </div>
-        ))}
+          ))}
       </div>
 
-      <UpstreamExceptionQueue
-        exceptionOrders={exceptionOrders}
-        upOrders={upOrders}
-        sources={sources}
-        ledgerLoading={ledgerLoading}
-        onRefresh={onRefresh}
-        showToast={showToast}
-      />
+      {budget && (
+        <form
+          key={budget.version}
+          className="paper-card rounded-2xl p-4 flex flex-wrap items-end gap-3 text-xs"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (saving) return;
+            const input = new FormData(e.currentTarget);
+            setSaving(true);
+            try {
+              await upstreamApi.setBudget({
+                version: budget.version,
+                cents: parseBudget(String(input.get('budget'))),
+              });
+              await onRefresh();
+              showToast(fmt(d.updatedToast, { name: note(6) }));
+            } catch (error) {
+              showToast(error instanceof Error ? error.message : d.saveFailedFallback);
+            } finally {
+              setSaving(false);
+            }
+          }}
+        >
+          <label>
+            {note(6)} · {budget.day} UTC (¥)
+            <input
+              name="budget"
+              required
+              className="acct-input font-mono-num mt-1"
+              inputMode="decimal"
+              defaultValue={displayBudget(budget.cents)}
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={saving || ledgerLoading}
+            className="px-4 py-2 rounded-lg text-white font-semibold cursor-pointer disabled:opacity-50"
+            style={{ backgroundColor: 'var(--accent)' }}
+          >
+            {saving ? d.savingBtn : d.saveOnlyBtn}
+          </button>
+        </form>
+      )}
+      {exceptionOrders.length ? (
+        <UpstreamExceptionQueue
+          exceptionOrders={exceptionOrders}
+          upOrders={upOrders}
+          sources={sources}
+          ledgerLoading={ledgerLoading}
+          onRefresh={onRefresh}
+          showToast={showToast}
+        />
+      ) : (
+        <p className="text-xs">{note(10)}</p>
+      )}
 
       <div className="paper-card rounded-2xl p-5 space-y-3 overflow-x-auto">
         <h3 className="font-editorial text-lg font-semibold">{au.ledgerTitle}</h3>

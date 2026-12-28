@@ -10,12 +10,102 @@ import {
 import { useState } from 'react';
 import { FINANCE_INTEGRITY_CHECK_KEYS } from '../../shared/domain/order-finance';
 import { adminApi } from '../api/admin.api';
-import { fmt } from '../i18n';
+import { fmt, useI18n } from '../i18n';
 import { useAdminOpsI18n } from '../i18n/namespaces/admin-ops';
 import { useAdminFinanceQuery } from '../queries/admin.queries';
 
 export function AdminFinancePanel({ showToast }: { showToast: (msg: string) => void }) {
   const ao = useAdminOpsI18n();
+  const { locale } = useI18n();
+  const labels = {
+    'zh-CN': [
+      '分润分配与入账',
+      '退款与佣金冲正',
+      '钱包负余额',
+      '异步支付入账',
+      '推广金余额与流水',
+      '钱包余额与流水',
+      '无对应订单的扣款与结算',
+      '全部科目余额',
+      '全部订单分录',
+      '全部资金事件',
+      '异常数',
+      '已入账成本',
+      '含销售、质保、售后、兑换及推广支出',
+      '渠道实收含订单补差，余额支付不重复计入',
+      '待追回佣金 ¥{recv}（{cnt} 笔）',
+    ],
+    'zh-TW': [
+      '分潤分配與入帳',
+      '退款與佣金沖正',
+      '錢包負餘額',
+      '非同步付款入帳',
+      '推廣金餘額與流水',
+      '錢包餘額與流水',
+      '無對應訂單的扣款與結算',
+      '全部科目餘額',
+      '全部訂單分錄',
+      '全部資金事件',
+      '異常數',
+      '已入帳成本',
+      '含銷售、保固、售後、兌換及推廣支出',
+      '渠道實收含訂單補差，餘額付款不重複計入',
+      '待追回佣金 ¥{recv}（{cnt} 筆）',
+    ],
+    en: [
+      'Commission allocation and settlement',
+      'Refunds and commission reversals',
+      'Negative wallets',
+      'Payment postings',
+      'Promo balances and entries',
+      'Wallet balances and entries',
+      'Unmatched order debits and settlements',
+      'All ledger balances',
+      'All order entries',
+      'All financial events',
+      'Issues',
+      'Posted expenses',
+      'Sales, warranty, support, vouchers and promotions',
+      'Includes checkout shortfalls. Wallet purchases are excluded.',
+      'Commission due ¥{recv} ({cnt})',
+    ],
+    ja: [
+      '報酬配分と計上',
+      '返金と報酬の取消',
+      '負のウォレット残高',
+      '非同期決済の計上',
+      '特典残高と明細',
+      'ウォレット残高と明細',
+      '注文に対応しない引落と決済',
+      '全勘定残高',
+      '全注文仕訳',
+      '全資金取引',
+      '不一致数',
+      '計上済費用',
+      '販売、保証、サポート、引換、販促費を含む',
+      '注文の不足分を含み、残高決済の重複を除外',
+      '未回収報酬 ¥{recv}（{cnt}件）',
+    ],
+    ko: [
+      '수수료 배분 및 정산',
+      '환불 및 수수료 취소',
+      '지갑 음수 잔액',
+      '비동기 결제 반영',
+      '적립금 잔액 및 내역',
+      '지갑 잔액 및 내역',
+      '주문과 불일치하는 차감 및 정산',
+      '전체 계정 잔액',
+      '전체 주문 분개',
+      '전체 자금 거래',
+      '불일치 건수',
+      '기록된 비용',
+      '판매, 보증, 지원, 교환 및 판촉 비용 포함',
+      '주문 차액을 포함하고 잔액 결제는 중복 계산하지 않습니다',
+      '미회수 수수료 ¥{recv} ({cnt}건)',
+    ],
+  }[locale];
+  const integrityKeys = [...FINANCE_INTEGRITY_CHECK_KEYS, 'wallets', 'orders', 'events'];
+  const names = new Map(integrityKeys.map((key, i) => [key, labels[i]]));
   const [days, setDays] = useState<number>(30);
   const [exporting, setExporting] = useState(false);
 
@@ -60,7 +150,7 @@ export function AdminFinancePanel({ showToast }: { showToast: (msg: string) => v
   const checksByKey = new Map(checks.map((check) => [check.key, check]));
   const complete =
     checks.length === checksByKey.size &&
-    FINANCE_INTEGRITY_CHECK_KEYS.every((key) => typeof checksByKey.get(key)?.passed === 'boolean');
+    integrityKeys.every((key) => typeof checksByKey.get(key)?.passed === 'boolean');
   const currentChecks = financeQuery.isSuccess && !loading && complete;
   const allChecksPassed = currentChecks && checks.every((check) => check.passed);
 
@@ -179,19 +269,15 @@ export function AdminFinancePanel({ showToast }: { showToast: (msg: string) => v
                 accent: false,
               },
               {
-                label: ao.finCardCostBreakLabel,
+                label: labels[11],
                 value: `¥${(s.upstream_cost_total + localCost).toFixed(2)}`,
-                sub: fmt(ao.finCardCostBreakSub, {
-                  upstream: s.upstream_cost_total.toFixed(2),
-                  local: localCost.toFixed(2),
-                }),
+                sub: labels[12],
                 accent: false,
               },
               {
                 label: ao.finCardLossLabel,
                 value: `¥${s.refunded_amount.toFixed(2)}`,
-                sub: fmt(ao.finCardLossSub, {
-                  sunk: sunkUpstream.toFixed(2),
+                sub: fmt(labels[14], {
                   recv: (s.unrecovered_commission_receivable ?? 0).toFixed(2),
                   cnt: s.unrecovered_commission_count ?? 0,
                 }),
@@ -224,11 +310,7 @@ export function AdminFinancePanel({ showToast }: { showToast: (msg: string) => v
               {
                 label: ao.finCardCashInLabel,
                 value: `¥${(s.cash_inflow_total ?? 0).toFixed(2)}`,
-                sub: fmt(ao.finCardCashInSub, {
-                  ord: (s.cash_inflow_order ?? 0).toFixed(2),
-                  upg: (s.cash_inflow_upgrade ?? 0).toFixed(2),
-                  rch: (s.cash_inflow_recharge ?? 0).toFixed(2),
-                }),
+                sub: labels[13],
               },
               {
                 label: ao.finCardWalletLiabLabel,
@@ -315,9 +397,9 @@ export function AdminFinancePanel({ showToast }: { showToast: (msg: string) => v
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" style={{ color: '#dc2626' }} />
                 )}
                 <div>
-                  <div className="font-semibold">{chk.label}</div>
+                  <div className="font-semibold">{names.get(chk.key) ?? chk.label}</div>
                   <div className="mt-0.5" style={{ color: 'var(--ink-secondary)' }}>
-                    {chk.detail}
+                    {labels[10]} · {chk.count}
                   </div>
                 </div>
               </div>

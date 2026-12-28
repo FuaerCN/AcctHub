@@ -16,8 +16,8 @@ const depth = (tenant: string) => sql`(with recursive lineage(id,level) as (
 export async function list(db: Db, { tenant, buyer, role }: Actor) {
   if (role !== 'admin' && role !== 'agent') return null;
   const [status] = await db.execute<{ depth: number }>(sql`select ${depth(tenant)} as depth`);
-  const items = await db.execute<{ slug: string; email: string; created: string }>(sql`
- select t.slug,a.email,b.created_at as created from branches b
+  const items = await db.execute<{ slug: string; email: string; created: string; brand: string }>(sql`
+ select t.slug,t.brand,a.email,b.created_at as created from branches b
  join tenants t on t.tenant=b.branch
  join accounts a on (a.tenant,a.buyer)=(b.parent,b.agent)
  where b.parent=${tenant} and (${role === 'admin'} or b.agent=${buyer})
@@ -58,4 +58,8 @@ export async function openBranch(db: Db, actor: Actor, input: z.infer<typeof com
       return 'CONFLICT';
     throw error;
   }
+}
+
+export async function available(db: Db, slug: string) {
+  return !(await db.execute(sql`select 1 from tenants where slug=${slug}`)).length;
 }

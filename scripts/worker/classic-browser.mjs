@@ -133,6 +133,14 @@ export async function classicBrowser(origin) {
     await expect(page.locator('main')).toContainText('5.90');
     for (const action of ['refund', 'claim']) {
       await page.goto(origin + link);
+      if (action === 'refund') {
+        const coupon = page.locator('#order-coupon');
+        await coupon.fill('BETA2');
+        const quote = page.waitForResponse((r) => r.url().endsWith('/api/quote'));
+        await coupon.press('Enter');
+        assert.equal((await (await quote).json()).price, '3790');
+        await expect(page.locator('main')).toContainText('37.90');
+      }
       const pay = page.locator('main button[type=submit]').last();
       await expect(pay).toBeEnabled({ timeout: 15000 });
       const pending = page.waitForResponse(
@@ -141,7 +149,8 @@ export async function classicBrowser(origin) {
       await pay.click();
       const result = await pending;
       assert.equal(result.status(), 200);
-      const { id } = await result.json();
+      const { id, price } = await result.json();
+      assert.equal(price, action === 'refund' ? '3790' : '3890');
       await page.waitForLoadState('networkidle');
       await visit('/orders', 'orders');
       await page.locator(`[data-action=${action}]`).first().click();
@@ -159,6 +168,18 @@ export async function classicBrowser(origin) {
     assert.equal(overview.counts.total, 2);
     await expect(page.locator('main')).toContainText('¥11.10');
     await shot('account-purchases');
+    await visit('/account/affiliate', 'affiliate');
+    await visit('/account/tickets', 'tickets');
+    await visit('/account/recharge', 'recharge');
+    const topup = page.locator('form').filter({ has: page.locator('#recharge-custom-amt') });
+    await topup.locator('select').selectOption('Epay');
+    const credited = page.waitForResponse(
+      (r) => r.url().endsWith('/demo/cashier') && r.request().method() === 'POST'
+    );
+    await topup.locator('button[type=submit]').click();
+    assert.ok((await (await credited).json()).paid.includes('Epay'));
+    await expect(page.locator('dialog[open]')).toContainText('20.00');
+    await shot('recharge-success');
     await page.goto(origin);
     await page.click('.demo-banner summary');
     await page.click('#demo-Stripe');

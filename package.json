@@ -20,7 +20,7 @@
     "dev": "pnpm run build && node --watch apps/api/main.ts",
     "build": "vite build apps/web",
     "build:classic": "vite build apps/web/classic && vite build apps/web/classic --mode sandbox --outDir build",
-    "test:classic": "pnpm run build:classic && node scripts/worker/test.mjs --classic",
+    "test:classic": "pnpm run build:classic && node scripts/test-pg.mjs --classic-install && node scripts/worker/test.mjs --classic",
     "release:pack": "pnpm run build && node scripts/selfhost/build.mjs",
     "start": "node apps/api/main.ts",
     "keys": "node scripts/keys.ts",

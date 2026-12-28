@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { authApi } from '../api/auth.api';
 import { ApiRequestError, getAuthScope, getAuthToken, setAuthToken } from '../api/http';
 import { enter } from '../api/platform';
+import { invitation } from '../app/invitation';
 import { SocialLoginButtons } from '../features/oauth/SocialLoginButtons';
 import { fmt } from '../i18n';
 import { useCommonModalsI18n } from '../i18n/namespaces/common-modals';
@@ -108,11 +109,7 @@ export function AuthModal({ open, bootstrap, onClose, onSuccess }: AuthModalProp
       setTurnstileToken('');
       setTurnstileReset((n) => n + 1);
       try {
-        const sp = new URLSearchParams(window.location.search);
-        const urlRef = (sp.get('ref') || '').trim();
-        const storedRef = localStorage.getItem('accthub_ref_code') || '';
-        const candidate = (urlRef || storedRef).trim().toUpperCase();
-        if (candidate) setReferralCode(candidate);
+        setReferralCode(invitation());
       } catch {
         // 忽略存储异常
       }
@@ -231,6 +228,8 @@ export function AuthModal({ open, bootstrap, onClose, onSuccess }: AuthModalProp
       if (!mountedRef.current || authSeqRef.current !== reqSeq) return;
       if (err instanceof ApiRequestError && err.code === 'TOTP_REQUIRED') {
         setTotpRequired(true);
+        setError('');
+        return;
       }
       setError(err instanceof Error ? err.message : m.authOpFailed);
       setTurnstileReset((n) => n + 1);
@@ -363,7 +362,7 @@ export function AuthModal({ open, bootstrap, onClose, onSuccess }: AuthModalProp
                 id="auth-ref-code"
                 type="text"
                 value={referralCode}
-                onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
+                onChange={(e) => setReferralCode(e.target.value.trim().toLowerCase())}
                 placeholder={m.authRefCodePlaceholder}
                 className="acct-input font-mono-num text-xs"
               />
@@ -412,10 +411,10 @@ export function AuthModal({ open, bootstrap, onClose, onSuccess }: AuthModalProp
                   id="auth-reset-code"
                   type="text"
                   required
-                  pattern="\d{6}"
-                  maxLength={6}
+                  pattern="[a-fA-F0-9]{32}"
+                  maxLength={32}
                   value={resetCode}
-                  onChange={(e) => setResetCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  onChange={(e) => setResetCode(e.target.value.trim())}
                   placeholder={rf.authCodeLabel}
                   className="acct-input font-mono-num flex-1"
                 />
@@ -475,7 +474,8 @@ export function AuthModal({ open, bootstrap, onClose, onSuccess }: AuthModalProp
               id="auth-password"
               type="password"
               required
-              minLength={mode === 'forgot' ? 8 : 6}
+              minLength={12}
+              maxLength={128}
               autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -492,7 +492,7 @@ export function AuthModal({ open, bootstrap, onClose, onSuccess }: AuthModalProp
             </div>
           </div>
 
-          {(mode === 'login' || mode === 'forgot') && totpRequired && (
+          {((mode === 'login' && totpRequired) || mode === 'forgot') && (
             <div
               className="p-3.5 rounded-xl border space-y-2"
               style={{ borderColor: 'var(--accent)', backgroundColor: 'var(--accent-soft)' }}
@@ -510,13 +510,12 @@ export function AuthModal({ open, bootstrap, onClose, onSuccess }: AuthModalProp
               <input
                 id="auth-totp-code"
                 type="text"
-                inputMode="numeric"
                 autoComplete="one-time-code"
-                required
-                pattern="\d{6}"
-                maxLength={6}
+                required={mode === 'login'}
+                pattern="(?:\d{6}|[a-fA-F0-9]{32})"
+                maxLength={32}
                 value={totpCode}
-                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                onChange={(e) => setTotpCode(e.target.value.trim())}
                 placeholder={pc.authTotpPlaceholder}
                 className="acct-input font-mono-num text-center tracking-widest"
               />

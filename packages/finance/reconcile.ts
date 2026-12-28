@@ -53,7 +53,7 @@ const allocationCheck = (tenant: string) => sql`
     HAVING sum(bps)>10000 OR max(depth)<>count(*) OR bool_or(beneficiary=buyer)
 `;
 
-async function checkFinance(db: PostgresJsDatabase, tenant: string) {
+export async function checkFinance(db: PostgresJsDatabase, tenant: string) {
   return db.execute(sql`
   WITH expected AS (
     SELECT 'commission:'||p.id||':'||c.beneficiary AS event, 'commission' AS debit,
@@ -128,7 +128,7 @@ async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     FROM order_reversals r JOIN purchases p ON p.tenant=r.tenant AND p.id=r.order_id
     WHERE r.tenant=${tenant} AND p.state='claimed' AND p.promo_cents>0
     UNION ALL
-    SELECT x.kind||':'||p.id,x.debit,x.credit,floor((p.price-p.cost)::numeric*c.bps/10000)::bigint
+    SELECT x.kind||':'||p.id,x.debit,x.credit,least(nullif(c.maximum_cents,0),floor((p.price-p.cost)::numeric*c.bps/10000))::bigint
     FROM credit_plans a JOIN credit_rates c USING(tenant,version)
     JOIN purchases p ON a.tenant=p.tenant AND a.order_id=p.id
     LEFT JOIN order_reversals r ON r.tenant=p.tenant AND r.order_id=p.id
@@ -189,7 +189,7 @@ async function checkFinance(db: PostgresJsDatabase, tenant: string) {
   UNION ALL
   SELECT 'promo_invalid:'||a.order_id FROM credit_plans a JOIN credit_rates c USING(tenant,version)
     JOIN purchases p ON a.tenant=p.tenant AND a.order_id=p.id
-    WHERE a.tenant=${tenant} AND (a.cents<>floor((p.price-p.cost)::numeric*c.bps/10000) OR p.promo_cents<>0
+    WHERE a.tenant=${tenant} AND (NOT c.enabled OR p.price<c.minimum_cents OR a.cents<>least(nullif(c.maximum_cents,0),floor((p.price-p.cost)::numeric*c.bps/10000)) OR p.promo_cents<>0
     OR EXISTS(SELECT 1 FROM commission_plan cp WHERE cp.tenant=p.tenant AND cp.purchase=p.id)
     OR NOT EXISTS(SELECT 1 FROM referrals f WHERE f.tenant=p.tenant AND f.buyer=p.buyer AND f.inviter=a.inviter AND f.bps=0))
   UNION ALL

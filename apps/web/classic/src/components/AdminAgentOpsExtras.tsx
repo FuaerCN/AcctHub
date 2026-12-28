@@ -1,7 +1,7 @@
 import { Banknote, CheckCircle2, Globe, Loader2, Save, Shield, XCircle } from 'lucide-react';
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import { fmt } from '../i18n';
+import { fmt, useI18n } from '../i18n';
 import { useAdminAgentsI18n } from '../i18n/namespaces/admin-agents';
 import {
   useReviewAdminWithdrawalMutation,
@@ -29,6 +29,65 @@ interface Props {
 
 export function AdminAgentOpsExtras({ saasConfig, withdrawals, section = 'all', showToast }: Props) {
   const aa = useAdminAgentsI18n();
+  const { locale } = useI18n();
+  const wd = {
+    'zh-CN': [
+      '审核通过',
+      '核准此提现申请，付款仍需单独确认。',
+      '待打款',
+      '实际打款流水号',
+      '提交网关打款',
+      '请刷新核对网关结果',
+      '人工打款',
+      '网关打款',
+      '待审核',
+    ],
+    'zh-TW': [
+      '審核通過',
+      '核准此提領申請，付款仍須另行確認。',
+      '待付款',
+      '實際付款流水號',
+      '提交閘道付款',
+      '請重新整理核對閘道結果',
+      '人工付款',
+      '閘道付款',
+      '待審核',
+    ],
+    en: [
+      'Approve',
+      'Approve this request. Payment requires a separate confirmation.',
+      'Approved',
+      'Payment reference',
+      'Send payout',
+      'Refresh to check the gateway result',
+      'Manual payout',
+      'Gateway payout',
+      'Pending review',
+    ],
+    ja: [
+      '承認',
+      '出金を承認します。送金は別途確認が必要です。',
+      '送金待ち',
+      '実際の送金番号',
+      '送金を実行',
+      '再読み込みして送金結果を確認してください',
+      '手動送金',
+      'ゲートウェイ送金',
+      '審査待ち',
+    ],
+    ko: [
+      '승인',
+      '출금을 승인합니다. 지급은 별도 확인이 필요합니다.',
+      '지급 대기',
+      '실제 지급 번호',
+      '지급 요청',
+      '새로 고침하여 지급 상태를 확인하세요',
+      '수동 지급',
+      '게이트웨이 지급',
+      '심사 대기',
+    ],
+  }[locale];
+  const [references, setReferences] = useState<Record<number, string>>({});
   const updateSaasMutation = useUpdateAdminSaasConfigMutation();
   const reviewWithdrawalMutation = useReviewAdminWithdrawalMutation();
   const [neutralDomain, setNeutralDomain] = useState(saasConfig?.neutral_base_domain || '');
@@ -87,46 +146,37 @@ export function AdminAgentOpsExtras({ saasConfig, withdrawals, section = 'all', 
     }
   };
 
-  const handleReviewWithdrawal = async (w: AgentWithdrawalRecord, action: 'paid' | 'rejected') => {
-    const targetName = w.agent_brand || w.owner_email || '';
-    const amountStr = Number(w.amount).toFixed(2);
-    const feeVal = Number(w.fee_amount || 0);
-    const netVal = Number(w.net_amount ?? w.amount - feeVal);
-    const ok = await openConfirm({
-      title: action === 'paid' ? aa.wdApproveConfirmTitle : aa.wdRejectConfirmTitle,
+  const handleReviewWithdrawal = async (
+    w: AgentWithdrawalRecord,
+    action: 'approved' | 'paid' | 'send' | 'rejected'
+  ) => {
+    const reference = references[w.id]?.trim();
+    if (processingWdId !== null || (action === 'paid' && !reference)) return;
+    const label = { approved: wd[0], paid: aa.wdApproveBtn, send: wd[4], rejected: aa.wdRejectBtn }[action];
+    const accept = await openConfirm({
+      title: label,
       description:
-        action === 'paid'
-          ? feeVal > 0
-            ? fmt(aa.wdNetApproveDesc, {
-                target: targetName,
-                channel: w.channel,
-                account: w.account_info,
-                amount: amountStr,
-                fee: feeVal.toFixed(2),
-                net: netVal.toFixed(2),
-              })
-            : fmt(aa.wdApproveConfirmDesc, {
-                target: targetName,
-                channel: w.channel,
-                account: w.account_info,
-                amount: amountStr,
-              })
-          : fmt(aa.wdRejectConfirmDesc, { amount: amountStr }),
-      confirmLabel: action === 'paid' ? aa.wdApproveConfirmBtn : aa.wdRejectConfirmBtn,
-      tone: action === 'paid' ? 'accent' : 'danger',
+        action === 'approved'
+          ? wd[1]
+          : action === 'rejected'
+            ? fmt(aa.wdRejectConfirmDesc, { amount: w.amount.toFixed(2) })
+            : label,
+      detail: [w.owner_email, w.account_info, `¥${w.amount.toFixed(2)}`, action === 'paid' ? reference : '']
+        .filter(Boolean)
+        .join(' · '),
+      confirmLabel: label,
+      tone: action === 'approved' ? 'accent' : 'danger',
     });
-    if (!ok) return;
-
+    if (!accept) return;
     setProcessingWdId(w.id);
     try {
       await reviewWithdrawalMutation.mutateAsync({
         withdrawalId: w.id,
-        payload: {
-          action,
-          admin_note: action === 'paid' ? aa.wdApproveNote : aa.wdRejectNote,
-        },
+        payload: { action, admin_note: action === 'paid' ? reference : undefined },
       });
-      showToast(action === 'paid' ? aa.wdApprovedToast : aa.wdRejectedToast);
+      showToast(
+        { approved: wd[2], paid: aa.wdApprovedToast, rejected: aa.wdRejectedToast, send: wd[5] }[action]
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : aa.wdProcessFailErr);
     } finally {
@@ -348,7 +398,8 @@ export function AdminAgentOpsExtras({ saasConfig, withdrawals, section = 'all', 
                           {w.agent_brand || fmt(aa.wdAgentFallback, { id: w.agent_id })}
                         </div>
                         <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                          @{w.agent_slug} · {w.owner_email}
+                          {w.agent_slug && `@${w.agent_slug} · `}
+                          {w.owner_email}
                         </div>
                       </td>
                       <td className="py-2.5 pr-4 font-mono-num">
@@ -366,11 +417,11 @@ export function AdminAgentOpsExtras({ saasConfig, withdrawals, section = 'all', 
                       <td className="py-2.5 pr-4">
                         <div className="font-mono-num">{w.account_info}</div>
                         <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                          {w.channel === 'alipay'
-                            ? aa.wdChannelAlipay
-                            : w.channel === 'wechat'
-                              ? aa.wdChannelWechat
-                              : aa.wdChannelUsdt}
+                          {w.channel === 'gateway'
+                            ? wd[7]
+                            : w.channel === 'manual' || w.status === 'approved'
+                              ? wd[6]
+                              : '—'}
                           {w.account_name ? ` · ${w.account_name}` : ''}
                         </div>
                       </td>
@@ -396,21 +447,51 @@ export function AdminAgentOpsExtras({ saasConfig, withdrawals, section = 'all', 
                             ? aa.wdStatusPaid
                             : w.status === 'rejected'
                               ? aa.wdStatusRejected
-                              : aa.wdStatusPending}
+                              : w.status === 'approved'
+                                ? wd[2]
+                                : wd[8]}
                         </span>
                       </td>
                       <td className="py-2.5 text-right whitespace-nowrap">
-                        {w.status === 'pending' ? (
+                        {['approved', 'pending'].includes(w.status) && w.admin_note !== 'unknown' ? (
                           <div className="inline-flex items-center gap-1.5">
+                            {w.status === 'approved' && w.channel !== 'gateway' && (
+                              <input
+                                className="acct-input text-xs max-w-40"
+                                placeholder={wd[3]}
+                                aria-label={wd[3]}
+                                maxLength={120}
+                                value={references[w.id] ?? ''}
+                                onChange={(e) => setReferences({ ...references, [w.id]: e.target.value })}
+                              />
+                            )}
                             <button
                               type="button"
-                              disabled={processingWdId === w.id}
-                              onClick={() => void handleReviewWithdrawal(w, 'paid')}
+                              disabled={
+                                processingWdId !== null ||
+                                (w.status === 'approved' &&
+                                  w.channel !== 'gateway' &&
+                                  !references[w.id]?.trim())
+                              }
+                              onClick={() =>
+                                void handleReviewWithdrawal(
+                                  w,
+                                  w.status === 'pending'
+                                    ? 'approved'
+                                    : w.channel === 'gateway'
+                                      ? 'send'
+                                      : 'paid'
+                                )
+                              }
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium cursor-pointer"
                               style={{ backgroundColor: 'var(--success-soft)', color: 'var(--success)' }}
                             >
                               <CheckCircle2 className="w-3 h-3" />
-                              {aa.wdApproveBtn}
+                              {w.status === 'pending'
+                                ? wd[0]
+                                : w.channel === 'gateway'
+                                  ? wd[4]
+                                  : aa.wdApproveBtn}
                             </button>
                             <button
                               type="button"
@@ -425,7 +506,7 @@ export function AdminAgentOpsExtras({ saasConfig, withdrawals, section = 'all', 
                           </div>
                         ) : (
                           <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                            {w.processed_at || aa.wdSettledFallback}
+                            {w.admin_note === 'unknown' ? wd[5] : w.processed_at || aa.wdSettledFallback}
                           </span>
                         )}
                       </td>

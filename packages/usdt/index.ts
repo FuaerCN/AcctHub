@@ -72,7 +72,7 @@ const cols = sql`id,network,address,contract,required,units::text,rate::text,cen
  (SELECT r.state FROM usdt_returns r WHERE r.topup=usdt_topups.id) AS "refund",
  (SELECT r.hash FROM usdt_returns r WHERE r.topup=usdt_topups.id) AS "refundHash"`;
 export async function history(db: Db, { tenant, buyer, role }: Actor) {
-  return db.execute(sql`SELECT ${cols},buyer=${buyer} AS own,
+  return db.execute(sql`SELECT ${cols},buyer=${buyer} AS own,case when buyer=${buyer} then request_id end AS "requestId",
     (SELECT a.email FROM accounts a WHERE a.tenant=usdt_topups.tenant AND a.buyer=usdt_topups.buyer) AS email
     FROM usdt_topups WHERE tenant=${tenant} AND
   (buyer=${buyer} OR (${role === 'admin'} AND (state='review' OR (state='paid' AND automatic)))) ORDER BY (state='review') DESC,created_at DESC LIMIT 100`);

@@ -49,7 +49,8 @@ try {
       stdio: 'inherit',
       env: { ...env, DATABASE_URL: env.ACCT_TEST_URL },
     });
-  if (!process.argv.includes('--browser-only'))
+  const classic = process.argv.includes('--classic-install');
+  if (!classic && !process.argv.includes('--browser-only'))
     execFileSync(
       process.execPath,
       ['node_modules/vitest/vitest.mjs', 'run', '--config', 'vitest.pg.config.ts'],
@@ -60,7 +61,10 @@ try {
     );
   env.ACCT_TEST_URL = `postgres://accthub_runtime:${env.STORE_RUNTIME_PASSWORD}@127.0.0.1:${port}/postgres`;
   if (!process.argv.includes('--db-only'))
-    execFileSync(process.execPath, ['scripts/store-browser.ts'], { stdio: 'inherit', env });
+    execFileSync(process.execPath, [classic ? 'scripts/classic-install.ts' : 'scripts/store-browser.ts'], {
+      stdio: 'inherit',
+      env,
+    });
 } finally {
   close();
 }

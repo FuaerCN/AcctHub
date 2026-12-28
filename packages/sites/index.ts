@@ -7,7 +7,7 @@ type Db = PostgresJsDatabase;
 type Actor = { tenant: string; buyer: string };
 export const slugSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/);
 
-function hosts() {
+export function hosts() {
   try {
     return z
       .record(
@@ -27,9 +27,16 @@ export function mappedSlug(url: string) {
   return Object.hasOwn(entries, name) ? entries[name] : null;
 }
 
+// 仅从部署端白名单推导目标，不接受浏览器传入目标地址。
+export function agentOrigin(slug: string) {
+  const entries = hosts();
+  const host = Object.keys(entries).find((name) => entries[name] === slug);
+  return host ? `https://${host}` : null;
+}
+
 export async function storefront(db: Db, slug: string) {
   const [row] = await db.execute(sql`
- SELECT slug,brand,announcement,theme,seo_title AS "seoTitle",seo_description AS "seoDescription",paused,
+ SELECT (select sections from shop_navigation where tenant=t.tenant) as sections,slug,brand,announcement,theme,seo_title AS "seoTitle",seo_description AS "seoDescription",paused,
  COALESCE((SELECT jsonb_agg(jsonb_build_object('sku',sku,'kind',kind,'title',title,'price',price::text,
  'available',available,'category',category,'tags',tags,'description',description,'translations',o.translations,
  'family',family,'variant',variant,'priority',priority,'featured',featured,'serviceDays',service_days) ORDER BY featured DESC,priority,title,sku)
@@ -53,7 +60,15 @@ export async function settings(db: Db, tenant: string) {
     await db.execute(sql`SELECT sku,version,title,description,category,tags,member_bps as "memberBps",family,variant,priority,featured,published FROM offers
  WHERE tenant=${tenant} ORDER BY featured DESC,priority,title,sku`);
   const entries = hosts();
-  return { ...row, domains: Object.keys(entries).filter((host) => entries[host] === row.slug), offers };
+  const [navigation] = await db.execute(
+    sql`select revision,sections from shop_navigation where tenant=${tenant}`
+  );
+  return {
+    ...row,
+    navigation: navigation ?? { revision: 0, sections: [] },
+    domains: Object.keys(entries).filter((host) => entries[host] === row.slug),
+    offers,
+  };
 }
 const version = z.int().positive().max(2147483646);
 export const changes = z.discriminatedUnion('type', [

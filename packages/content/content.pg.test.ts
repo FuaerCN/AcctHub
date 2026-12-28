@@ -62,6 +62,16 @@ it('店铺公告和帮助只展示末版公开稿，冲突编辑只能提交一�
   expect((await call(path, f.member, item)).status).toBe(403);
   expect((await call(path, f.admin, item)).status).toBe(200);
   expect(await read()).toEqual([{ ...item, version: 1 }]);
+  const internal = {
+    ...item,
+    id: randomUUID(),
+    presentation: { audience: 'direct_downlines', level: 'highlight', pinned: true },
+  };
+  expect((await call(path, f.admin, internal)).status).toBe(200);
+  expect(await read()).toEqual([{ ...item, version: 1 }]);
+  expect(await (await call(path, f.admin)).json()).toContainEqual(
+    expect.objectContaining({ id: internal.id, presentation: expect.objectContaining(internal.presentation) })
+  );
   expect((await call('/shops/other/articles')).status).toBe(404);
   const edit = () => call(path, f.admin, { ...item, version: 1, published: false });
   expect((await Promise.all([edit(), edit()])).map((r) => r.status).sort()).toEqual([200, 409]);
@@ -103,4 +113,73 @@ it('同一缺货登记可取消，补货并发轮询仅投递一封加密排队�
     inbox.filter((v) => v.includes(f.slug) && v.includes('在售商品') && v.includes('back in stock'))
   ).toHaveLength(1);
   expect(await (await call(path, f.member)).json()).toEqual({ enabled: true, items: [] });
+});
+
+it('栏目版本与实物库存联动，退库与归档保留记录', async () => {
+  const f = await fixture();
+  const tree = {
+    revision: 0,
+    sections: [
+      {
+        id: 1,
+        name: '数字商品',
+        name_en: 'Store',
+        slug: 'store',
+        sort_order: 1,
+        categories: [
+          {
+            id: 1,
+            name: '卡密',
+            name_en: 'Cards',
+            slug: 'cards',
+            source: '',
+            icon: '',
+            badge_text: '',
+            schema_type: '',
+            sort_order: 1,
+          },
+        ],
+      },
+    ],
+  };
+  const nav = '/manage/navigation',
+    catalog = '/manage/products';
+  const data = {
+    title: '订阅卡',
+    kind: 'card',
+    price: '900',
+    cost: '300',
+    available: 0,
+    category: '',
+    tags: ['订阅'],
+    warranty: 7,
+    description: '月卡',
+    featured: true,
+    instant: false,
+    published: true,
+    navigation: 1,
+  };
+  expect((await call(catalog, f.admin, { ...data, navigation: 0, published: false })).status).toBe(200);
+  expect((await call(nav, f.member, tree)).status).toBe(403);
+  expect((await call(nav, f.admin, tree)).status).toBe(200);
+  expect((await call(nav, f.admin, tree)).status).toBe(409);
+  expect((await call(nav, f.admin, { revision: 1, sections: [] })).status).toBe(409);
+  const response = await call(catalog, f.admin, data);
+  expect(response.status).toBe(200);
+  const { sku } = (await response.json()) as { sku: string };
+  const path = `/manage/products/${sku}`;
+  expect((await call(`/offers/${sku}/cards`, f.admin, { codes: [randomUUID()] })).status).toBe(200);
+  expect((await call(catalog, f.admin, { ...data, sku, version: 1 })).status).toBe(409);
+  expect((await call(`${path}/archive`, f.admin, { version: 2 })).status).toBe(409);
+  const [card] = (await (await call(`${path}/cards`, f.admin)).json()) as { id: string }[];
+  expect(card).not.toHaveProperty('sealed');
+  const remove = () =>
+    app.request(`https://demo.invalid/api${path}/cards/${card.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${f.admin}` },
+    });
+  expect((await remove()).status).toBe(200);
+  expect((await remove()).status).toBe(409);
+  expect((await call(`${path}/archive`, f.admin, { version: 3 })).status).toBe(200);
+  expect(await (await call(`${path}/cards`, f.admin)).json()).toEqual([]);
 });

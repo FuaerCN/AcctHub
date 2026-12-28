@@ -59,7 +59,8 @@ async function exchange(tx: Db, tenant: string, id: string, sku: string, revisio
 export async function submit(
   db: Db,
   { tenant, buyer, role, duty }: Principal,
-  { orderId: id, revision, action, body, category, decision, creditCents }: Action
+  { orderId: id, revision, action, body, category, decision, creditCents }: Action,
+  subject?: string
 ) {
   return db.transaction(async (tx) => {
     const [order] = await tx.execute<{ buyer: string; sku: string; kind: string; paid: string }>(sql`
@@ -92,6 +93,14 @@ export async function submit(
       (!creditCents || !/^[1-9]\d{0,14}$/.test(creditCents) || BigInt(creditCents) >= BigInt(order.paid))
     )
       throw new SupportError('CONFLICT');
+    let ticketId: number | undefined;
+    if (!prev) {
+      const [ticket] = await tx.execute<{ id: number }>(sql`
+      INSERT INTO support_tickets(tenant,buyer,order_id,subject,topic)
+      SELECT tenant,buyer,id,coalesce(${subject ?? null},left(nullif(btrim(title),''),200),id::text),'after_sale'
+      FROM purchases WHERE tenant=${tenant} AND id=${id} RETURNING id`);
+      ticketId = ticket.id;
+    }
     const cards = action === 'replace' ? await exchange(tx, tenant, id, order.sku, revision + 1) : null;
     await tx.execute(sql`
     INSERT INTO support_events(tenant,order_id,revision,actor,staff,action,body,opened_at,old_card,new_card,replacement_cost,category)
@@ -114,5 +123,6 @@ export async function submit(
         BigInt(creditCents)
       );
     }
+    return ticketId;
   });
 }

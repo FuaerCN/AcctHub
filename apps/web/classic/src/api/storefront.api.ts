@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { findOffer } from '../../../find';
 import { api } from '../../../shop';
+import type { HelpArticle } from '../types/storefront';
+import { content } from './articles';
 import { getAuthToken } from './http';
-import { articles, loadDirectory, yuan } from './platform';
+import { loadDirectory, skuFor, yuan } from './platform';
 /**
  * 前台商城（Storefront）领域 API 客户端
  */
@@ -12,11 +14,31 @@ import type {
   StorefrontCheckoutPreviewDto,
   StorefrontCheckoutPreviewInput,
 } from '../../shared/contracts/storefront.contract';
+import { getStoredLocale } from '../i18n';
 import type { Product } from '../types';
-import { apiRequest } from './http';
+import { session } from './orders.api';
+
+async function quote(id: number | undefined, code: string, signal?: AbortSignal) {
+  const { price, pricing } = await api(
+    z.object({ price: z.string(), pricing: z.object({ discount: z.string() }) }),
+    session(),
+    '/quote',
+    { method: 'POST', body: JSON.stringify({ sku: skuFor(id), coupon: code }), signal }
+  );
+  return {
+    total: yuan(price),
+    discount: yuan(pricing.discount),
+    subtotal: yuan(String(BigInt(price) + BigInt(pricing.discount))),
+  };
+}
 
 export const storefrontApi = {
-  bootstrap: async (_bypassCache = false) => (await loadDirectory()).bootstrap,
+  bootstrap: async (_bypassCache = false) => {
+    const { bootstrap } = await loadDirectory();
+    if (!__ACCTHUB_SANDBOX__ || getAuthToken())
+      bootstrap.announcements.unshift(...(await content()).announcements);
+    return bootstrap;
+  },
   listProducts: async ({ category, q, tag }: { category?: string; q?: string; tag?: string }) => {
     const { items } = await loadDirectory();
     return {
@@ -93,9 +115,11 @@ export const storefrontApi = {
     const matches = findOffer(prompt);
     return { prompt, reasoning: '', items: items.filter((_, index) => matches(offers[index])) };
   },
-  getHelp: articles,
+  getHelp: async (): Promise<{ articles: HelpArticle[] }> => ({
+    articles: __ACCTHUB_SANDBOX__ && !getAuthToken() ? [] : (await content()).help_articles,
+  }),
 
-  validateCoupon: (
+  validateCoupon: async (
     code: string,
     subtotal: number,
     context?: {
@@ -108,33 +132,56 @@ export const storefrontApi = {
       group_buy_code?: string;
       access_code?: string;
     }
-  ) =>
-    apiRequest<{
-      ok: boolean;
-      coupon: {
-        code: string;
-        name: string;
-        discount_type: string;
-        discount_value: number;
-        min_order_amount: number;
-      };
-      discount_amount: number;
-      final_amount: number;
-    }>('/api/storefront/coupons/validate', {
+  ) => {
+    if (
+      context?.spec_id ||
+      context?.selected_card_id ||
+      context?.use_promo_balance ||
+      (context?.quantity ?? 1) !== 1 ||
+      (context?.group_buy_mode && context.group_buy_mode !== 'regular')
+    )
+      throw new Error('INVALID');
+    const result = await quote(context?.product_id, code);
+    if (result.subtotal !== subtotal) throw new Error('PRICE_CHANGED');
+    return {
+      ok: true,
+      coupon: { name: code, code },
+      discount_amount: result.discount,
+      final_amount: result.total,
+    };
+  },
+  checkoutPreview: async (
+    payload: StorefrontCheckoutPreviewInput,
+    signal?: AbortSignal
+  ): Promise<StorefrontCheckoutPreviewDto> => {
+    if (
+      !payload.coupon_code ||
+      payload.quantity !== 1 ||
+      payload.use_promo_balance ||
+      payload.spec_id ||
+      payload.selected_card_id ||
+      (payload.group_buy_mode && payload.group_buy_mode !== 'regular')
+    )
+      throw new Error('INVALID');
+    const { total, discount, subtotal } = await quote(payload.product_id, payload.coupon_code, signal);
+    return {
+      unit_price: subtotal,
+      subtotal,
+      coupon_discount: discount,
+      coupon_valid: true,
+      promo_used_amount: 0,
+      total_amount: total,
+    };
+  },
+  subscribeRestock: async (payload: { product_id: number; spec_id?: string; email: string }) => {
+    const token = session();
+    const me = await api(z.object({ email: z.string() }), token, '/auth/me');
+    if (payload.spec_id || me.email.toLowerCase() !== payload.email.trim().toLowerCase())
+      throw new Error('INVALID');
+    const data = await api(z.object({ ok: z.literal(true) }), token, '/restock-alerts', {
       method: 'POST',
-      body: JSON.stringify({ code, subtotal, ...context }),
-    }),
-
-  checkoutPreview: (payload: StorefrontCheckoutPreviewInput, signal?: AbortSignal) =>
-    apiRequest<StorefrontCheckoutPreviewDto>('/api/storefront/checkout/preview', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-      signal,
-    }),
-
-  subscribeRestock: (payload: { product_id: number; spec_id?: string; email: string }) =>
-    apiRequest<{ ok: boolean; message: string }>('/api/storefront/restock-subscribe', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+      body: JSON.stringify({ sku: skuFor(payload.product_id), subscribe: true, lang: getStoredLocale() }),
+    });
+    return { ...data, message: '' };
+  },
 };

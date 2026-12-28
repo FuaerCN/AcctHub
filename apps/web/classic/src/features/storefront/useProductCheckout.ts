@@ -450,7 +450,7 @@ export function useProductCheckout({
       const res = await createOrderMutation.mutateAsync({
         product_id: product.id,
         sku: product.slug,
-        expectedCents: String(Math.round((groupId ? (product.group_buy?.price ?? 0) : product.price) * 100)),
+        expectedCents: String(Math.round(pricing.totalAmount * 100)),
         saleId: groupId,
         spec_id: activeSpec?.id,
         quantity,

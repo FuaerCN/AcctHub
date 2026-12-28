@@ -33,11 +33,13 @@ export function AgentSubdomainBox({
       window.location.hostname === '127.0.0.1' ||
       window.location.hostname.endsWith('.localhost'));
   const portSuffix = typeof window !== 'undefined' && window.location.port ? `:${window.location.port}` : '';
-  const freeUrlPreview = neutralBaseDomain
-    ? `https://${agentSlug}.${neutralBaseDomain}`
-    : isLocalHost
-      ? `http://${agentSlug}.localhost${portSuffix}`
-      : `https://${agentSlug}`;
+  const freeUrlPreview = !__ACCTHUB_SANDBOX__
+    ? `${window.location.origin}/?shop=${agentSlug}`
+    : neutralBaseDomain
+      ? `https://${agentSlug}.${neutralBaseDomain}`
+      : isLocalHost
+        ? `http://${agentSlug}.localhost${portSuffix}`
+        : `https://${agentSlug}`;
 
   const copyFreeUrl = async () => {
     try {
@@ -89,7 +91,13 @@ export function AgentSubdomainBox({
           className="px-2.5 py-2 text-[11px] font-mono-num shrink-0 select-none"
           style={{ color: 'var(--ink-muted)', backgroundColor: 'var(--bg-subtle)' }}
         >
-          {neutralBaseDomain ? 'https://' : isLocalHost ? 'http://' : 'https://'}
+          {!__ACCTHUB_SANDBOX__
+            ? `${window.location.origin}/?shop=`
+            : neutralBaseDomain
+              ? 'https://'
+              : isLocalHost
+                ? 'http://'
+                : 'https://'}
         </span>
         <span
           className="flex-1 min-w-0 px-2.5 py-2 text-xs font-mono-num font-medium truncate border-x"
@@ -105,7 +113,11 @@ export function AgentSubdomainBox({
           className="px-2.5 py-2 text-[11px] font-mono-num shrink-0 select-none"
           style={{ color: 'var(--ink-muted)', backgroundColor: 'var(--bg-subtle)' }}
         >
-          {neutralBaseDomain ? `.${neutralBaseDomain}` : `.localhost${portSuffix}`}
+          {!__ACCTHUB_SANDBOX__
+            ? ''
+            : neutralBaseDomain
+              ? `.${neutralBaseDomain}`
+              : `.localhost${portSuffix}`}
         </span>
       </div>
 

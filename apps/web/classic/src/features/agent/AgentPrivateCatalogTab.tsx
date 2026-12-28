@@ -395,11 +395,13 @@ export function AgentPrivateCatalogTab({
               />
               <span>{rf.cardDedupeLabel}</span>
             </label>
-            <label className="inline-flex items-center gap-1.5 cursor-pointer">
-              <input type="checkbox" checked={cardsLoop} onChange={(e) => setCardsLoop(e.target.checked)} />
-              <Repeat className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} aria-hidden="true" />
-              <span>{rf.cardLoopLabel}</span>
-            </label>
+            {__ACCTHUB_SANDBOX__ && (
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" checked={cardsLoop} onChange={(e) => setCardsLoop(e.target.checked)} />
+                <Repeat className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} aria-hidden="true" />
+                <span>{rf.cardLoopLabel}</span>
+              </label>
+            )}
           </div>
           <textarea
             rows={4}

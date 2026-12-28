@@ -58,6 +58,27 @@ export async function verify(origin, revision) {
   assert.equal((await call(cashier, null, member)).code, null);
   assert.equal((await call('/api/store', null, member)).balance, '12710');
   const admin = await login('admin');
+  await call('/api/manage/sales', null, member, 403);
+  const filter = `/api/manage/sales?q=${next.id}&provider=balance&state=claimed`;
+  const sales = await call(filter, null, admin);
+  assert.equal(sales.total, 1);
+  assert.equal(sales.items[0].id, next.id);
+  assert.equal(sales.items[0].price, '1290');
+  assert.match(sales.items[0].customer, /\*\*\*@/);
+  assert.equal((await call(filter, null, await login('admin', randomBytes(32).toString('hex')))).total, 0);
+  const ticket = await call(
+    '/api/support/tickets',
+    { topic: 'other', subject: '商品咨询', body: '详情'.repeat(750) },
+    member
+  );
+  const thread = `/api/support/tickets/${ticket.id}`;
+  await call(thread, { revision: 1, action: 'message', body: '已回复' }, admin);
+  await call(thread, { revision: 1, action: 'close' }, member, 409);
+  await call(thread, { revision: 2, action: 'close' }, member);
+  const agents = await call('/api/manage/distribution', null, admin);
+  assert.equal(agents.length, 1);
+  assert.equal(agents[0].revenue, '0');
+  await call('/api/manage/distribution', null, member, 403);
   const info = await call('/api/auth/me', null, admin);
   assert.equal(info.slug, slug);
   assert.equal(info.role, 'admin');

@@ -174,7 +174,7 @@ export const UpstreamSourcesTab = memo(function UpstreamSourcesTab({
                     style={{ color: 'var(--ink-muted)' }}
                   >
                     {adapterShort} ({src.auth_mode || 'header_bearer'}) ·{' '}
-                    {src.base_url || 'sandbox://builtin'}
+                    {src.base_url || (__ACCTHUB_SANDBOX__ ? 'sandbox://builtin' : '—')}
                   </div>
                 </div>
 
@@ -188,35 +188,37 @@ export const UpstreamSourcesTab = memo(function UpstreamSourcesTab({
                     <Pencil className="w-3.5 h-3.5" />
                     {au.editSourceBtn}
                   </button>
-                  <button
-                    type="button"
-                    disabled={deletingId === src.id}
-                    onClick={async () => {
-                      if (deletingId !== null) return;
-                      const ok = await openConfirm({
-                        title: au.deleteConfirmTitle,
-                        description: fmt(au.deleteConfirmDesc, { name: src.name }),
-                        confirmLabel: au.deleteConfirmBtn,
-                        tone: 'danger',
-                      });
-                      if (!ok) return;
-                      setDeletingId(src.id);
-                      try {
-                        await deleteSourceMutation.mutateAsync(src.id);
-                        showToast(fmt(au.deleteSuccessToast, { name: src.name }));
-                      } catch (err) {
-                        showToast(err instanceof Error ? err.message : au.opFailedFallback);
-                      } finally {
-                        setDeletingId(null);
-                      }
-                    }}
-                    className="p-1.5 rounded-lg cursor-pointer disabled:opacity-50"
-                    style={{ color: 'var(--danger)' }}
-                    title={au.deleteSourceTooltip}
-                    aria-label={au.deleteSourceTooltip}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  {__ACCTHUB_SANDBOX__ && (
+                    <button
+                      type="button"
+                      disabled={deletingId === src.id}
+                      onClick={async () => {
+                        if (deletingId !== null) return;
+                        const ok = await openConfirm({
+                          title: au.deleteConfirmTitle,
+                          description: fmt(au.deleteConfirmDesc, { name: src.name }),
+                          confirmLabel: au.deleteConfirmBtn,
+                          tone: 'danger',
+                        });
+                        if (!ok) return;
+                        setDeletingId(src.id);
+                        try {
+                          await deleteSourceMutation.mutateAsync(src.id);
+                          showToast(fmt(au.deleteSuccessToast, { name: src.name }));
+                        } catch (err) {
+                          showToast(err instanceof Error ? err.message : au.opFailedFallback);
+                        } finally {
+                          setDeletingId(null);
+                        }
+                      }}
+                      className="p-1.5 rounded-lg cursor-pointer disabled:opacity-50"
+                      style={{ color: 'var(--danger)' }}
+                      title={au.deleteSourceTooltip}
+                      aria-label={au.deleteSourceTooltip}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -306,30 +308,32 @@ export const UpstreamSourcesTab = memo(function UpstreamSourcesTab({
                       {fmt(au.sandboxModeTag, { mode: src.sandbox_mode })}
                     </span>
                   )}
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(webhookUrl);
-                      setCopiedWebhookId(src.id);
-                      showToast(au.webhookCopiedToast);
-                      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-                      copyTimerRef.current = window.setTimeout(() => setCopiedWebhookId(null), 1500);
-                    } catch (err) {
-                      showToast(err instanceof Error ? err.message : au.opFailedFallback);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md cursor-pointer"
-                  style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--ink-secondary)' }}
-                  title={webhookUrl}
-                >
-                  {copiedWebhookId === src.id ? (
-                    <Check className="w-3 h-3" style={{ color: 'var(--success)' }} />
-                  ) : (
-                    <Copy className="w-3 h-3" />
-                  )}
-                  {au.copyWebhookBtn}
-                </button>
+                {__ACCTHUB_SANDBOX__ && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(webhookUrl);
+                        setCopiedWebhookId(src.id);
+                        showToast(au.webhookCopiedToast);
+                        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+                        copyTimerRef.current = window.setTimeout(() => setCopiedWebhookId(null), 1500);
+                      } catch (err) {
+                        showToast(err instanceof Error ? err.message : au.opFailedFallback);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md cursor-pointer"
+                    style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--ink-secondary)' }}
+                    title={webhookUrl}
+                  >
+                    {copiedWebhookId === src.id ? (
+                      <Check className="w-3 h-3" style={{ color: 'var(--success)' }} />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )}
+                    {au.copyWebhookBtn}
+                  </button>
+                )}
               </div>
 
               <div

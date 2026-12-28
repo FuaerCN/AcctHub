@@ -8,13 +8,26 @@ import { authorize, disable, lockSession, setup } from './security.ts';
 
 type Db = PostgresJsDatabase;
 type Subject = { tenant: string; buyer: string };
-type Principal = Subject & { email: string; role: 'admin' | 'agent' | 'member'; slug: string };
+type Principal = Subject & {
+  displayName?: string | null;
+  email: string;
+  role: 'admin' | 'agent' | 'member';
+  slug: string;
+};
 export type SignedIn = Principal & {
   duty?: import('../contracts/staff.ts').Duty | null;
   session_id: string;
   guest?: boolean;
 };
 export const passwordSchema = z.string().min(12).max(128);
+export const displayNameSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(32)
+  .refine((value) =>
+    Array.from(value).every((c) => (c.codePointAt(0) ?? 0) >= 32 && c.codePointAt(0) !== 127)
+  );
 export const credentials = z.strictObject({
   slug: z
     .string()
@@ -58,6 +71,57 @@ export async function createTenant(db: Db, slug: string, email: string, password
   });
 }
 
+export async function updateDisplayName(db: Db, actor: Subject, name: string) {
+  const rows = await db.execute(
+    sql`UPDATE accounts SET display_name=${displayNameSchema.parse(name)} WHERE tenant=${actor.tenant} AND buyer=${actor.buyer} AND NOT suspended RETURNING buyer`
+  );
+  return rows.length === 1;
+}
+
+export const setupInput = z.strictObject({
+  setup_secret: z.string().min(32).max(128),
+  admin_email: credentials.shape.email,
+  admin_password: passwordSchema,
+  admin_display_name: displayNameSchema,
+  brand_name: z.string().trim().min(2).max(48),
+  brand_tagline: z.string().trim().max(120),
+});
+function setupKey() {
+  const key = process.env.STORE_SETUP_SECRET;
+  return key && key.length >= 32 && key.length <= 128 && key.trim() === key ? key : undefined;
+}
+export async function setupStatus(db: Db) {
+  const [state] = await db.execute<{ initialized: boolean }>(
+    sql`SELECT EXISTS(SELECT 1 FROM tenants) AS initialized`
+  );
+  return {
+    initialized: state.initialized,
+    requires_setup: !state.initialized,
+    is_production: true,
+    has_admin_secret: !state.initialized && !!setupKey(),
+  };
+}
+
+export async function initializeStore(db: Db, input: z.infer<typeof setupInput>) {
+  const key = setupKey();
+  if (!key || !timingSafeEqual(Buffer.from(digest(key)), Buffer.from(digest(input.setup_secret))))
+    return null;
+  if ((await setupStatus(db)).initialized) return null;
+  const encoded = await hash(input.admin_password);
+  return db.transaction(async (tx) => {
+    // 排斥并发安装和命令行创建店铺。持锁后重新检查，店铺、管理员与会话同事务提交。
+    await tx.execute(sql`LOCK TABLE tenants IN SHARE ROW EXCLUSIVE MODE`);
+    if ((await setupStatus(tx)).initialized) return null;
+    const [shop] = await tx.execute<{ tenant: string }>(
+      sql`INSERT INTO tenants(slug,brand,seo_description) VALUES('main',${input.brand_name},${input.brand_tagline}) RETURNING tenant`
+    );
+    const [admin] =
+      await tx.execute<Subject>(sql`INSERT INTO accounts(tenant,email,password_hash,role,display_name)
+    VALUES (${shop.tenant},${input.admin_email},${encoded},'admin',${input.admin_display_name}) RETURNING tenant,buyer`);
+    return { ok: true, initialized: true, token: await issueSession(tx, admin.tenant, admin.buyer) };
+  });
+}
+
 export async function issueSession(db: Db, tenant: string, buyer: string) {
   const token = random();
   await db.execute(sql`INSERT INTO sessions(digest,tenant,buyer,expires_at)
@@ -67,7 +131,7 @@ export async function issueSession(db: Db, tenant: string, buyer: string) {
 
 export async function session(db: Db, token: string): Promise<SignedIn | undefined> {
   const [actor] = await db.execute<SignedIn>(sql`
- SELECT (select duty from staff_assignments s where s.tenant=accounts.tenant and s.buyer=accounts.buyer and s.accepted_at is not null and s.revoked_at is null) as duty,tenant,buyer,role,email,slug,password_hash='guest' as guest,sessions.id AS session_id FROM sessions JOIN accounts USING(tenant,buyer)
+ SELECT (select duty from staff_assignments s where s.tenant=accounts.tenant and s.buyer=accounts.buyer and s.accepted_at is not null and s.revoked_at is null) as duty,tenant,buyer,role,email,display_name AS "displayName",slug,password_hash='guest' as guest,sessions.id AS session_id FROM sessions JOIN accounts USING(tenant,buyer)
  JOIN tenants USING(tenant) WHERE not suspended AND digest=${digest(token)} AND expires_at>clock_timestamp()`);
   return actor;
 }
@@ -100,7 +164,7 @@ export async function allowance(db: Db, key: string, limit = 10) {
 
 export async function authenticate(
   db: Db,
-  input: z.infer<typeof credentials> & { code?: string; invite?: string },
+  input: z.infer<typeof credentials> & { code?: string; invite?: string; displayName?: string },
   register: boolean
 ) {
   const { slug, email, password } = input;
@@ -108,8 +172,8 @@ export async function authenticate(
     const encoded = await hash(password);
     return db.transaction(async (tx) => {
       const [created] = await tx.execute<Omit<Principal, 'slug'>>(sql`
-   INSERT INTO accounts(tenant,email,password_hash)
-   SELECT tenant,${email},${encoded} FROM tenants WHERE slug=${slug}
+   INSERT INTO accounts(tenant,email,password_hash,display_name)
+   SELECT tenant,${email},${encoded},${input.displayName ?? null} FROM tenants WHERE slug=${slug}
    ON CONFLICT (tenant,email) DO NOTHING RETURNING tenant,buyer,role,email`);
       if (!created) return null;
       if (input.invite) await bindReferral(tx, created, input.invite);

@@ -6,6 +6,7 @@ import type React from 'react';
 import { useEffect, useRef } from 'react';
 import { useCommonModalsI18n } from '../i18n/namespaces/common-modals';
 import type { BootstrapPayload } from '../types';
+import { rememberInvitation } from './invitation';
 
 export interface WelcomePopupState {
   open: boolean;
@@ -25,11 +26,7 @@ export function useStorefrontEffects(
   // 捕获 ?ref= 邀请码并持久化至 localStorage，便于新会员注册永久归因
   useEffect(() => {
     try {
-      const sp = new URLSearchParams(window.location.search);
-      const refCode = (sp.get('ref') || '').trim();
-      if (refCode && /^[A-Za-z0-9_-]{3,32}$/.test(refCode)) {
-        localStorage.setItem('accthub_ref_code', refCode.toUpperCase());
-      }
+      rememberInvitation();
     } catch {
       // 忽略私密模式下的 localStorage 写入异常
     }

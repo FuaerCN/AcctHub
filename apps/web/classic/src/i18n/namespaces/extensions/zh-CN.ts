@@ -23,6 +23,11 @@ export const extensionsZhCN = {
   editorCardSelectFeeLabel: '默认选号加价（元，0 为免费自选）',
 
   // 管理员 2FA 登录二次保护
+  factorPassword: '当前密码',
+  factorRecovery: '请妥善保存以下一次性恢复码。关闭后无法再次查看。',
+  factorSaved: '我已保存',
+  factorUnavailable: '当前服务未开启两步验证。',
+  factorError: '验证失败，请检查密码与验证码后重试。',
   admin2FaSubTab: '管理员 2FA',
   admin2FaTitle: '管理员登录 2FA 两步验证保护（TOTP）',
   admin2FaDesc:
@@ -37,9 +42,9 @@ export const extensionsZhCN = {
   admin2FaDisableBtn: '验证并关闭 2FA',
   admin2FaEnabledToast: '管理员 2FA 两步验证已开启，下次登录将自动生效',
   admin2FaDisabledToast: '管理员 2FA 两步验证已关闭',
-  authTotpPromptTitle: '管理员两步验证（2FA）',
-  authTotpPromptDesc: '请输入您验证器 App 中的 6 位动态验证码完成安全登录。',
-  authTotpPlaceholder: '6 位数字验证码',
+  authTotpPromptTitle: '两步验证',
+  authTotpPromptDesc: '已启用时请提供 6 位动态验证码或 32 位恢复码。',
+  authTotpPlaceholder: '动态验证码或恢复码',
 
   // 业务出站 Webhook 扩展钩子
   webhooksSubTab: '出站 Webhook',

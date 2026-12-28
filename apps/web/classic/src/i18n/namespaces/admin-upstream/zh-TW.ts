@@ -58,7 +58,7 @@ export const adminUpstreamZhTW: AdminUpstreamDict = {
   previewColStock: '庫存',
   previewColStatus: '狀態',
 
-  pullConfirmTitle: '確認向上游批次預拉卡密入本地庫',
+  pullConfirmTitle: '確認採購入庫',
   pullConfirmDesc:
     '將立即呼叫「{sourceName}」下單採購 {qty} 件（預計成本 ¥{estCost}），成功後自動寫入本地商品卡密庫。',
   pullConfirmBtn: '立即預拉 {qty} 件',
@@ -144,9 +144,11 @@ export const adminUpstreamZhTW: AdminUpstreamDict = {
   followPriceBadge: '跟價',
   inspectJsonTooltip: '檢視原始 JSON',
   bindExistingSkuBtn: '綁已有 SKU',
-  adoptSuccessToast: '已採納「{title}」並自動產生 SKU 直采路由',
-  adoptBtn: '採納上架',
-  ignoreSuccessToast: '已停用並忽略「{title}」',
+  adoptSuccessToast: '已為「{title}」建立未上架草稿並綁定貨源',
+  adoptBtn: '採納為草稿',
+  ignoreSuccessToast: '已隱藏「{title}」，現有綁定不變',
+  restoreItemBtn: '恢復顯示',
+  restoreItemToast: '已恢復「{title}」',
   ignoreBtn: '排除',
 
   exQueueTitle: '異常待履約 & 非同步確認佇列 ({count})',

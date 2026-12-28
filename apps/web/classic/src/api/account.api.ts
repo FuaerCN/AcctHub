@@ -1,26 +1,19 @@
 import { z } from 'zod';
 import { order } from '../../../../../packages/contracts/store';
 import { api } from '../../../shop';
+import { getStoredLocale } from '../i18n';
 import { ApiRequestError } from './http';
 import { ordersApi, record, session } from './orders.api';
 import { identify, yuan } from './platform';
+import { recharge } from './recharge.api';
+import { supportApi } from './support.api';
 /**
  * 会员中心（钱包、订单、CDK、工单、安全、2FA 保险箱）API 客户端
  */
 
-import type {
-  AccountAffiliateQuery,
-  AccountRechargeIntentInput,
-} from '../../shared/contracts/account.contract';
+import type { AccountAffiliateQuery } from '../../shared/contracts/account.contract';
 import type { BatchTotpVaultInput, CreateTotpVaultInput } from '../../shared/index';
-import type {
-  OrderRecord,
-  PaymentIntentInfo,
-  SupportTicketRecord,
-  TicketMessageRecord,
-  TotpVaultItem,
-  WalletTransactionRecord,
-} from '../types';
+import type { OrderRecord, TotpVaultItem, WalletTransactionRecord } from '../types';
 import { apiRequest } from './http';
 
 export interface AccountSummaryResponse {
@@ -44,7 +37,7 @@ export interface AccountAffiliateResponse {
   available_on_site: boolean;
   affiliate_enabled: boolean;
   commission_rate: number;
-  min_order_amount: number;
+  pending: number;
   max_reward?: number;
   referral_code: string | null;
   referral_path: string | null;
@@ -114,11 +107,85 @@ async function overview() {
 }
 export const accountApi = {
   summary: overview,
-  affiliate: (page: AccountAffiliateQuery) => {
-    const cursor = new URLSearchParams();
-    if (page.ledger_before_id !== undefined) cursor.set('ledger_before_id', String(page.ledger_before_id));
-    if (page.promo_before_id !== undefined) cursor.set('promo_before_id', String(page.promo_before_id));
-    return apiRequest<AccountAffiliateResponse>(`/api/account/affiliate${cursor.size ? `?${cursor}` : ''}`);
+  affiliate: async (page: AccountAffiliateQuery): Promise<AccountAffiliateResponse> => {
+    const cursor = new URLSearchParams({
+      rewards: String(page.ledger_before_id ?? 0),
+      transactions: String(page.promo_before_id ?? 0),
+    });
+    const data = await api(
+      z.object({
+        invite: z.uuid(),
+        slug: z.string(),
+        role: z.string(),
+        count: z.int(),
+        bps: z.int(),
+        settled: z.string(),
+        available: z.string(),
+        nextOrders: z.int().nullable(),
+        nextLines: z.int().nullable(),
+        orders: z.array(
+          z.object({
+            reference: z.string(),
+            price: z.string(),
+            cents: z.string(),
+            bps: z.int(),
+            at: z.string(),
+            revoked: z.boolean(),
+          })
+        ),
+        lines: z.array(
+          z.object({
+            kind: z.string(),
+            reference: z.string(),
+            delta: z.string(),
+            balance: z.string(),
+            at: z.string(),
+          })
+        ),
+      }),
+      session(),
+      `/referrals/history?${cursor}`
+    );
+    const types: Record<string, string> = {
+      promo_reward: 'reward',
+      promo_revoke: 'clawback',
+      promo_refund: 'refund',
+      promo_spend: 'spend',
+      promo_reverse: 'refund',
+    };
+    const available = yuan(data.available);
+    return {
+      available_on_site: data.role === 'member',
+      affiliate_enabled: data.bps > 0,
+      commission_rate: data.bps / 10000,
+      referral_code: data.invite,
+      referral_path: `/?${new URLSearchParams({ shop: data.slug, ref: data.invite })}`,
+      promo_balance: Math.max(0, available),
+      pending: Math.max(0, -available),
+      referred_count: data.count,
+      settled_reward_total: yuan(data.settled),
+      ledger_next_before_id: data.nextOrders,
+      promo_next_before_id: data.nextLines,
+      ledgers: data.orders.map((o, i) => ({
+        id: (page.ledger_before_id ?? 0) + i + 1,
+        order_no: `…${o.reference}`,
+        order_amount: yuan(o.price),
+        commission_rate: o.bps / 10000,
+        reward_amount: yuan(o.cents),
+        clawed_back_amount: o.revoked ? yuan(o.cents) : 0,
+        status: o.revoked ? 'clawed_back' : 'settled',
+        created_at: new Date(o.at).toLocaleString(getStoredLocale()),
+      })),
+      promo_transactions: data.lines.map((l, i) => ({
+        id: (page.promo_before_id ?? 0) + i + 1,
+        type: types[l.kind] ?? l.kind,
+        amount: yuan(l.delta),
+        balance_after: yuan(l.balance),
+        ref_no: l.reference,
+        note: new Date(l.at).toLocaleString(getStoredLocale()),
+        created_at: l.at,
+      })),
+    };
   },
   orders: async (cursor?: number) => {
     const page = await ordersApi.lookupOrders({ cursor });
@@ -131,11 +198,7 @@ export const accountApi = {
       transactions: recent_transactions.filter((x) => !type || type === 'all' || x.type === type),
     };
   },
-  createRechargeIntent: (input: AccountRechargeIntentInput) =>
-    apiRequest<{ ok: boolean; requires_payment: boolean; payment_intent: PaymentIntentInfo }>(
-      '/api/account/recharge/intent',
-      { method: 'POST', body: JSON.stringify(input) }
-    ),
+  createRechargeIntent: recharge,
   redeemCdk: async (code: string, _challenge?: string) => {
     const token = session();
     const { cents } = await api(z.object({ cents: z.string() }), token, '/redeem', {
@@ -144,23 +207,11 @@ export const accountApi = {
     });
     return { ok: true, added: yuan(cents), code, balance: (await identify(token)).balance };
   },
-  listTickets: () => apiRequest<{ tickets: SupportTicketRecord[] }>('/api/account/tickets'),
-  createTicket: (payload: { order_no?: string; category?: string; subject: string; content: string }) =>
-    apiRequest<{ ok: boolean; id: number; ticket_no: string }>('/api/account/tickets', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  getTicket: (id: number) =>
-    apiRequest<{ ticket: SupportTicketRecord; messages: TicketMessageRecord[] }>(
-      `/api/account/tickets/${id}`
-    ),
-  replyTicket: (id: number, content: string) =>
-    apiRequest<{ ok: boolean }>(`/api/account/tickets/${id}/reply`, {
-      method: 'POST',
-      body: JSON.stringify({ content }),
-    }),
-  closeTicket: (id: number) =>
-    apiRequest<{ ok: boolean }>(`/api/account/tickets/${id}/close`, { method: 'POST' }),
+  listTickets: supportApi.list,
+  createTicket: supportApi.create,
+  getTicket: supportApi.get,
+  replyTicket: supportApi.reply,
+  closeTicket: supportApi.close,
   security: async (): Promise<AccountSecurityResponse> => {
     const token = session();
     const me = await identify(token);

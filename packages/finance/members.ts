@@ -6,6 +6,7 @@ import { FinanceConflict } from './reversals.ts';
 export const operation = z
   .strictObject({
     email: z.email(),
+    buyer: z.uuid().optional(),
     version: z.int().nonnegative(),
     requestId: z.uuid(),
     action: z.enum(['freeze', 'resume', 'revoke', 'credit', 'debit']),
@@ -26,6 +27,8 @@ export async function operate(
  and role<>'admin' and buyer<>${actor} for update`);
     if (!member) return false;
     const { buyer } = member;
+    // 删除空号后邮箱可再次注册。旧确认框不得对同邮箱的新账号操作。
+    if (cmd.buyer && cmd.buyer !== buyer) throw new FinanceConflict();
     const [prior] = await tx.execute<{ same: boolean }>(sql`
  select (buyer=${buyer} and actor=${actor} and action=${action} and cents=${cents} and reason=${reason} and version=${version}) as same
  from member_actions where tenant=${tenant} and request_id=${requestId}`);
@@ -88,4 +91,22 @@ export function setRate(
     await tx.execute(sql`insert into reseller_rates(tenant,buyer,version,actor,bps)
     values(${tenant},${row.buyer},${version},${actor},${bps})`);
   });
+}
+
+export async function removeMember(
+  db: Db,
+  actor: { tenant: string; buyer: string },
+  buyer: string,
+  version: number
+) {
+  if (actor.buyer === buyer) throw new FinanceConflict();
+  try {
+    await db.execute(sql`insert into member_removals(tenant,buyer,actor,version)
+    values(${actor.tenant},${buyer},${actor.buyer},${version})`);
+  } catch (error) {
+    const cause = error instanceof Error ? error.cause : null;
+    if (cause instanceof Error && 'code' in cause && ['23503', '23505', '23514'].includes(String(cause.code)))
+      throw new FinanceConflict();
+    throw error;
+  }
 }

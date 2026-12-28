@@ -273,7 +273,7 @@ export const UpstreamItemsTable = memo(function UpstreamItemsTable({
                       <td className="py-2.5 pr-3 whitespace-nowrap">
                         <button
                           type="button"
-                          disabled={busyItemId === item.id}
+                          disabled={!__ACCTHUB_SANDBOX__ || busyItemId === item.id}
                           onClick={() =>
                             void handleItemUpdate(
                               item,
@@ -309,7 +309,7 @@ export const UpstreamItemsTable = memo(function UpstreamItemsTable({
                         >
                           <Eye className="w-3.5 h-3.5" />
                         </button>
-                        {hasLocalProducts && (
+                        {hasLocalProducts && !item.raw_payload.readOnly && (
                           <button
                             type="button"
                             onClick={() => onOpenBindModal(item)}
@@ -319,7 +319,7 @@ export const UpstreamItemsTable = memo(function UpstreamItemsTable({
                             {au.bindExistingSkuBtn}
                           </button>
                         )}
-                        {item.collect_status !== 'collected' ? (
+                        {item.collect_status === 'pending' && !item.raw_payload.readOnly && (
                           <button
                             type="button"
                             disabled={busyItemId === item.id}
@@ -335,24 +335,28 @@ export const UpstreamItemsTable = memo(function UpstreamItemsTable({
                           >
                             {au.adoptBtn}
                           </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={busyItemId === item.id}
-                            onClick={() =>
-                              void handleItemUpdate(
-                                item,
-                                { action: 'ignore' },
-                                fmt(au.ignoreSuccessToast, { title: item.raw_title })
-                              )
-                            }
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] cursor-pointer"
-                            style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--ink-secondary)' }}
-                          >
-                            <EyeOff className="w-3 h-3" />
-                            {au.ignoreBtn}
-                          </button>
                         )}
+                        <button
+                          type="button"
+                          disabled={busyItemId === item.id}
+                          onClick={() =>
+                            void handleItemUpdate(
+                              item,
+                              { action: item.collect_status === 'ignored' ? 'reset_pending' : 'ignore' },
+                              fmt(
+                                item.collect_status === 'ignored'
+                                  ? au.restoreItemToast
+                                  : au.ignoreSuccessToast,
+                                { title: item.raw_title }
+                              )
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] cursor-pointer"
+                          style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--ink-secondary)' }}
+                        >
+                          <EyeOff className="w-3 h-3" />
+                          {item.collect_status === 'ignored' ? au.restoreItemBtn : au.ignoreBtn}
+                        </button>
                       </td>
                     </tr>
                   );

@@ -29,9 +29,39 @@ const sources = (dir) =>
     .map((p) => join(dir, p));
 const routes = [];
 const requests = [];
+// 仅裁剪构建常量明确控制的分支。运行时条件仍逐个核查。
+const formal = process.argv.includes('--formal');
 function inspect(path) {
   const tree = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest);
   function visit(n) {
+    if (formal && ts.isBlock(n)) {
+      for (const statement of n.statements) {
+        visit(statement);
+        if (
+          ts.isIfStatement(statement) &&
+          statement.expression.getText(tree) === '!__ACCTHUB_SANDBOX__' &&
+          ts.isReturnStatement(statement.thenStatement)
+        )
+          break;
+      }
+      return;
+    }
+    if (formal && (ts.isConditionalExpression(n) || ts.isIfStatement(n))) {
+      const cond = ts.isIfStatement(n) ? n.expression : n.condition;
+      const flag = cond.getText(tree);
+      if (flag === '__ACCTHUB_SANDBOX__' || flag === '!__ACCTHUB_SANDBOX__') {
+        const takeThen = flag.startsWith('!');
+        const child = ts.isIfStatement(n)
+          ? takeThen
+            ? n.thenStatement
+            : n.elseStatement
+          : takeThen
+            ? n.whenTrue
+            : n.whenFalse;
+        if (child) visit(child);
+        return;
+      }
+    }
     if (ts.isCallExpression(n)) {
       const call = n.expression.getText(tree),
         arg = n.arguments[0];
@@ -73,7 +103,12 @@ const match = (method, path) =>
       p.split('/').every((s, i) => s.startsWith(':') || s === path.split('/')[i])
   );
 const missing = requests.filter(([, m, p]) => !match(m, p));
-console.log('旧请求调用点', requests.length, '未找到同方法同路径的静态路由', missing.length);
+console.log(
+  formal ? '正式分支旧请求调用点' : '旧请求调用点',
+  requests.length,
+  '未找到同方法同路径的静态路由',
+  missing.length
+);
 for (const [file, items] of Object.entries(Object.groupBy(missing, ([file]) => file)))
   console.log(file, items.length);
 if (process.argv.includes('--list')) for (const row of missing) console.log(row.join(' '));

@@ -35,7 +35,7 @@ export function AccountSecurityTab({ user, onRefreshUser, onToast, onError }: Ac
   const [newPwd, setNewPwd] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [totpRequired, setTotpRequired] = useState(false);
-  const needsAdminTotp = (user.role === 'admin' && Boolean(securityQuery.data?.totp_enabled)) || totpRequired;
+  const needsTotp = Boolean(securityQuery.data?.totp_enabled) || totpRequired;
   const secSaving = updateProfileMutation.isPending || updatePasswordMutation.isPending;
 
   useEffect(() => {
@@ -145,6 +145,9 @@ export function AccountSecurityTab({ user, onRefreshUser, onToast, onError }: Ac
             <input
               id="sec-cur-pwd"
               type="password"
+              autoComplete="current-password"
+              minLength={12}
+              maxLength={128}
               required
               value={curPwd}
               onChange={(e) => setCurPwd(e.target.value)}
@@ -159,13 +162,15 @@ export function AccountSecurityTab({ user, onRefreshUser, onToast, onError }: Ac
               id="sec-new-pwd"
               type="password"
               required
-              minLength={6}
+              minLength={12}
+              maxLength={128}
+              autoComplete="new-password"
               value={newPwd}
               onChange={(e) => setNewPwd(e.target.value)}
               className="acct-input"
             />
           </div>
-          {needsAdminTotp && (
+          {needsTotp && (
             <div>
               <label htmlFor="sec-totp-code" className="block text-xs font-semibold mb-1">
                 {acc.secTotpCodeLabel}
@@ -173,13 +178,12 @@ export function AccountSecurityTab({ user, onRefreshUser, onToast, onError }: Ac
               <input
                 id="sec-totp-code"
                 type="text"
-                inputMode="numeric"
                 autoComplete="one-time-code"
                 required
-                pattern="\d{6}"
-                maxLength={6}
+                pattern="(?:\d{6}|[a-fA-F0-9]{32})"
+                maxLength={32}
                 value={totpCode}
-                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                onChange={(e) => setTotpCode(e.target.value.trim())}
                 placeholder={acc.secTotpCodePlaceholder}
                 className="acct-input font-mono-num tracking-widest"
               />

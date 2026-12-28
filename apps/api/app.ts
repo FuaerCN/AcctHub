@@ -75,7 +75,7 @@ export function createApp(root: PostgresJsDatabase) {
   installOperations(app, db);
   installHooks(app, db);
   installContent(app, db);
-  installBranches(app, platform);
+  installBranches(app, platform, db);
   installLocales(app, db);
   installReturns(app, db);
   installReferrals(app, db);

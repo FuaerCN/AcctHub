@@ -13,22 +13,34 @@ export const article = z
     body: z.string().trim().min(1).max(8000),
     published: z.boolean(),
     popup: z.boolean().default(false),
+    presentation: z
+      .strictObject({
+        category: z.string().trim().max(80).default(''),
+        sort: z.int().min(-1000000).max(1000000).default(0),
+        level: z.enum(['info', 'highlight', 'warning']).default('info'),
+        audience: z.enum(['storefront', 'direct_downlines']).default('storefront'),
+        pinned: z.boolean().default(false),
+      })
+      .optional(),
   })
   .refine((data) => !data.popup || data.kind === 'notice');
 export async function articles(db: Db, scope: { slug: string } | { tenant: string }) {
   // 先取每篇的末版，再检查发布状态，避免下架后露出旧稿。
   const admin = 'tenant' in scope;
-  return db.execute(sql`
- SELECT id,kind,title,body,version,published,popup FROM (
- SELECT DISTINCT ON (id) id,kind,title,body,version,published,popup,changed_at
+  const rows = await db.execute(sql`
+ SELECT id,kind,title,body,version,published,popup,presentation,changed_at FROM (
+ SELECT DISTINCT ON (id) id,kind,title,body,version,published,popup,presentation,changed_at
  FROM shop_articles WHERE tenant=${admin ? scope.tenant : sql`(SELECT tenant FROM tenants WHERE slug=${scope.slug})`}
  ORDER BY id,version DESC) latest
- WHERE published OR ${admin} ORDER BY changed_at DESC,id`);
+ WHERE (published AND coalesce(presentation->>'audience','storefront')='storefront') OR ${admin} ORDER BY changed_at DESC,id`);
+  return rows.map(({ presentation, changed_at, ...row }) =>
+    presentation ? { ...row, presentation, changed_at } : row
+  );
 }
 export async function save(db: Db, a: Actor, input: z.infer<typeof article>) {
   const rows =
-    await db.execute(sql`INSERT INTO shop_articles(tenant,id,version,actor,kind,title,body,published,popup)
- SELECT ${a.tenant},${input.id},${input.version + 1},${a.buyer},${input.kind},${input.title},${input.body},${input.published},${input.popup}
+    await db.execute(sql`INSERT INTO shop_articles(tenant,id,version,actor,kind,title,body,published,popup,presentation)
+ SELECT ${a.tenant},${input.id},${input.version + 1},${a.buyer},${input.kind},${input.title},${input.body},${input.published},${input.popup},coalesce(${input.presentation ? JSON.stringify(input.presentation) : null}::jsonb,(select presentation from shop_articles where tenant=${a.tenant} and id=${input.id} and version=${input.version}))
  WHERE ${input.version}::int=0 OR EXISTS (
  SELECT 1 FROM shop_articles WHERE tenant=${a.tenant} AND id=${input.id} AND version=${input.version})
  ON CONFLICT DO NOTHING RETURNING version`);

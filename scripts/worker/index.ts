@@ -107,6 +107,8 @@ async function openShop(root: PostgresJsDatabase, input: z.infer<typeof login>) 
         const studio = products.find((p) => p.title === 'Studio')?.sku;
         const notes = products.find((p) => p.title === 'Notes')?.sku;
         if (!studio || !notes) throw new Error('演示商品不完整');
+        await tx.execute(sql`insert into coupons(tenant,issued_by,code,cents,expires_at,quota,remaining)
+          values (${tenant},${admin.buyer},'BETA2',100,now()+interval '1 day',10,10)`);
         const flash = crypto.randomUUID();
         const rows = products.map(
           (p) =>
@@ -185,14 +187,19 @@ export default {
     const signin = pathname === '/api/demo/login' && request.method === 'POST';
     if (!pathname.startsWith('/api/') || !/^[/a-zA-Z0-9_-]+$/.test(pathname))
       return reply({ code: 'NOT_FOUND' }, 404);
-    const order = request.method === 'POST' && trade.test(pathname);
+    const order =
+      request.method === 'POST' &&
+      (trade.test(pathname) ||
+        /^\/api\/support\/tickets(?:\/[1-9]\d{0,9})?$/.test(pathname) ||
+        pathname === '/api/restock-alerts');
     if (request.method === 'POST') {
       if (request.headers.get('origin') !== origin || (!signin && !order && !writes.has(pathname)))
         return reply({ code: 'FORBIDDEN' }, 403);
       if (
         pathname !== '/api/auth/logout' &&
         (request.headers.get('content-type') !== 'application/json' ||
-          Number(request.headers.get('content-length') ?? Infinity) > 2048)
+          Number(request.headers.get('content-length') ?? Infinity) >
+            (pathname.startsWith('/api/support/tickets') ? 12288 : 2048))
       )
         return reply({ code: 'INVALID' }, 400);
     } else if (request.method !== 'GET' || /^\/api\/(webhooks|oidc|open|reseller\/v1)(\/|$)/.test(pathname))

@@ -1,41 +1,20 @@
 import { ChevronDown, ChevronUp, Loader2, ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type {
-  RefundCommand,
-  RefundMode,
-  RefundRoute,
-  RefundStatus,
-  RefundView,
+import { formatCny } from '../../../../../../packages/money';
+import {
+  adminRefundApi,
+  type RefundCommand,
+  type RefundMode,
+  type RefundView,
 } from '../../api/admin-refund.api';
 import { openConfirm } from '../../components/ConfirmDialog';
-import { fmt } from '../../i18n';
+import { fmt, useI18n } from '../../i18n';
 import { useAdminCoreI18n } from '../../i18n/namespaces/admin-core';
 import {
   useAdminRefundPolicyQuery,
   useRefundOrderMutation,
   useSaveRefundPolicyMutation,
 } from '../../queries/admin-ops.queries';
-
-type AdminCopyKey = keyof ReturnType<typeof useAdminCoreI18n>;
-
-const modeKeys: Record<RefundMode, AdminCopyKey> = {
-  manual: 'refModeManual',
-  automatic: 'refModeAutomatic',
-};
-const routeKeys: Record<RefundRoute, AdminCopyKey> = {
-  original_payment: 'refRouteOriginal',
-  wallet: 'refRouteWallet',
-  wallet_compensation: 'refRouteCompensation',
-};
-const statusKeys: Record<RefundStatus, AdminCopyKey> = {
-  ready: 'refStatusReady',
-  manual_required: 'refStatusManual',
-  submitting: 'refStatusSubmitting',
-  pending: 'refStatusPending',
-  unknown: 'refStatusUnknown',
-  failed: 'refStatusFailed',
-  succeeded: 'refStatusSucceeded',
-};
 
 export function AdminRefundPolicyButton({ title, subtitle }: { title?: string; subtitle?: string } = {}) {
   const ac = useAdminCoreI18n();
@@ -103,10 +82,10 @@ export function AdminRefundPolicyButton({ title, subtitle }: { title?: string; s
           style={{ borderColor: 'var(--border-color)', backgroundColor: 'var(--bg-canvas)' }}
           onSubmit={async (event) => {
             event.preventDefault();
-            if (busy) return;
+            if (busy || !policyQuery.data) return;
             setMessage('');
             try {
-              const saved = await savePolicyMutation.mutateAsync(mode);
+              const saved = await savePolicyMutation.mutateAsync({ mode, version: policyQuery.data.version });
               setMode(saved.mode);
               setMessage(ac.refPolicySaved);
             } catch (error) {
@@ -114,7 +93,7 @@ export function AdminRefundPolicyButton({ title, subtitle }: { title?: string; s
             }
           }}
         >
-          <fieldset disabled={busy} className="space-y-1 text-xs">
+          <fieldset disabled={busy || !policyQuery.data} className="space-y-1 text-xs">
             <legend>{ac.refPolicyMode}</legend>
             <div className="flex flex-wrap gap-3">
               <label className="flex items-center gap-1.5">
@@ -139,7 +118,7 @@ export function AdminRefundPolicyButton({ title, subtitle }: { title?: string; s
           </fieldset>
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || !policyQuery.data}
             className="px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer shrink-0 disabled:opacity-50"
             style={{ backgroundColor: 'var(--accent)', color: '#FAF9F5' }}
           >
@@ -162,125 +141,200 @@ export function AdminRefundPolicyButton({ title, subtitle }: { title?: string; s
 interface RefundPanelProps {
   orderNo: string;
   view: RefundView;
-  onUpdate?: (view: RefundView) => void;
   onClose: () => void;
   onComplete?: () => Promise<void>;
 }
-
-export function AdminRefundPanel({ orderNo, view, onUpdate, onClose, onComplete }: RefundPanelProps) {
+const copy = {
+  'zh-CN': [
+    '退款原因',
+    '先取消订单并退回余额和推广金，渠道款需另行确认原路退回。',
+    '当前订单不支持直接退款，请核对订单和售后记录。',
+    '提交原路退款',
+    '推广金',
+    '操作结果待核实，请重新打开退款面板查看。',
+  ],
+  'zh-TW': [
+    '退款原因',
+    '先取消訂單並退回餘額和推廣金，通路款項需另行確認原路退回。',
+    '目前訂單無法直接退款，請核對訂單與售後紀錄。',
+    '提交原路退款',
+    '推廣金',
+    '操作結果待確認，請重新開啟退款面板查看。',
+  ],
+  en: [
+    'Refund reason',
+    'Cancel this order and restore wallet and promotional credits. Confirm the provider refund separately.',
+    'Direct refund unavailable. Review the order and support history.',
+    'Refund original payment',
+    'Promo credits',
+    'Outcome unconfirmed. Reopen the refund panel to check.',
+  ],
+  ja: [
+    '返金理由',
+    '注文を取り消し、残高と紹介クレジットを戻します。決済元への返金は別途確認してください。',
+    '直接返金できません。注文とサポート履歴をご確認ください。',
+    '決済元へ返金',
+    '紹介クレジット',
+    '処理結果は未確認です。返金画面を開き直してください。',
+  ],
+  ko: [
+    '환불 사유',
+    '주문을 취소하고 잔액 및 추천 적립금을 복구합니다. 원 결제 수단 환불은 별도로 확인하세요.',
+    '직접 환불할 수 없습니다. 주문 및 지원 기록을 확인하세요.',
+    '원 결제 수단으로 환불',
+    '추천 적립금',
+    '처리 결과가 확인되지 않았습니다. 환불 화면을 다시 여세요.',
+  ],
+};
+const amount = (value: string) => `¥${formatCny(BigInt(value))}`;
+const evidenceText = {
+  'zh-CN': ['与渠道已确认的退款一致。', '凭据不匹配或渠道尚未确认，账本未变更。'],
+  'zh-TW': ['與通路確認的退款一致。', '憑據不符或通路尚未確認，帳本未變更。'],
+  en: ['Matches the confirmed provider refund.', 'No confirmed match. The ledger is unchanged.'],
+  ja: ['決済元の返金記録と一致しました。', '一致する確認済み記録はありません。台帳は変更されていません。'],
+  ko: ['결제사 환불 내역과 일치합니다.', '확인된 일치 내역이 없습니다. 원장은 변경되지 않았습니다.'],
+};
+export function AdminRefundPanel({ orderNo, view, onClose, onComplete }: RefundPanelProps) {
   const ac = useAdminCoreI18n();
-  const refundMutation = useRefundOrderMutation();
+  const { locale } = useI18n();
+  const words = copy[locale];
+  const mutation = useRefundOrderMutation();
+  const [reason, setReason] = useState('');
   const [message, setMessage] = useState('');
-  const [originalPayment, setOriginalPayment] = useState('');
-  const [amount, setAmount] = useState('');
-  const [currency, setCurrency] = useState('');
-  const [reference, setReference] = useState('');
-  const busy = refundMutation.isPending;
-  const refund = view.refund;
-  const route = refund?.route ?? view.route;
+  const [confirming, setConfirming] = useState(false);
+  const busy = confirming || mutation.isPending;
+  const info = mutation.data ?? view;
+  const state = info.returnState;
+  const closed = ['refunded', 'revoked'].includes(info.state);
+  const paid = closed && (!info.provider || state === 'wallet' || state === 'succeeded' || state === 'paid');
+  const start = closed && state === 'waiting';
+  const query = closed && ['pending', 'unknown', 'channel'].includes(state ?? '');
+  const cancel = info.state === 'reserved' && info.refundable;
+  const action: RefundCommand['action'] = query ? 'query' : start ? 'start' : 'request';
+  const label = query
+    ? info.provider === 'usdt'
+      ? ac.audRefreshBtn
+      : ac.refQueryGateway
+    : start
+      ? words[3]
+      : ac.refRequest;
   const title = fmt(ac.refOrderTitle, { orderNo });
-  const canQuery = refund && ['submitting', 'pending', 'unknown'].includes(refund.status);
-  const canConfirm = refund?.route === 'original_payment' && !['ready', 'succeeded'].includes(refund.status);
-
-  async function execute(command: RefundCommand) {
-    if (busy) return;
+  const status = paid
+    ? ac.refStatusSucceeded
+    : state === 'failed'
+      ? ac.refStatusFailed
+      : state === 'unknown'
+        ? ac.refStatusUnknown
+        : query
+          ? ac.refStatusPending
+          : start
+            ? ac.refStatusManual
+            : cancel
+              ? ac.refStatusReady
+              : words[2];
+  async function execute() {
+    if (busy || (!query && !reason.trim())) return;
     setMessage('');
+    setConfirming(true);
     try {
-      const result = await refundMutation.mutateAsync({ orderNo, command });
-      onUpdate?.({ ...view, refund: result.refund });
-      if (result.refund.status === 'succeeded') await onComplete?.();
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : ac.refActionFailed);
+      if (
+        !query &&
+        !(await openConfirm({
+          title: label,
+          description: start ? `${info.provider} · ${amount(info.external)}` : words[1],
+          detail: orderNo,
+          confirmLabel: label,
+          tone: 'danger',
+        }))
+      )
+        return;
+      const result = await mutation.mutateAsync({ orderNo, command: { action, reason: reason.trim() } });
+      if (
+        ['refunded', 'revoked'].includes(result.state) &&
+        (!result.provider || ['paid', 'succeeded', 'wallet'].includes(result.returnState ?? ''))
+      )
+        await onComplete?.();
+    } catch {
+      setMessage(words[5]);
+    } finally {
+      setConfirming(false);
     }
   }
-
   return (
-    <section className="my-4 space-y-3 rounded-xl border p-4 text-xs" aria-label={title}>
+    <section className="my-4 space-y-3 rounded-xl border p-4 text-xs break-words" aria-label={title}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold">{title}</h3>
-        <button type="button" className="rounded-lg border px-3 py-1.5" onClick={onClose}>
+        <button type="button" className="rounded-lg border px-3 py-1.5" disabled={busy} onClick={onClose}>
           {ac.refClose}
         </button>
       </div>
-      <p>
-        {ac[routeKeys[route]]} · {ac[modeKeys[refund?.mode ?? view.mode]]}
-        {refund && ` · ${ac[statusKeys[refund.status]]}`}
+      <p role="status">{status}</p>
+      <p className="font-mono-num">
+        {ac.refRouteWallet} {amount(info.wallet)} · {words[4]} {amount(info.promo)}{' '}
+        {info.provider && `· ${info.provider} ${amount(info.external)} · ${info.receipt}`}
       </p>
-      {refund && (
-        <p>
-          {fmt(ac.refDetails, {
-            amount: refund.amount,
-            currency: refund.currency,
-            payment: refund.originalPayment,
-          })}
-          {refund.proofReference && ` · ${fmt(ac.refProof, { reference: refund.proofReference })}`}
-        </p>
-      )}
-      {(!refund || refund.status === 'ready') && (
-        <button
-          type="button"
-          disabled={busy}
-          className="rounded-lg border px-3 py-1.5"
-          onClick={async () => {
-            const ok = await openConfirm({
-              title: ac[routeKeys[route]],
-              description: ac.refRequestConfirm,
-              detail: orderNo,
-              confirmLabel: ac.refRequest,
-              tone: 'danger',
-            });
-            if (ok) await execute({ action: 'request' });
-          }}
-        >
-          {ac.refRequest}
-        </button>
-      )}
-      {canQuery && (
-        <button
-          type="button"
-          disabled={busy}
-          className="rounded-lg border px-3 py-1.5"
-          onClick={() => {
-            void execute({ action: 'query' });
-          }}
-        >
-          {ac.refQueryGateway}
-        </button>
-      )}
-      {canConfirm && (
+      {(start || query || cancel) && (
         <form
-          className="flex flex-wrap items-end gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void execute({
-              action: 'confirm',
-              evidence: {
-                originalPayment: originalPayment.trim(),
-                amount: Number(amount),
-                currency: currency.trim().toUpperCase(),
-                reference: reference.trim(),
-              },
-            });
+          className="flex flex-wrap items-end gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void execute();
+          }}
+        >
+          {!query && (
+            <label className="space-y-1 grow">
+              <span className="block">{words[0]}</span>
+              <input
+                className="acct-input"
+                required
+                maxLength={240}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                disabled={busy}
+              />
+            </label>
+          )}
+          <button
+            type="submit"
+            disabled={busy || (!query && !reason.trim())}
+            className="rounded-lg border px-3 py-2 disabled:opacity-50"
+            style={{ color: 'var(--danger)' }}
+          >
+            {label}
+          </button>
+        </form>
+      )}
+      {closed && info.provider && state !== 'wallet' && (
+        <form
+          className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (busy) return;
+            const form = new FormData(e.currentTarget);
+            setConfirming(true);
+            setMessage('');
+            try {
+              const result = await adminRefundApi.checkProof(orderNo, form);
+              setMessage(evidenceText[locale][result.matched ? 0 : 1]);
+            } catch {
+              setMessage(ac.refActionFailed);
+            } finally {
+              setConfirming(false);
+            }
           }}
         >
           <label className="space-y-1">
             <span className="block">{ac.refProofOriginal}</span>
-            <input
-              className="acct-input"
-              value={originalPayment}
-              onChange={(event) => setOriginalPayment(event.target.value)}
-              required
-            />
+            <input className="acct-input" name="originalPayment" maxLength={256} required />
           </label>
           <label className="space-y-1">
             <span className="block">{ac.refAmount}</span>
             <input
               className="acct-input"
+              name="amount"
               type="number"
-              min="0"
-              step="any"
-              value={amount}
-              onChange={(event) => setAmount(event.target.value)}
+              step={info.provider === 'usdt' ? '0.0001' : '0.01'}
+              min={info.provider === 'usdt' ? '0.0001' : '0.01'}
               required
             />
           </label>
@@ -288,21 +342,14 @@ export function AdminRefundPanel({ orderNo, view, onUpdate, onClose, onComplete 
             <span className="block">{ac.refCurrency}</span>
             <input
               className="acct-input"
-              maxLength={4}
-              value={currency}
-              onChange={(event) => setCurrency(event.target.value)}
-              required
+              name="currency"
+              value={info.provider === 'usdt' ? 'USDT' : 'CNY'}
+              readOnly
             />
           </label>
           <label className="space-y-1">
             <span className="block">{ac.refProofReference}</span>
-            <input
-              className="acct-input"
-              maxLength={128}
-              value={reference}
-              onChange={(event) => setReference(event.target.value)}
-              required
-            />
+            <input className="acct-input" name="reference" maxLength={256} required />
           </label>
           <button type="submit" disabled={busy} className="rounded-lg border px-3 py-1.5">
             {ac.refConfirm}

@@ -2,7 +2,7 @@ import { ChevronDown, Download, Loader2, RefreshCw, Search, ShieldAlert } from '
 import { useState } from 'react';
 import { type AdminAuditLogRow, adminApi } from '../../api/admin.api';
 import { getAuthScope } from '../../api/http';
-import { fmt } from '../../i18n';
+import { fmt, useI18n } from '../../i18n';
 import { useAdminCoreI18n } from '../../i18n/namespaces/admin-core';
 import { useAdminAuditLogsQuery } from '../../queries/admin-ops.queries';
 
@@ -11,6 +11,15 @@ import { useAdminAuditLogsQuery } from '../../queries/admin-ops.queries';
  */
 export function AdminAuditTab({ showToast }: { showToast: (msg: string) => void }) {
   const ac = useAdminCoreI18n();
+  const { locale } = useI18n();
+  const [placeholder, prevLabel, nextLabel] = {
+    'zh-CN': ['搜索操作人 ID、摘要、目标 ID 或动作', '上一页', '下一页'],
+    'zh-TW': ['搜尋操作人 ID、摘要、目標 ID 或動作', '上一頁', '下一頁'],
+    en: ['Search actor ID, summary, target ID or action', 'Previous', 'Next'],
+    ja: ['操作員 ID、概要、対象 ID または操作を検索', '前へ', '次へ'],
+    ko: ['작업자 ID, 요약, 대상 ID 또는 작업 검색', '이전', '다음'],
+  }[locale];
+  const [cursors, setCursors] = useState<string[]>([]);
   const [searchQ, setSearchQ] = useState('');
   const [targetFilter, setTargetFilter] = useState('');
   const [days, setDays] = useState(30);
@@ -18,7 +27,9 @@ export function AdminAuditTab({ showToast }: { showToast: (msg: string) => void 
   const [exporting, setExporting] = useState(false);
 
   const filters = { q: searchQ || undefined, target_type: targetFilter || undefined, days };
-  const logsQuery = useAdminAuditLogsQuery(filters);
+  const pageFilters = { ...filters, before: cursors.at(-1) };
+  const logsQuery = useAdminAuditLogsQuery(pageFilters);
+  const next = logsQuery.data?.next;
 
   const logs: AdminAuditLogRow[] = logsQuery.data?.logs ?? [];
 
@@ -53,17 +64,23 @@ export function AdminAuditTab({ showToast }: { showToast: (msg: string) => void 
             />
             <input
               type="text"
-              aria-label={ac.audSearchPlaceholder}
+              aria-label={placeholder}
               value={searchQ}
-              onChange={(e) => setSearchQ(e.target.value)}
-              placeholder={ac.audSearchPlaceholder}
+              onChange={(e) => {
+                setSearchQ(e.target.value);
+                setCursors([]);
+              }}
+              placeholder={placeholder}
               className="acct-input pl-9 text-xs"
             />
           </div>
           <select
             aria-label={ac.audTypeAll}
             value={targetFilter}
-            onChange={(e) => setTargetFilter(e.target.value)}
+            onChange={(e) => {
+              setTargetFilter(e.target.value);
+              setCursors([]);
+            }}
             className="acct-input w-36 text-xs"
           >
             <option value="">{ac.audTypeAll}</option>
@@ -79,7 +96,10 @@ export function AdminAuditTab({ showToast }: { showToast: (msg: string) => void 
           <select
             aria-label={ac.audDays30}
             value={days}
-            onChange={(e) => setDays(Number(e.target.value))}
+            onChange={(e) => {
+              setDays(Number(e.target.value));
+              setCursors([]);
+            }}
             className="acct-input w-28 text-xs"
           >
             <option value={7}>{ac.audDays7}</option>
@@ -119,6 +139,10 @@ export function AdminAuditTab({ showToast }: { showToast: (msg: string) => void 
         {logsQuery.isLoading ? (
           <div className="py-12 flex justify-center">
             <Loader2 className="w-5 h-5 animate-spin" style={{ color: 'var(--accent)' }} />
+          </div>
+        ) : logsQuery.isError ? (
+          <div role="alert" className="py-12 text-center text-xs">
+            {logsQuery.error.message}
           </div>
         ) : logs.length === 0 ? (
           <div className="py-12 text-center space-y-2" style={{ color: 'var(--ink-muted)' }}>
@@ -187,6 +211,29 @@ export function AdminAuditTab({ showToast }: { showToast: (msg: string) => void 
                 </div>
               );
             })}
+          </div>
+        )}
+        {(cursors.length > 0 || next) && (
+          <div className="flex items-center justify-end gap-3 mt-4 text-xs">
+            <button
+              type="button"
+              className="px-3 py-2 rounded-xl border disabled:opacity-50"
+              disabled={!cursors.length || logsQuery.isFetching}
+              onClick={() => setCursors((c) => c.slice(0, -1))}
+            >
+              {prevLabel}
+            </button>
+            {cursors.length + 1}
+            <button
+              type="button"
+              className="px-3 py-2 rounded-xl border disabled:opacity-50"
+              disabled={!next || logsQuery.isFetching}
+              onClick={() => {
+                if (next) setCursors((c) => [...c, next]);
+              }}
+            >
+              {nextLabel}
+            </button>
           </div>
         )}
       </div>

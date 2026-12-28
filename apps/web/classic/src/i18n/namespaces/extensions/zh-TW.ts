@@ -20,6 +20,11 @@ export const extensionsZhTW: ExtensionsDict = {
     '允許買家按公開標籤自選卡密（匯入格式：公開標籤||卡密正文 或 公開標籤||加價||卡密正文）',
   editorCardSelectFeeLabel: '預設選號加價（元，0 為免費自選）',
 
+  factorPassword: '目前密碼',
+  factorRecovery: '請妥善儲存以下一次性復原碼。關閉後無法再次查看。',
+  factorSaved: '已儲存',
+  factorUnavailable: '目前服務未啟用兩步驗證。',
+  factorError: '驗證失敗，請檢查密碼與驗證碼後重試。',
   admin2FaSubTab: '管理員 2FA',
   admin2FaTitle: '管理員登入 2FA 兩步驟驗證保護（TOTP）',
   admin2FaDesc:
@@ -34,9 +39,9 @@ export const extensionsZhTW: ExtensionsDict = {
   admin2FaDisableBtn: '驗證並關閉 2FA',
   admin2FaEnabledToast: '管理員 2FA 兩步驟驗證已開啟，下次登入將自動生效',
   admin2FaDisabledToast: '管理員 2FA 兩步驟驗證已關閉',
-  authTotpPromptTitle: '管理員兩步驟驗證（2FA）',
-  authTotpPromptDesc: '請輸入您驗證器 App 中的 6 位動態驗證碼完成安全登入。',
-  authTotpPlaceholder: '6 位數字驗證碼',
+  authTotpPromptTitle: '兩步驗證',
+  authTotpPromptDesc: '已啟用時請提供 6 位數動態驗證碼或 32 位復原碼。',
+  authTotpPlaceholder: '動態驗證碼或復原碼',
 
   webhooksSubTab: '出站 Webhook',
   webhooksTitle: '業務出站 Webhook 擴充鉤子與外部 API 開通回填',

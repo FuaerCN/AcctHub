@@ -366,6 +366,7 @@ export function AdminMarketingPanel({
                   batch_note: cdkNote,
                 });
                 setLastBatch(res.generated);
+                generateCdksMutation.reset();
                 setCdkNote('');
                 showToast(fmt(ao.mktCdkGeneratedToast, { count: res.count, amount: amtNum }));
               } catch (err) {

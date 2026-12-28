@@ -1,6 +1,6 @@
 import { Link2, Loader2, Unlink } from 'lucide-react';
 import { useState } from 'react';
-import type { OAuthProvider } from '../../../shared/contracts/oauth.contract';
+import type { LoginProvider as OAuthProvider } from '../../api/oauth.api';
 import { openConfirm } from '../../components/ConfirmDialog';
 import { useOAuthI18n } from '../../i18n/namespaces/oauth';
 import { isSafeNavigateUrl } from '../../lib/uiHelpers';
@@ -25,6 +25,7 @@ export function AccountOAuthBindingsCard({ onToast, onError }: AccountOAuthBindi
   const [bindingProvider, setBindingProvider] = useState<OAuthProvider | null>(null);
 
   const labelMap: Record<OAuthProvider, string> = {
+    oidc: 'OpenID Connect',
     google: oa.providerGoogle,
     github: oa.providerGithub,
     qq: oa.providerQq,
