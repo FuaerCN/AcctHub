@@ -324,10 +324,10 @@ export function useUpdateAgentOwnPaymentPluginMutation() {
   });
 }
 
-export function useRetryAgentOrderFundingMutation() {
+export function useRetryAgentOrderDeliveryMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (orderNo: string) => tenantAgentApi.retryOrderFunding(orderNo),
+    mutationFn: (orderNo: string) => tenantAgentApi.retryOrderDelivery(orderNo),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['agent', 'store-orders'] });
       void qc.invalidateQueries({ queryKey: queryKeys.agentMe() });

@@ -25,6 +25,7 @@ import {
   TwoFactorPage,
   WelcomePopupModal,
 } from './AppLazyViews';
+import { getAuthToken } from './api/http';
 import { PrivateSession } from './app/PrivateSession';
 import { TenantProvider } from './app/TenantContext';
 import { useAppSession } from './app/use-app-session';
@@ -32,6 +33,7 @@ import { useStorefrontEffects, type WelcomePopupState } from './app/use-storefro
 import { subscribeConfirm } from './components/ConfirmDialog';
 import { Header } from './components/Header';
 import { ToastHost } from './components/ToastHost';
+import { host } from './host';
 import { I18nProvider, useI18n } from './i18n';
 import { useCommonModalsI18n } from './i18n/namespaces/common-modals';
 import { initThemeSync } from './lib/theme';
@@ -42,6 +44,7 @@ import { useBootstrapQuery } from './queries/storefront.queries';
 import type { Announcement } from './types';
 
 function AppShell() {
+  const Banner = host.Banner;
   const { locale, messages: t } = useI18n();
   const m = useCommonModalsI18n();
   const navigate = useNavigate();
@@ -225,6 +228,16 @@ function AppShell() {
               <RouteLoadingFallback />
             ) : (
               <PrivateSession key={privateScope} scope={privateScope} client={privateClient}>
+                {Banner && user && (
+                  <Banner
+                    lang={locale}
+                    session={getAuthToken() ?? ''}
+                    exit={() => {
+                      actions.clearSession();
+                      navigate('/');
+                    }}
+                  />
+                )}
                 <Routes>
                   <Route
                     path="/"

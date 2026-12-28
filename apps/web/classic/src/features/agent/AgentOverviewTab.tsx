@@ -12,7 +12,7 @@ import { orderMailStatusText, useMailI18n } from '../../i18n/namespaces/mail';
 import { useSaasI18n } from '../../i18n/namespaces/saas';
 import {
   useResendAgentOrderEmailMutation,
-  useRetryAgentOrderFundingMutation,
+  useRetryAgentOrderDeliveryMutation,
 } from '../../queries/agent-ops.queries';
 import type { AgentInfo, AgentTierInfo } from '../../types';
 import { AgentWithdrawalSection } from './AgentWithdrawalSection';
@@ -57,7 +57,7 @@ export function AgentOverviewTab({
   const ag = useAgentI18n();
   const mt = useMailI18n();
   const ss = useSaasI18n();
-  const retryFundingMutation = useRetryAgentOrderFundingMutation();
+  const retryDeliveryMutation = useRetryAgentOrderDeliveryMutation();
   const resendEmailMutation = useResendAgentOrderEmailMutation();
   const [busyOrderNo, setBusyOrderNo] = useState<string | null>(null);
   const maxWithdrawable = Math.max(0, Number((balance - receivableAmount).toFixed(2)));
@@ -224,7 +224,7 @@ export function AgentOverviewTab({
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    {(o.status === 'supply_reserved' || o.status === 'awaiting_agent_funding') && (
+                    {o.status === 'supply_reserved' && (
                       <button
                         type="button"
                         disabled={busyOrderNo === o.order_no}
@@ -232,10 +232,8 @@ export function AgentOverviewTab({
                           if (busyOrderNo) return;
                           setBusyOrderNo(o.order_no);
                           try {
-                            await retryFundingMutation.mutateAsync(o.order_no);
-                            onToast(
-                              o.status === 'supply_reserved' ? ss.deliveryDone : ss.payRetryFundingToast
-                            );
+                            await retryDeliveryMutation.mutateAsync(o.order_no);
+                            onToast(ss.deliveryDone);
                             onRefreshUser();
                           } catch (err) {
                             onError(err instanceof Error ? err.message : ag.ovResendMailErr);
@@ -246,7 +244,7 @@ export function AgentOverviewTab({
                         className="px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-50"
                         style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}
                       >
-                        {o.status === 'supply_reserved' ? ss.retryDelivery : ss.payRetryFundingBtn}
+                        {ss.retryDelivery}
                       </button>
                     )}
                     {o.status === 'delivered' && o.public_order_no && (

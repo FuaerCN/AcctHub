@@ -3,8 +3,10 @@ import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { authApi } from '../api/auth.api';
 import { ApiRequestError, getAuthScope, getAuthToken, setAuthToken } from '../api/http';
+import { acceptSession } from '../api/platform';
 import { invitation } from '../app/invitation';
 import { SocialLoginButtons } from '../features/oauth/SocialLoginButtons';
+import { host } from '../host';
 import { fmt } from '../i18n';
 import { useCommonModalsI18n } from '../i18n/namespaces/common-modals';
 import { useExtensionsI18n } from '../i18n/namespaces/extensions';
@@ -166,15 +168,16 @@ export function AuthModal({ open, bootstrap, onClose, onSuccess }: AuthModalProp
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const Login = host.Login;
+  const handleSubmit = async (e?: React.FormEvent, authenticate?: () => Promise<string>) => {
+    e?.preventDefault();
     if (submitBusyRef.current || loading) return;
     const reqSeq = ++authSeqRef.current;
     submitBusyRef.current = true;
     setError('');
     setLoading(true);
     try {
-      if (mode === 'forgot') {
+      if (!authenticate && mode === 'forgot') {
         await resetPasswordMutation.mutateAsync({
           email: email.trim(),
           code: resetCode.trim(),
@@ -193,8 +196,9 @@ export function AuthModal({ open, bootstrap, onClose, onSuccess }: AuthModalProp
       }
       const priorScope = getAuthScope();
       const priorToken = getAuthToken();
-      const res =
-        mode === 'login'
+      const res = authenticate
+        ? await acceptSession(await authenticate())
+        : mode === 'login'
           ? await loginMutation.mutateAsync({
               email,
               password,
@@ -275,6 +279,7 @@ export function AuthModal({ open, bootstrap, onClose, onSuccess }: AuthModalProp
           </button>
         </div>
 
+        {Login && <Login signIn={(start) => void handleSubmit(undefined, start)} />}
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           {mode === 'register' && (
             <div>

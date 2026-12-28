@@ -2,12 +2,15 @@ import { z } from 'zod';
 import { type Navigation, navigation } from '../../../../../packages/contracts/navigation';
 import { catalog, type Offer } from '../../../../../packages/contracts/store';
 import { api } from '../../../shop';
+import { host } from '../host';
 import type { BootstrapPayload, Product, UserProfile } from '../types';
 import { directMethods, methods } from './direct-payment';
 import { ApiRequestError, getAuthToken } from './http';
 
 const requested = new URLSearchParams(location.search).get('shop') ?? 'main';
 export async function shop() {
+  const token = getAuthToken();
+  if (host.branchSession && token) return (await api(person, token, '/auth/me')).slug;
   const { slug } = await api(z.object({ slug: z.string().nullable() }), '', '/site');
   return z
     .string()
@@ -65,7 +68,9 @@ export async function enter(input: {
     { method: 'POST', body: JSON.stringify({ ...fields, slug: await shop() }) }
   );
   if (!('token' in res)) throw new ApiRequestError('TOTP', 401, 'TOTP_REQUIRED');
-  const token = res.token;
+  return acceptSession(res.token);
+}
+export async function acceptSession(token: string) {
   try {
     return { token, user: await identify(token) };
   } catch (error) {
@@ -203,7 +208,10 @@ export function directory(
           },
         ]
       : [],
-    payment_methods: [{ id: 'balance', name: 'CNY', enabled: 1, description: '' }],
+    payment_methods: [
+      { id: 'balance', name: 'CNY', enabled: 1, description: '' },
+      ...(host.checkout?.methods ?? []),
+    ],
   };
   const tree: Navigation = groups.map((g) => ({
     id: g.id,
@@ -241,14 +249,15 @@ export async function loadDirectory() {
   );
   for (const item of result.items)
     item.require_login = !!item.require_login || !(policy.overrides[item.slug] ?? policy.enabled);
-  for (const id of policy.methods)
-    if (Object.hasOwn(methods, id))
-      result.bootstrap.payment_methods.push({
-        id,
-        name: methods[id as keyof typeof methods],
-        enabled: 1,
-        description: '',
-      });
+  if (!host.checkout)
+    for (const id of policy.methods)
+      if (Object.hasOwn(methods, id))
+        result.bootstrap.payment_methods.push({
+          id,
+          name: methods[id as keyof typeof methods],
+          enabled: 1,
+          description: '',
+        });
   return result;
 }
 async function readDirectory() {
@@ -285,7 +294,8 @@ async function readDirectory() {
       info.sections ?? [],
       info.presentation
     );
-    result.bootstrap.payment_methods.push(...(await directMethods(session).catch(() => [])));
+    if (!host.checkout)
+      result.bootstrap.payment_methods.push(...(await directMethods(session).catch(() => [])));
     return result;
   }
   const data = await api(

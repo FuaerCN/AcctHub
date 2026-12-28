@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { api } from '../../../shop';
+import { host } from '../host';
 import { session } from './orders.api';
 
 const fiat = z.enum(['Stripe', 'Alipay', 'Epay']);
@@ -56,6 +57,7 @@ function fromChain(item: z.infer<typeof chain>): Receipt {
 
 export async function rechargeHistory(signal?: AbortSignal) {
   const token = session();
+  if (host.topup) return host.topup.history(token, signal);
   const methods: Method[] = [];
   const items: Receipt[] = [];
   const unavailable: string[] = [];
@@ -80,6 +82,7 @@ export async function rechargeHistory(signal?: AbortSignal) {
 }
 
 export async function recharge(input: RechargeInput, token = session()): Promise<Receipt> {
+  if (host.topup) return host.topup.submit(token, input);
   const { method, requestId, cents, channel } = input;
   const command = { cents, requestId };
 
@@ -110,6 +113,7 @@ export async function currentReceipt(
   signal?: AbortSignal,
   token = session()
 ): Promise<Receipt> {
+  if (host.topup) return item;
   if (item.chain) {
     const result = await api(chains, token, '/usdt', { signal });
     const row = result.items.find(

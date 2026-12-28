@@ -258,7 +258,6 @@ const extraReaders = {
   checkout_payments: ['packages/branches', 'packages/operations', 'packages/finance', 'packages/support'],
   checkouts: [
     'packages/identity',
-    'packages/branches',
     'packages/finance',
     'packages/assets',
     'packages/sites',

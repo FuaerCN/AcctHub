@@ -1,6 +1,6 @@
 import { consign } from '../../api/branch-content';
 /**
- * 代理分站独立订单检索 & 本店注册会员列表面板（带本地化状态徽标、直收补扣底价结算与服务端分页）
+ * 代理分站独立订单检索 & 本店注册会员列表面板（带本地化状态徽标、代销预留交付与服务端分页）
  */
 
 import { Loader2, Search, Users } from 'lucide-react';
@@ -19,7 +19,7 @@ import {
   useAgentStoreMembersQuery,
   useAgentStoreOrdersQuery,
   useResendAgentOrderEmailMutation,
-  useRetryAgentOrderFundingMutation,
+  useRetryAgentOrderDeliveryMutation,
 } from '../../queries/agent-ops.queries';
 import { resolveClampedServerPage } from '../admin/admin-order-status';
 
@@ -47,8 +47,6 @@ export function resolveAgentStoreOrderStatusMeta(
       return { label: ac.ordStatusDispatching, bg: 'var(--warning-soft)', color: 'var(--warning)' };
     case 'supply_reserved':
       return { label: ss.supplyReserved, bg: 'var(--accent-soft)', color: 'var(--accent)' };
-    case 'awaiting_agent_funding':
-      return { label: ss.payAwaitingFundingBadge, bg: 'var(--warning-soft)', color: 'var(--warning)' };
     case 'grouping':
       return { label: cm.statusGrouping, bg: 'var(--accent-soft)', color: 'var(--accent)' };
     case 'risk_review':
@@ -92,7 +90,7 @@ export function AgentStoreOrdersTab({ onRefreshUser }: { onRefreshUser?: () => v
     };
   }, []);
 
-  const retryFundingMutation = useRetryAgentOrderFundingMutation();
+  const retryDeliveryMutation = useRetryAgentOrderDeliveryMutation();
   const resendEmailMutation = useResendAgentOrderEmailMutation();
 
   const runOrderAction = async (orderNo: string, task: () => Promise<void>) => {
@@ -215,7 +213,6 @@ export function AgentStoreOrdersTab({ onRefreshUser }: { onRefreshUser?: () => v
           <option value="pending_payment">{rf.ordFilterPendingPay}</option>
           <option value="paid">{rf.ordFilterPaid}</option>
           <option value="supply_reserved">{ss.supplyReserved}</option>
-          <option value="awaiting_agent_funding">{ss.payAwaitingFundingBadge}</option>
           <option value="grouping">{cm.statusGrouping}</option>
           <option value="risk_review">{rf.ordFilterRiskReview}</option>
           <option value="fulfillment_failed">{rf.ordFilterFailed}</option>
@@ -328,24 +325,22 @@ export function AgentStoreOrdersTab({ onRefreshUser }: { onRefreshUser?: () => v
                           >
                             {statusMeta.label}
                           </span>
-                          {(o.status === 'supply_reserved' || o.status === 'awaiting_agent_funding') && (
+                          {o.status === 'supply_reserved' && (
                             <button
                               type="button"
                               disabled={busyOrderNo !== null}
                               onClick={() =>
                                 void runOrderAction(o.order_no, async () => {
-                                  await retryFundingMutation.mutateAsync(o.order_no);
+                                  await retryDeliveryMutation.mutateAsync(o.order_no);
                                   if (!mountedRef.current) return;
-                                  toast.auto(
-                                    o.status === 'supply_reserved' ? ss.deliveryDone : ss.payRetryFundingToast
-                                  );
+                                  toast.auto(ss.deliveryDone);
                                   onRefreshUser?.();
                                 })
                               }
                               className="min-h-8 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
                               style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}
                             >
-                              {o.status === 'supply_reserved' ? ss.retryDelivery : ss.payRetryFundingBtn}
+                              {ss.retryDelivery}
                             </button>
                           )}
                           {o.status === 'delivered' && o.public_order_no && (

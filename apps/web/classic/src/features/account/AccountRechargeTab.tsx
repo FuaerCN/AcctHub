@@ -1,3 +1,4 @@
+import { host } from '../../host';
 import { CheckoutHistory } from './CheckoutHistory';
 /**
  * 会员中心充值中心 Tab（在线余额充值与 CDK 卡密兑换）
@@ -39,8 +40,8 @@ export function AccountRechargeTab({
   const invalidateAccount = useInvalidateAccount();
   const rechargeIntent = useAccountRechargeIntentMutation();
   const redeemCdkMutation = useRedeemCdkMutation();
-  const minTopup = bootstrap?.recharge?.min_topup ?? DEFAULT_MIN_TOPUP_AMOUNT;
-  const maxTopup = bootstrap?.recharge?.max_topup ?? MAX_TOPUP_AMOUNT;
+  const minTopup = host.topup?.amount ?? bootstrap?.recharge?.min_topup ?? DEFAULT_MIN_TOPUP_AMOUNT;
+  const maxTopup = host.topup?.amount ?? bootstrap?.recharge?.max_topup ?? MAX_TOPUP_AMOUNT;
   const rawCdkPurchaseUrl = bootstrap?.recharge?.cdk_purchase_url || '';
   const cdkPurchaseUrl = isSafeNavigateUrl(rawCdkPurchaseUrl) ? rawCdkPurchaseUrl.trim() : '';
   const cdkPurchaseLabel = bootstrap?.recharge?.cdk_purchase_label || acc.cdkBuyExternalDefaultBtn;
@@ -223,7 +224,7 @@ export function AccountRechargeTab({
               </div>
             )
           )}
-          {provider === 'Epay' && (
+          {provider === 'Epay' && !host.topup && (
             <select
               aria-label="Epay"
               className="acct-input"

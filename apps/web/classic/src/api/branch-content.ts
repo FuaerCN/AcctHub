@@ -7,11 +7,11 @@ import { key, yuan } from './platform';
 import type { AgentCouponItem, AgentHelpItem } from './tenant-agent.api';
 
 const pageSchema = { total: z.number(), page: z.number(), limit: z.number() };
-export function fundOrder(id: string) {
+export function deliverOrder(id: string) {
   return api(
     z.object({ ok: z.boolean(), status: z.string() }),
     session(),
-    `/branches/orders/${z.uuid().parse(id)}/fund`,
+    `/branches/orders/${z.uuid().parse(id)}/deliver`,
     post({})
   );
 }

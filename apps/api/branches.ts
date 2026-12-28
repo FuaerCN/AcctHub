@@ -17,7 +17,7 @@ import { available, command, list, openBranch } from '../../packages/branches/in
 import { apply, priceInput, styleInput } from '../../packages/branches/prices.ts';
 import { allowance } from '../../packages/identity/index.ts';
 import { hosts, mappedSlug } from '../../packages/sites/index.ts';
-import { agreement, authorizeSupply, fund } from '../../packages/store/consignment.ts';
+import { agreement, authorizeSupply, deliverSupply } from '../../packages/store/consignment.ts';
 import type { Actor } from '../../packages/store/index.ts';
 import { installGovernance } from './governance.ts';
 
@@ -48,12 +48,12 @@ export function installBranches(
     if (!parsed.success) return c.json({ code: 'INVALID' }, 400);
     return c.json(await authorizeSupply(db, actor, parsed.data));
   });
-  app.post('/api/branches/orders/:id/fund', async (c) => {
+  app.post('/api/branches/orders/:id/deliver', async (c) => {
     const actor = c.get('actor');
     if (actor.role !== 'agent') return c.json({ code: 'FORBIDDEN' }, 403);
     const id = z.uuid().safeParse(c.req.param('id'));
     if (!id.success) return c.json({ code: 'INVALID' }, 400);
-    return c.json(await fund(db, id.data, actor));
+    return c.json(await deliverSupply(db, id.data, actor));
   });
   app.get('/api/branches/summary', async (c) => {
     const actor = c.get('actor');

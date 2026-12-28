@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { type BuyCommand, checkout } from '../../../../../packages/contracts/store';
 import { api } from '../../../shop';
 import { paymentRequest } from '../../../tender';
+import { host } from '../host';
 import type { OrderRecord, PaymentIntentInfo } from '../types';
 import { currentReceipt, type Method, recharge } from './recharge.api';
 
@@ -36,7 +37,7 @@ function method(name: string): Method {
   return z.enum(['TRC20', 'ERC20', 'BEP20']).parse(name.slice(5).toUpperCase());
 }
 export async function startCheckout(token: string, command: BuyCommand, name: string) {
-  const selected = channel.parse(name);
+  const selected = channel.parse(host.checkout?.channel(name) ?? name);
   if (selected === 'stripe' && BigInt(command.expectedCents) < 500n) throw new Error('INVALID');
   const held = await api(checkout, token, '/checkout', post(command));
   if (
@@ -45,10 +46,15 @@ export async function startCheckout(token: string, command: BuyCommand, name: st
     held.sku !== command.sku
   )
     throw new Error('CONFLICT');
-  return payHeld(token, held, selected);
+  return payHeld(token, held, selected, name);
 }
 
-async function payHeld(token: string, held: z.infer<typeof checkout>, selected: z.infer<typeof channel>) {
+async function payHeld(
+  token: string,
+  held: z.infer<typeof checkout>,
+  selected: z.infer<typeof channel>,
+  methodName?: string
+) {
   const [type, variant] = selected.split('_');
   const provider = source.parse(type);
   const network = method(selected);
@@ -59,14 +65,17 @@ async function payHeld(token: string, held: z.infer<typeof checkout>, selected: 
     provider === 'usdt' ? network : variant
   );
   if (request.cents !== held.expectedCents) throw new Error('CONFLICT');
-  const receipt: import('./recharge.api').Receipt = await recharge(
-    {
-      ...request,
-      method: network,
-      channel: variant === 'wxpay' ? 'wxpay' : 'alipay',
-    },
-    token
-  );
+  const receipt: import('./recharge.api').Receipt = host.checkout
+    ? { id: request.requestId, method: network, cents: request.cents, state: 'pending' }
+    : await recharge(
+        {
+          ...request,
+          method: network,
+          channel: variant === 'wxpay' ? 'wxpay' : 'alipay',
+        },
+        token
+      );
+  host.checkout?.prepare(request.requestId, methodName, held.title);
   const amount = Number(request.cents) / 100;
   const intent: PaymentIntentInfo = {
     intent_no: request.requestId,
@@ -84,7 +93,7 @@ async function payHeld(token: string, held: z.infer<typeof checkout>, selected: 
     contract: receipt.chain?.contract,
     required: receipt.chain?.required,
     status: 'pending',
-    ...{ receiptId: receipt.id },
+    ...(!host.checkout ? { receiptId: receipt.id } : {}),
   };
   const order: OrderRecord = {
     order_no: held.requestId,

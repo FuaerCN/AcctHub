@@ -51,7 +51,7 @@ export function hasSettledPostPayOrderHandoff(
       (order.status === 'delivered' ||
         order.status === 'grouping' ||
         order.status === 'paid' ||
-        order.status === 'awaiting_agent_funding')
+        order.status === 'supply_reserved')
   );
 }
 

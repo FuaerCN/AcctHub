@@ -8,7 +8,7 @@ const ACTIVE_POST_PAY_DELIVERY_STATUSES = new Set([
   'processing',
   'upstream_pending',
   'grouping',
-  'awaiting_agent_funding',
+  'supply_reserved',
 ]);
 
 /** 统一在订单支付/交付后推送全局气泡提示，并附带「我的订单」或「查单」快捷入口 */

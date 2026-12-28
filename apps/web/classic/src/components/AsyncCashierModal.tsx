@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import { Check, CheckCircle2, Clock, Copy, ExternalLink, Loader2, RefreshCw, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { chainProof } from '../api/recharge.api';
+import { host } from '../host';
 import { fmt, useI18n } from '../i18n';
 import { useCommonModalsI18n } from '../i18n/namespaces/common-modals';
 import { toast } from '../lib/toast';
@@ -249,6 +250,18 @@ export function AsyncCashierModal({
     );
   }
 
+  const Cashier = host.checkout?.Cashier;
+  if (Cashier && liveIntent.biz_type === 'order' && liveIntent.status === 'pending') {
+    return (
+      <Cashier
+        key={liveIntent.intent_no}
+        intent={liveIntent}
+        token={guestToken}
+        close={onClose}
+        refresh={() => query.refetch({ throwOnError: true })}
+      />
+    );
+  }
   const awaitingCredit = isWalletRechargeAwaitingCredit(liveIntent);
   const awaitingDelivery = isOrderAwaitingDelivery(liveIntent, matchedQueryData?.order);
   const deliveryFailed = isCashierDeliveryFailed(liveIntent, matchedQueryData?.order);

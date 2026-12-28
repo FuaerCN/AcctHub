@@ -238,7 +238,7 @@ export function AdminOrdersTab({
               <option value="pending_payment">{rf.ordFilterPendingPay}</option>
               <option value="paid">{rf.ordFilterPaid}</option>
               <option value="upstream_pending">{ac.ordStatusDispatching}</option>
-              <option value="awaiting_agent_funding">{ss.payAwaitingFundingBadge}</option>
+              <option value="supply_reserved">{ss.supplyReserved}</option>
               <option value="grouping">{cm.statusGrouping}</option>
               <option value="fulfillment_failed">{rf.ordFilterFailed}</option>
               <option value="refunded">{rf.ordFilterRefunded}</option>

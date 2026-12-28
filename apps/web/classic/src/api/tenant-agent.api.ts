@@ -175,7 +175,7 @@ export const tenantAgentApi = {
   listOwnPaymentPlugins: () => listPlugins(branchSession()),
   updateOwnPaymentPlugin: (id: string, payload: { enabled?: boolean; config?: Record<string, unknown> }) =>
     savePlugin(branchSession(), id, payload),
-  retryOrderFunding: desk.fundOrder,
+  retryOrderDelivery: desk.deliverOrder,
   listStoreOrders: (params: { q?: string; status?: string; page?: number; limit?: number } = {}) => {
     const sp = new URLSearchParams();
     if (params.q) sp.set('q', params.q);

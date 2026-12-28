@@ -38,7 +38,7 @@ export function resolveAdminOrderStatusMeta(
   const bg =
     status === 'refunded' || status === 'fulfillment_failed' || status === 'risk_review'
       ? 'var(--danger-soft)'
-      : status === 'upstream_pending' || status === 'awaiting_agent_funding' || status === 'pending_payment'
+      : status === 'upstream_pending' || status === 'supply_reserved' || status === 'pending_payment'
         ? 'var(--warning-soft)'
         : status === 'grouping'
           ? 'var(--accent-soft)'
@@ -46,7 +46,7 @@ export function resolveAdminOrderStatusMeta(
   const color =
     status === 'refunded' || status === 'fulfillment_failed' || status === 'risk_review'
       ? 'var(--danger)'
-      : status === 'upstream_pending' || status === 'awaiting_agent_funding' || status === 'pending_payment'
+      : status === 'upstream_pending' || status === 'supply_reserved' || status === 'pending_payment'
         ? 'var(--warning)'
         : status === 'grouping'
           ? 'var(--accent)'
@@ -61,8 +61,8 @@ export function resolveAdminOrderStatusMeta(
           ? ac.ordStatusDelivered
           : status === 'upstream_pending'
             ? ac.ordStatusDispatching
-            : status === 'awaiting_agent_funding'
-              ? ss.payAwaitingFundingBadge
+            : status === 'supply_reserved'
+              ? ss.supplyReserved
               : status === 'grouping'
                 ? cm.statusGrouping
                 : status === 'pending_payment'

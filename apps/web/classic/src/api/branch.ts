@@ -5,6 +5,7 @@ import type {
   AgentTierDto,
   AgentWithdrawalRecordDto,
 } from '../../shared/contracts/agent.contract';
+import { host } from '../host';
 import { getAuthScope, getAuthToken, subscribeAuthChanges } from './http';
 import { session } from './orders.api';
 import { key, leave, yuan } from './platform';
@@ -309,6 +310,23 @@ async function extras() {
   };
 }
 export type Workbench = AgentMeDto & { branch?: Branch; origin?: string | null; parentSlug?: string };
+let connecting: { scope: string; task: Promise<void> } | undefined;
+async function enterBranch(token: string) {
+  const scope = getAuthScope();
+  if (currentBranch() || !host.branchSession) return;
+  if (connecting?.scope === scope) return connecting.task;
+  const task = host
+    .branchSession(token)
+    .then((result) => {
+      if (scope !== getAuthScope()) throw new Error('STALE');
+      active = { id: ++branchId, scope, ...result };
+    })
+    .finally(() => {
+      if (connecting?.scope === scope) connecting = undefined;
+    });
+  connecting = { scope, task };
+  return task;
+}
 export async function me(): Promise<Workbench> {
   const token = session();
   const account = await api(
@@ -316,6 +334,7 @@ export async function me(): Promise<Workbench> {
     token,
     '/auth/me'
   );
+  if (account.role === 'agent') await enterBranch(token);
   const { data, tiers, paid } = await levels();
   const wallet = await funds();
   const summary = account.role === 'agent' ? await api(detail, token, '/branches/summary') : null;

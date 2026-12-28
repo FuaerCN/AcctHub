@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { holdRefund } from '../finance/refund-routing.ts';
 import { balance, post } from '../ledger/index.ts';
 import { cancelCheckout, lockRequest } from './checkout.ts';
-import { fund } from './consignment.ts';
+import { deliverSupply } from './consignment.ts';
 import { type Actor, buy, Conflict } from './index.ts';
 
 export const tender = z
@@ -25,8 +25,8 @@ export function preparePayment(db: Db, { tenant, buyer }: Actor, id: string, inp
   return db.transaction(async (tx) => {
     const [checkout] = await tx.execute<{
       due: string;
-    }>(sql`select (price-promo_cents)::text as due from checkouts h
-      where (h.supply_order is not null or not exists(select 1 from consignment_offers s where s.tenant=h.tenant and s.sku=h.sku)) and tenant=${tenant} and buyer=${buyer} and request_id=${id} and state='pending' and expires_at>clock_timestamp() for update`);
+    }>(sql`select (price-promo_cents)::text as due from checkouts
+      where tenant=${tenant} and buyer=${buyer} and request_id=${id} and state='pending' and expires_at>clock_timestamp() for update`);
     if (!checkout) throw new Conflict('ORDER_FINAL');
     const { provider, cents } = input;
     const method = input.method ?? '';
@@ -70,8 +70,8 @@ export async function receive(
         price: string;
         coupon: string | null;
         promo: string | null;
-      }>(sql`select instant,sku,price::text,coupon,nullif(promo_cents,0)::text as promo from checkouts h
-      where (h.supply_order is not null or not exists(select 1 from consignment_offers s where s.tenant=h.tenant and s.sku=h.sku)) and tenant=${tenant} and buyer=${buyer} and request_id=${link.checkout_id} and state='pending' and expires_at>clock_timestamp() for update`)
+      }>(sql`select instant,sku,price::text,coupon,nullif(promo_cents,0)::text as promo from checkouts
+      where tenant=${tenant} and buyer=${buyer} and request_id=${link.checkout_id} and state='pending' and expires_at>clock_timestamp() for update`)
     : [];
   if (held) await tx.execute(sql`select 1 from offers where tenant=${tenant} and sku=${held.sku} for update`);
   await post(
@@ -121,7 +121,7 @@ export async function receive(
     );
     if (pending) {
       try {
-        await fund(tx, pending.id, { tenant, buyer }, true);
+        await deliverSupply(tx, pending.id, { tenant, buyer }, true);
       } catch (error) {
         const cause = error instanceof Error ? error.cause : null;
         if (

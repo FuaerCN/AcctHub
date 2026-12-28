@@ -1,3 +1,4 @@
+import { host } from '../../host';
 /**
  * 合作代理与分站运营工作台主壳容器（严格分站域名自治：主站/异站一键 SSO 免登直达分站独立域名）
  */
@@ -374,7 +375,9 @@ export function AgentPortalPage({
             />
           </Suspense>
 
-          {meData && <BranchAccess data={meData} changed={() => refreshBranch((n) => n + 1)} />}
+          {!host.branchSession && meData && (
+            <BranchAccess data={meData} changed={() => refreshBranch((n) => n + 1)} />
+          )}
           {activeTab === 'overview' && (
             <Suspense fallback={loadingFallback(ag.loadingProducts)}>
               <LazyAgentOverviewTab
