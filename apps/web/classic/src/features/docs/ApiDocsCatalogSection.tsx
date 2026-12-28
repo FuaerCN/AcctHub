@@ -62,7 +62,7 @@ export function ApiDocsCatalogSection({
         onSelectGroup={onSelectGroup}
       />
 
-      <main className="flex-1 min-w-0 space-y-6">
+      <main className="w-full min-w-0 lg:flex-1 space-y-6 [overflow-wrap:anywhere]">
         {heroSection}
         <div className="space-y-5">
           {visibleEndpoints.map((ep) => (

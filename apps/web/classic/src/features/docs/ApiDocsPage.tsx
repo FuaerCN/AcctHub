@@ -275,7 +275,7 @@ export function ApiDocsPage({ user }: { user: UserProfile | null }) {
             {d.sandboxTitleSuffix}
           </div>
           <div
-            className="inline-flex rounded-full border p-0.5 text-xs"
+            className="inline-flex flex-wrap rounded-2xl sm:rounded-full border p-0.5 text-xs"
             style={{ borderColor: 'var(--border-color)', backgroundColor: 'var(--bg-surface)' }}
           >
             {(['curl', 'ts', 'go'] as const).map((l) => (

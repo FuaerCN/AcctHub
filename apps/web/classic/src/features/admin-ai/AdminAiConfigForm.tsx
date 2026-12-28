@@ -110,7 +110,10 @@ export function AdminAiConfigForm({
                   <CheckCircle2 className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
                 )}
               </div>
-              <p className="text-[11px] leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
+              <p
+                className="text-[11px] leading-relaxed [overflow-wrap:anywhere]"
+                style={{ color: 'var(--ink-secondary)' }}
+              >
                 {card.desc}
               </p>
             </button>

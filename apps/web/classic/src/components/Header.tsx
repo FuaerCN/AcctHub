@@ -148,21 +148,21 @@ export function Header({
 
   return (
     <header
-      className="sticky top-0 z-30 border-b backdrop-blur-md"
+      className="sticky top-0 lg:max-xl:-top-16 z-30 border-b backdrop-blur-md"
       style={{
         borderColor: 'var(--border-color)',
         backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 90%, transparent)',
       }}
     >
-      <div className="classic-mast max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <div className="classic-mast max-w-[1440px] mx-auto px-4 md:px-6 h-16 flex items-center justify-between gap-4">
         {/* 左侧：品牌印章（文字与标识垂直居中对齐） */}
-        <Link to="/" className="inline-flex items-center gap-2.5 shrink-0 group no-underline h-8">
+        <Link to="/" className="inline-flex items-center gap-2.5 min-w-0 group no-underline h-8">
           <BrandMark
             logoUrl={brandLogoUrl}
             className="w-8 h-8 shrink-0 transition-transform duration-200 group-hover:scale-105"
           />
           <span
-            className="font-editorial brand-wordmark text-[22px] font-semibold tracking-tight whitespace-nowrap"
+            className="font-editorial brand-wordmark truncate text-[18px] min-[360px]:text-[22px] font-semibold tracking-tight whitespace-nowrap"
             style={{ color: 'var(--ink-primary)' }}
           >
             {brandName}
@@ -171,7 +171,7 @@ export function Header({
 
         {/* 居中：单行导航（不换行） */}
         <nav
-          className="hidden lg:flex items-center gap-0.5 xl:gap-1 min-w-0"
+          className="hidden xl:flex items-center gap-1 min-w-0 xl:max-[88rem]:gap-0 xl:max-[88rem]:[&>*]:px-1.5"
           aria-label={m.hdrPrimaryNavAria}
         >
           {navLinks.map((item) => {
@@ -263,7 +263,7 @@ export function Header({
             <Search className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden 2xl:inline">{m.hdrSearchShort}</span>
             <kbd
-              className="hidden sm:inline-block font-mono-num text-[10px] px-1.5 py-0.5 rounded leading-none"
+              className="hidden md:max-xl:inline-block min-[88rem]:inline-block font-mono-num text-[10px] px-1.5 py-0.5 rounded leading-none"
               style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--ink-muted)' }}
             >
               ⌘K
@@ -355,7 +355,7 @@ export function Header({
               onPointerEnter={prefetchAuthModalChunk}
               onFocus={prefetchAuthModalChunk}
               onClick={onOpenAuth}
-              className="h-9 px-4 rounded-full text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              className="h-9 px-2 sm:px-4 rounded-full text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0"
               style={{
                 backgroundColor: 'var(--ink-primary)',
                 color: 'var(--bg-canvas)',
@@ -370,7 +370,7 @@ export function Header({
       {/* 移动端 / 平板紧凑横向导航栏 */}
       <nav
         aria-label={m.hdrPrimaryNavAria}
-        className="flex lg:hidden items-center gap-1 overflow-x-auto px-4 py-2 border-t text-xs"
+        className="flex xl:hidden items-center gap-1 overflow-x-auto px-4 py-2 border-t text-xs"
         style={{ borderColor: 'var(--border-color)' }}
       >
         {navLinks.map((item) => (

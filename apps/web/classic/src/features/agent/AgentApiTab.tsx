@@ -109,7 +109,7 @@ export function AgentApiTab({ agent, myDiscountFloor, apiBaseOrigin, onToast, on
 
         <div className="flex flex-wrap items-center gap-2">
           <div
-            className="flex-1 min-w-[240px] px-4 py-2.5 rounded-xl border font-mono-num text-xs truncate"
+            className="flex-1 min-w-0 basis-full sm:basis-[240px] px-4 py-2.5 rounded-xl border font-mono-num text-xs truncate"
             style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-canvas)' }}
           >
             {currentKey}
@@ -159,7 +159,7 @@ export function AgentApiTab({ agent, myDiscountFloor, apiBaseOrigin, onToast, on
             <Terminal className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
             {ag.apiParamsHeading}
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 font-mono-num text-[11.5px]">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 font-mono-num text-[11.5px] [overflow-wrap:anywhere]">
             <div>
               {ag.apiCatalogEndpoint}
               <span style={{ color: 'var(--accent)' }}>{apiBaseOrigin}/api/reseller/v1/products</span>

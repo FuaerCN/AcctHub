@@ -31,7 +31,7 @@ export const ProductSpecSelector = memo(function ProductSpecSelector({
   if (specs.length === 0) return null;
 
   return (
-    <fieldset className="border-0 p-0 m-0 min-w-0" aria-label={sf.selectSpecTitle}>
+    <fieldset className="border-0 p-0 min-w-0" aria-label={sf.selectSpecTitle}>
       <div className="text-xs font-semibold mb-2">{sf.selectSpecTitle}</div>
       <div className="space-y-2">
         {specs.map((spec, idx) => {

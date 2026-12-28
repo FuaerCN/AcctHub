@@ -172,7 +172,7 @@ export function CategoryGroupPane({
                   </span>
                 </div>
                 <div
-                  className="text-[10.5px] font-mono-num mt-0.5 flex items-center gap-1.5"
+                  className="text-[10.5px] font-mono-num mt-0.5 flex flex-wrap items-center gap-1.5"
                   style={{ color: 'var(--ink-muted)' }}
                 >
                   <span>{fmt(act.grpItemCats, { count: st.cats })}</span>

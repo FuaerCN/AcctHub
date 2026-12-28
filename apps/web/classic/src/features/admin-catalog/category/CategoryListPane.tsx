@@ -97,8 +97,8 @@ export function CategoryListPane({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="relative">
+        <div className="flex items-center flex-wrap gap-2 sm:shrink-0">
+          <div className="relative min-w-0 flex-1 sm:flex-none">
             <Search
               className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2"
               style={{ color: 'var(--ink-muted)' }}
@@ -107,7 +107,7 @@ export function CategoryListPane({
               value={catQuery}
               onChange={(e) => onQueryChange(e.target.value)}
               placeholder={act.catSearchPlaceholder}
-              className="acct-input h-8 pl-8 pr-2.5 py-0 text-xs w-40 sm:w-48"
+              className="acct-input h-8 pl-8 pr-2.5 py-0 text-xs w-full sm:w-48"
             />
           </div>
           <button
@@ -182,7 +182,7 @@ export function CategoryListPane({
                     opacity: dragCatId === c.id ? 0.55 : 1,
                   }}
                 >
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <div className="flex items-center gap-3 min-w-0 basis-full sm:flex-1">
                     {canReorderCats && (
                       <span
                         className="cursor-grab active:cursor-grabbing p-0.5 shrink-0"
@@ -222,7 +222,7 @@ export function CategoryListPane({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0 ml-auto">
+                  <div className="flex flex-wrap items-center gap-2 max-w-full ml-auto">
                     <button
                       type="button"
                       onClick={() => onJumpToCategoryProducts(c.id)}

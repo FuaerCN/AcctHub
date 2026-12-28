@@ -143,7 +143,7 @@ export const UpstreamSourcesTab = memo(function UpstreamSourcesTab({
           return (
             <div
               key={src.id}
-              className="paper-card rounded-2xl p-5 border space-y-4"
+              className="@container paper-card rounded-2xl p-5 border space-y-4"
               style={{ borderColor: isLowBal ? 'var(--danger)' : 'var(--border-color)' }}
             >
               <div className="flex items-start justify-between gap-3">
@@ -220,7 +220,7 @@ export const UpstreamSourcesTab = memo(function UpstreamSourcesTab({
                 </div>
               </div>
 
-              <div className="grid grid-cols-4 gap-2 text-center">
+              <div className="grid grid-cols-2 @[24rem]:grid-cols-4 gap-2 text-center [overflow-wrap:anywhere]">
                 <div
                   className="p-2.5 rounded-xl border"
                   style={{

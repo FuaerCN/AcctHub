@@ -24,6 +24,37 @@ export async function classicBrowser(origin) {
         errors.push([r.status(), new URL(r.url()).pathname]);
       }
     });
+    const checked = new Set();
+    const checkLayout = async (label) => {
+      if (new URL(origin).hostname !== '127.0.0.1' || checked.has(label)) return;
+      checked.add(label);
+      const initial = page.viewportSize();
+      try {
+        for (const width of [1440, 1280, 1024, 768, 640, 390, 320]) {
+          await page.setViewportSize({ width, height: 900 });
+          const failures = await page.evaluate(async () => {
+            await new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+            );
+            const problems = [];
+            const root = document.documentElement;
+            if (root.scrollWidth > root.clientWidth + 1) problems.push('页面横向溢出');
+            const nav = document.querySelector('.classic-mast > nav');
+            if (nav?.clientWidth && nav.scrollWidth > nav.clientWidth + 1) problems.push('导航挤入工具区');
+            for (const group of document.querySelectorAll('[class*="space-y-"] > fieldset')) {
+              const next = group.nextElementSibling;
+              if (!group.offsetHeight || !next?.offsetHeight) continue;
+              if (next.getBoundingClientRect().top - group.getBoundingClientRect().bottom < 2)
+                problems.push('表单分组间距丢失');
+            }
+            return problems;
+          });
+          assert.deepEqual(failures, [], `${label} ${width}px ${failures.join('、')}`);
+        }
+      } finally {
+        await page.setViewportSize(initial);
+      }
+    };
     const shot = async (label) => {
       await page.waitForLoadState('networkidle');
       await page.evaluate(
@@ -32,6 +63,7 @@ export async function classicBrowser(origin) {
       await expect(page.locator('main .animate-spin:visible,dialog .animate-spin:visible')).toHaveCount(0, {
         timeout: 12000,
       });
+      await checkLayout(label);
       if (process.env.CLASSIC_SCREENSHOTS)
         await page.screenshot({
           animations: 'disabled',
@@ -247,15 +279,21 @@ export async function classicBrowser(origin) {
       await page.getByTestId('header-locale-select').selectOption(language);
       await expect(page.locator('html')).toHaveAttribute('lang', language);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), language);
+      await checkLayout(`locale-${language}`);
     }
     await page.setViewportSize({ width: 1440, height: 900 });
     for (const path of [
       'account',
       'account/security',
+      'account/orders',
+      'account/billing',
+      'account/store',
       '2fa',
       'help',
       'docs',
       'legal/privacy',
+      'legal/terms',
+      'legal/refund',
       'setup',
       'oauth/callback',
       'sso/callback',

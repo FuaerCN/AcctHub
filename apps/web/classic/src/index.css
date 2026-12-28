@@ -707,14 +707,15 @@ dialog.acct-dialog.acct-drawer[open]:where(:not([data-closing])) {
     padding: 10px 12px;
   }
   .classic-mast > a:first-child {
-    grid-column: 1 / 4;
+    grid-column: 1 / 3;
+    gap: 6px;
     overflow: hidden;
   }
   .classic-tools {
     display: contents;
   }
   .classic-tools > :last-child {
-    grid-area: 1 / 4 / 2 / 6;
+    grid-area: 1 / 3 / 2 / 6;
     justify-self: end;
     max-width: 100%;
   }

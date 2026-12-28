@@ -117,13 +117,13 @@ export function AdminProductsTab({
           </select>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onMouseEnter={() => void loadCardLookupModal()}
             onFocus={() => void loadCardLookupModal()}
             onClick={() => setLookupOpen(true)}
-            className="h-9 inline-flex items-center justify-center gap-1.5 px-3.5 rounded-xl border text-xs font-medium cursor-pointer whitespace-nowrap"
+            className="h-9 inline-flex items-center justify-center gap-1.5 px-2 sm:px-3.5 rounded-xl border text-xs font-medium cursor-pointer whitespace-nowrap"
             style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-canvas)' }}
           >
             <Search className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
@@ -132,7 +132,7 @@ export function AdminProductsTab({
           <button
             type="button"
             onClick={onCreateProduct}
-            className="h-9 inline-flex items-center justify-center gap-1.5 px-4 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap"
+            className="h-9 inline-flex items-center justify-center gap-1.5 px-2 sm:px-4 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap"
             style={{ backgroundColor: 'var(--accent)', color: '#FAF9F5' }}
           >
             <Plus className="w-4 h-4" />

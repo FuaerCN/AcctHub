@@ -266,8 +266,8 @@ export function AdminMembersTab({ showToast }: AdminMembersTabProps) {
             </select>
           </div>
 
-          <form onSubmit={handleSearch} className="flex items-center gap-2">
-            <div className="relative">
+          <form onSubmit={handleSearch} className="flex items-center gap-2 w-full sm:w-auto min-w-0">
+            <div className="relative min-w-0 flex-1">
               <Search
                 className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2"
                 style={{ color: 'var(--ink-muted)' }}
@@ -278,7 +278,7 @@ export function AdminMembersTab({ showToast }: AdminMembersTabProps) {
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder={ao.memSearchPlaceholder}
                 aria-label={ao.memSearchPlaceholder}
-                className="acct-input pl-8 py-1.5 text-xs w-56"
+                className="acct-input pl-8 py-1.5 text-xs w-full sm:w-56"
               />
             </div>
             <button

@@ -82,7 +82,7 @@ function AgentPricingProductCardInner({
           borderBottom: isExpanded ? '1px solid var(--border-color)' : 'none',
         }}
       >
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+        <div className="flex items-center gap-2.5 min-w-0 basis-full sm:flex-1">
           <input
             type="checkbox"
             checked={allProdChecked}
@@ -154,7 +154,7 @@ function AgentPricingProductCardInner({
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+        <div className="flex items-center gap-1.5 max-w-full flex-wrap">
           {prodDirtyCount > 0 && (
             <button
               type="button"

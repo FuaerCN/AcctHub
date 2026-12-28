@@ -119,7 +119,7 @@ export function GroupBuySelector({
         </div>
       </div>
 
-      <fieldset className="grid grid-cols-2 gap-2 border-0 p-0 m-0 min-w-0" aria-label={cm.groupBuyCardTitle}>
+      <fieldset className="grid grid-cols-2 gap-2 border-0 p-0 min-w-0" aria-label={cm.groupBuyCardTitle}>
         <button
           type="button"
           aria-pressed={mode === 'regular'}

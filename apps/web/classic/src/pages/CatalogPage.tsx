@@ -246,7 +246,7 @@ export function CatalogPage({
                       e.preventDefault();
                       setAppliedQuery(searchInput.trim());
                     }}
-                    className="flex items-center rounded-full border p-1 pl-3.5 transition-colors"
+                    className="flex min-w-0 max-w-full items-center rounded-full border p-1 pl-3.5 transition-colors"
                     style={{
                       borderColor: 'var(--border-color)',
                       backgroundColor: 'var(--bg-canvas)',
@@ -259,7 +259,7 @@ export function CatalogPage({
                       onChange={(e) => setSearchInput(e.target.value)}
                       aria-label={sf.catSearchPlaceholder}
                       placeholder={sf.catSearchPlaceholder}
-                      className="bg-transparent border-0 outline-none text-xs w-36 sm:w-48"
+                      className="bg-transparent border-0 outline-none text-xs min-w-0 w-36 sm:w-48"
                       style={{ color: 'var(--ink-primary)' }}
                     />
                     {appliedQuery && (
@@ -278,7 +278,7 @@ export function CatalogPage({
                     )}
                     <button
                       type="submit"
-                      className="px-3.5 py-1.5 rounded-full text-xs font-medium cursor-pointer"
+                      className="shrink-0 px-3.5 py-1.5 rounded-full text-xs font-medium cursor-pointer"
                       style={{ backgroundColor: 'var(--ink-primary)', color: 'var(--bg-canvas)' }}
                     >
                       {t.searchBtn}
