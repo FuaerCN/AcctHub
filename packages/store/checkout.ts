@@ -159,7 +159,14 @@ export async function openCheckout(db: Db, actor: Actor, input: BuyCommand, addr
     const { price, discount } = await resolveSale(tx, actor, item, input, 'purchase');
     if (price !== input.expectedCents) throw new Conflict('PRICE_CHANGED');
     await captureForm(tx, actor, input, false);
-    const supply = await reserveSupply(tx, tenant, input.sku, item.cost, item.instant);
+    const supply = await reserveSupply(
+      tx,
+      tenant,
+      input.sku,
+      item.cost,
+      item.instant,
+      input.acceptStandby === true
+    );
     await tx.execute(sql`insert into checkouts(withheld,collector,supply_order,source_address,instant,list_price,tenant,buyer,request_id,sku,title,kind,price,cost,discount,coupon,promo_cents,warranty_days)
       values(${input.acceptStandby ?? false},${input.collector ?? null},${supply},${address ?? null},${item.instant},${item.retail},${tenant},${buyer},${input.requestId},${input.sku},${item.title},${item.kind},${price},${item.cost},${discount},${input.coupon ?? null},${input.promoCents ?? '0'},${item.warranty_days})`);
     await tx.execute(

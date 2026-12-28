@@ -31,7 +31,7 @@ const fields = sql`id,sku,kind,title,price::text,promo_cents::text AS "promoCent
 export async function buy(
   db: Db,
   actor: Actor,
-  input: BuyCommand & { renewal?: true; confirmedTender?: true },
+  input: BuyCommand & { renewal?: true; confirmedTender?: true; fromCollection?: boolean },
   channel: 'store' | 'reseller' = 'store',
   group?: { id: string; price: string },
   bundle?: { id: string; price: string },
@@ -160,8 +160,8 @@ export async function buy(
     }
     if (!hold) await captureForm(tx, actor, input, false);
     const [order] =
-      await tx.execute<Purchase>(sql`insert into purchases(instant,list_price,price_kind,premium,promo_cents,bundle_id,group_id,channel,tenant,buyer,request_id,sku,kind,title,price,cost,warranty_days,coupon,discount)
- values(${ordinary && !input.renewal && item.instant},${hold && !hold.retail ? null : sale.retail},${hold && !hold.retail ? null : sale.kind},${sale.premium},${promo.toString()},${bundle?.id ?? null},${group?.id ?? null},${channel},${tenant},${buyer},${input.requestId},${input.sku},${item.kind},${item.title},${total.toString()},${item.cost},${item.warranty_days},${input.coupon ?? null},${sale.discount}) returning ${fields}`);
+      await tx.execute<Purchase>(sql`insert into purchases(from_collection,instant,list_price,price_kind,premium,promo_cents,bundle_id,group_id,channel,tenant,buyer,request_id,sku,kind,title,price,cost,warranty_days,coupon,discount)
+ values(${channel === 'reseller' && !!input.fromCollection},${ordinary && !input.renewal && item.instant},${hold && !hold.retail ? null : sale.retail},${hold && !hold.retail ? null : sale.kind},${sale.premium},${promo.toString()},${bundle?.id ?? null},${group?.id ?? null},${channel},${tenant},${buyer},${input.requestId},${input.sku},${item.kind},${item.title},${total.toString()},${item.cost},${item.warranty_days},${input.coupon ?? null},${sale.discount}) returning ${fields}`);
     if (hold)
       await tx.execute(
         sql`update checkouts set state='paid',order_id=${order.id},closed_at=clock_timestamp() where tenant=${tenant} and buyer=${buyer} and request_id=${input.requestId}`
@@ -173,7 +173,14 @@ export async function buy(
     if (item.kind === 'card') await reserveCard(tx, tenant, input.sku, order.id, pricing?.selection);
     await plan(tx, tenant, buyer, order.id, sale.cash, BigInt(item.cost));
     if (ordinary && promo === 0n) await planCredit(tx, tenant, order.id);
-    await post(tx, tenant, `reserve:${order.id}`, `wallet:${buyer}`, 'unearned', sale.cash);
+    await post(
+      tx,
+      tenant,
+      `reserve:${order.id}`,
+      channel === 'reseller' && input.fromCollection ? `collection_pending:${order.id}` : `wallet:${buyer}`,
+      'unearned',
+      sale.cash
+    );
     if (promo > 0n && !(await spendCredit(tx, tenant, buyer, order.id, promo)))
       throw new Conflict('INSUFFICIENT');
     const reviewPending =

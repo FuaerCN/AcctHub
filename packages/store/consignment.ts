@@ -37,7 +37,14 @@ export function authorizeSupply(db: Db, actor: Actor, input: z.infer<typeof agre
   });
 }
 
-export async function reserveSupply(tx: Db, tenant: string, sku: string, cost: string, instant: boolean) {
+export async function reserveSupply(
+  tx: Db,
+  tenant: string,
+  sku: string,
+  cost: string,
+  instant: boolean,
+  fromCollection: boolean
+) {
   const [s] = await tx.execute<{
     parent: string;
     agent: string;
@@ -63,7 +70,7 @@ and coalesce((p.rules->>'saas_allow_own_payment_global')::boolean,true) and coal
     const order = await buy(
       db,
       { tenant: s.parent, buyer: s.agent },
-      { requestId: randomUUID(), sku: s.source, expectedCents: s.cents },
+      { requestId: randomUUID(), sku: s.source, expectedCents: s.cents, fromCollection },
       'reseller'
     );
     if (order.kind !== 'license' || order.state !== 'reserved') throw new Conflict('STALE');

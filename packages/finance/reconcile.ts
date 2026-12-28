@@ -8,11 +8,11 @@ export async function checkPurchases(db: PostgresJsDatabase, tenant: string) {
  WITH expected AS (
  SELECT x.kind || ':' || p.id::text AS event,x.debit,x.credit,x.cents
  FROM purchases p CROSS JOIN LATERAL (VALUES
- ('reserve','wallet:' || p.buyer::text,'unearned',p.price-p.promo_cents,true),
+ ('reserve',case when p.from_collection then 'collection_pending:'||p.id else 'wallet:' || p.buyer::text end,'unearned',p.price-p.promo_cents,true),
  ('promo_spend','promo:'||p.buyer::text,'unearned',p.promo_cents,p.promo_cents>0),
  ('sale','unearned','sales',p.price,p.state='claimed'),
  ('cost','cost_of_sales','inventory',p.cost,p.state='claimed' AND p.cost>0),
- ('refund','unearned','wallet:' || p.buyer::text,p.price-p.promo_cents,p.state='refunded'),
+ ('refund','unearned',case when p.from_collection then 'collection_pending:'||p.id else 'wallet:' || p.buyer::text end,p.price-p.promo_cents,p.state='refunded'),
  ('promo_refund','unearned','promo:'||p.buyer::text,p.promo_cents,p.state='refunded' AND p.promo_cents>0)
  ) AS x(kind,debit,credit,cents,required)
  WHERE p.tenant=${tenant} AND x.required
@@ -136,7 +136,7 @@ export async function checkFinance(db: PostgresJsDatabase, tenant: string) {
       ('promo_revoke','promo:'||a.inviter,'promo_expense',r.order_id IS NOT NULL)) x(kind,debit,credit,required)
     WHERE a.tenant=${tenant} AND p.state='claimed' AND x.required
     UNION ALL
-    SELECT 'reversal:'||r.order_id,'sales','wallet:'||p.buyer,p.price-p.promo_cents
+    SELECT 'reversal:'||r.order_id,'sales',case when p.from_collection then 'collection_pending:'||p.id else 'wallet:'||p.buyer end,p.price-p.promo_cents
     FROM order_reversals r JOIN purchases p ON p.tenant=r.tenant AND p.id=r.order_id
     WHERE r.tenant=${tenant} AND p.state='claimed' AND NOT r.via_parts
     UNION ALL
@@ -168,6 +168,7 @@ export async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     ) v(kind,debit,credit,applied) WHERE f.tenant=${tenant} AND NOT f.withheld AND v.applied AND f.cents>0
     UNION ALL
     SELECT event,debit,credit,cents FROM prepurchase_ledger WHERE tenant=${tenant}
+    UNION ALL SELECT event,debit,credit,cents FROM resale_offsets WHERE tenant=${tenant}
     UNION ALL SELECT event,debit,credit,cents FROM withheld_fees WHERE tenant=${tenant}
     UNION ALL SELECT event,debit,credit,cents FROM collection_ledger WHERE tenant=${tenant}
     UNION ALL SELECT event,debit,credit,cents FROM partnership_ledger WHERE tenant=${tenant}

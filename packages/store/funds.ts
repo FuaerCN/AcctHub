@@ -12,7 +12,7 @@ export async function operatingFunds(db: Db, { tenant, buyer, role }: Actor) {
  ), funding as (
   select h.tenant as branch,p.price as amount from owned b join checkouts h on h.tenant=b.branch
    join purchases p on p.id=h.supply_order and p.tenant=${tenant} and p.buyer=${buyer}
-   where p.state='reserved'
+   where p.state='reserved' and not p.from_collection
   union all
   select s.retailer,s.cents from supply_steps s join owned b on b.branch=s.retailer
     where s.payer=${tenant} and s.owner_id=${buyer} and s.state='held' and not s.withheld

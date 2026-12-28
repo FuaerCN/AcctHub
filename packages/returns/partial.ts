@@ -34,7 +34,7 @@ async function read(tx: Db, a: Actor, order: string, lock = false) {
   const [p] = await tx.execute<Sale>(sql`
  select p.buyer,(p.price-p.promo_cents)::text as total,x.request_id as payment,x.provider,coalesce(x.cents,0)::text as channel,
  exists(select from order_reversals where tenant=p.tenant and order_id=p.id) as reversed,
- (p.state<>'claimed' or exists(select from support_credits where tenant=p.tenant and order_id=p.id)
+ (p.from_collection or p.state<>'claimed' or exists(select from support_credits where tenant=p.tenant and order_id=p.id)
  or exists(select from asset_renewals n join purchases u on u.tenant=n.tenant and u.id=n.order_id
     where n.tenant=p.tenant and n.source=p.id and u.state<>'refunded'
     and not exists(select from order_reversals where tenant=u.tenant and order_id=u.id))) as blocked

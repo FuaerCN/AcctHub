@@ -397,174 +397,213 @@ it('预检按券后价提示审核，重复试算不消耗券或库存', async (
   }
 });
 
-it.each(['双击重试交付', '重试交付与退款', '自动供货', '取消预留', '过期预留', '余额竞争', '停用直收'])(
-  '分店直收 %s，父子库存和钱包一致',
-  async (mode) => {
-    const { client, db, actor, tenant, buyer, sku } = await fixture();
-    const parent = randomUUID(),
-      agent = randomUUID(),
-      source = randomUUID();
-    const owner = { tenant: parent, buyer: agent, role: 'agent' as const };
-    try {
-      await client`insert into tenants(tenant,slug) values(${parent},${parent})`;
-      await client`insert into accounts(tenant,buyer,email,password_hash,role) values(${parent},${agent},'supplier@example.org','-','agent')`;
-      await client`insert into branches(parent,agent,branch,administrator) values(${parent},${agent},${tenant},${buyer})`;
-      await client`insert into offers(tenant,sku,title,price,cost,available) values(${parent},${source},'供货',200,100,2)`;
-      await client`update offers set instant=true where tenant=${tenant}`;
+it.each([
+  '备用代收',
+  '双击重试交付',
+  '重试交付与退款',
+  '自动供货',
+  '取消预留',
+  '过期预留',
+  '余额竞争',
+  '停用直收',
+])('分店直收 %s，父子库存和钱包一致', async (mode) => {
+  const { client, db, actor, tenant, buyer, sku } = await fixture();
+  const parent = randomUUID(),
+    agent = randomUUID(),
+    source = randomUUID();
+  const owner = { tenant: parent, buyer: agent, role: 'agent' as const };
+  try {
+    await client`insert into tenants(tenant,slug) values(${parent},${parent})`;
+    await client`insert into accounts(tenant,buyer,email,password_hash,role) values(${parent},${agent},'supplier@example.org','-','agent')`;
+    await client`insert into branches(parent,agent,branch,administrator) values(${parent},${agent},${tenant},${buyer})`;
+    await client`insert into offers(tenant,sku,title,price,cost,available) values(${parent},${source},'供货',200,100,2)`;
+    await client`update offers set instant=true where tenant=${tenant}`;
 
-      const race = mode === '余额竞争';
-      if (race) {
-        await client`update offers set available=2,price=9000,cost=7000 where tenant=${tenant}`;
-        await client`update offers set price=7000 where tenant=${parent}`;
-        await client`insert into shop_fee_rules(tenant,actor,fixed,bps,revision,enabled) values(${parent},${agent},200,0,1,true)`;
-      }
-      await authorizeSupply(db, owner, {
-        branch: tenant,
-        sku,
-        source,
-        cents: race ? '7000' : '200',
-        units: race ? 2 : 1,
+    const race = mode === '余额竞争';
+    if (race) {
+      await client`update offers set available=2,price=9000,cost=7000 where tenant=${tenant}`;
+      await client`update offers set price=7000 where tenant=${parent}`;
+      await client`insert into shop_fee_rules(tenant,actor,fixed,bps,revision,enabled) values(${parent},${agent},200,0,1,true)`;
+    }
+    await authorizeSupply(db, owner, {
+      branch: tenant,
+      sku,
+      source,
+      cents: race ? '7000' : '200',
+      units: race ? 2 : 1,
+    });
+    const input = { sku, requestId: randomUUID(), expectedCents: race ? '9000' : '500', instant: true };
+    await expect(openCheckout(db, actor, input)).rejects.toThrow();
+    expect(await currentCheckout(db, actor)).toBeNull();
+    if (mode === '备用代收') {
+      await client`insert into collection_rules(tenant,branch,actor,merchant,revision,standby) values(${parent},${tenant},${agent},'branch-resale',1,true)`;
+      await client`insert into shop_fee_rules(tenant,actor,fixed,bps,revision,enabled) values(${parent},${agent},50,0,1,true)`;
+      const cmd = { ...input, collector: parent, acceptStandby: true as const };
+      await openCheckout(db, actor, cmd);
+      await cancelCheckout(db, actor, input.requestId);
+      const other = { ...cmd, requestId: randomUUID() };
+      await openCheckout(db, actor, other);
+      const { requestId } = await preparePayment(db, actor, other.requestId, {
+        provider: 'alipay',
+        cents: '500',
       });
-      const input = { sku, requestId: randomUUID(), expectedCents: race ? '9000' : '500', instant: true };
-      await expect(openCheckout(db, actor, input)).rejects.toThrow();
-      expect(await currentCheckout(db, actor)).toBeNull();
-      await post(db, parent, 'fund', 'cash', `wallet:${agent}`, race ? 7200n : 500n);
-      const target = new URL(process.env.ACCT_TEST_URL ?? '');
-      target.username = 'accthub_runtime';
-      target.password = process.env.STORE_RUNTIME_PASSWORD ?? '';
-      const runtime = postgres(target.href, { max: 2 });
-      try {
-        const scoped = tenantDatabase(drizzle(runtime));
-        if (mode === '停用直收') {
-          await client`insert into branch_policy(tenant,actor,rules,revision) values(${parent},${agent},'{"saas_allow_own_payment_global":false}',1)`;
-          await expect(withTenant(tenant, () => openCheckout(scoped, actor, input))).rejects.toThrow('STALE');
-          expect(await balance(db, parent, `wallet:${agent}`)).toBe(500n);
-          expect(await client`select available from offers where tenant=${parent}`).toMatchObject([
-            { available: 2 },
-          ]);
-          return;
-        }
-        if (race) {
-          const second = randomUUID();
-          await client`insert into accounts(tenant,buyer,email,password_hash) values(${tenant},${second},'second@example.org','-')`;
-          const outcomes = await Promise.allSettled(
-            [buyer, second].map((id) =>
-              withTenant(tenant, () =>
-                openCheckout(scoped, { tenant, buyer: id }, { ...input, requestId: randomUUID() })
-              )
+      const id = randomUUID();
+      await client`insert into alipay_topups(id,tenant,buyer,request_id,merchant,app_id,seller_id,cents,state,trade_no,paid_at)
+ values(${id},${tenant},${buyer},${requestId},'branch-resale','2026888838000004','2088888838000001',500,'paid',${id},now())`;
+      await db.transaction((tx) =>
+        receive(tx, 'alipay', { id, tenant, buyer, request_id: requestId, cents: '500' })
+      );
+      expect(await balance(db, parent, `wallet:${agent}`)).toBe(0n);
+      expect(await balance(db, parent, `due_to:${tenant}`)).toBe(250n);
+      expect(await balance(db, tenant, `due_from:${parent}`)).toBe(-250n);
+      const issuer = randomUUID();
+      await client`insert into accounts(tenant,buyer,email,password_hash,role) values(${parent},${issuer},'admin@example.org','-','admin')`;
+      const [sourceOrder] = await client`select id from purchases where tenant=${parent} and state='claimed'`;
+      for (let i = 0; i < 2; i++)
+        await reverse(db, { tenant: parent, buyer: issuer }, sourceOrder.id, '代销采购退回');
+      expect(await balance(db, parent, `wallet:${agent}`)).toBe(0n);
+      expect(await balance(db, parent, `due_to:${tenant}`)).toBe(450n);
+      expect(await balance(db, tenant, `due_from:${parent}`)).toBe(-450n);
+      expect(await inspect(db, parent)).toMatchObject({ count: 0 });
+      expect(await inspect(db, tenant)).toMatchObject({ count: 0 });
+      return;
+    }
+    await post(db, parent, 'fund', 'cash', `wallet:${agent}`, race ? 7200n : 500n);
+    const target = new URL(process.env.ACCT_TEST_URL ?? '');
+    target.username = 'accthub_runtime';
+    target.password = process.env.STORE_RUNTIME_PASSWORD ?? '';
+    const runtime = postgres(target.href, { max: 2 });
+    try {
+      const scoped = tenantDatabase(drizzle(runtime));
+      if (mode === '停用直收') {
+        await client`insert into branch_policy(tenant,actor,rules,revision) values(${parent},${agent},'{"saas_allow_own_payment_global":false}',1)`;
+        await expect(withTenant(tenant, () => openCheckout(scoped, actor, input))).rejects.toThrow('STALE');
+        expect(await balance(db, parent, `wallet:${agent}`)).toBe(500n);
+        expect(await client`select available from offers where tenant=${parent}`).toMatchObject([
+          { available: 2 },
+        ]);
+        return;
+      }
+      if (race) {
+        const second = randomUUID();
+        await client`insert into accounts(tenant,buyer,email,password_hash) values(${tenant},${second},'second@example.org','-')`;
+        const outcomes = await Promise.allSettled(
+          [buyer, second].map((id) =>
+            withTenant(tenant, () =>
+              openCheckout(scoped, { tenant, buyer: id }, { ...input, requestId: randomUUID() })
             )
-          );
-          expect(outcomes.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
-          expect(await balance(db, parent, `fee_pending:${agent}`)).toBe(200n);
-          expect(await operatingFunds(platformDatabase(drizzle(runtime)), owner)).toMatchObject({
-            available: '0',
-            procurement: '7000',
-            fees: '200',
-            shops: [{ branch: tenant, procurement: '7000', fees: '200' }],
-          });
-          expect(await balance(db, parent, `wallet:${agent}`)).toBe(0n);
-          expect(await client`select available from offers where tenant=${parent}`).toMatchObject([
-            { available: 1 },
-          ]);
-          const held =
-            await client`select buyer,request_id from checkouts where tenant=${tenant} and state='pending'`;
-          expect(held).toHaveLength(1);
-          await withTenant(tenant, () =>
-            cancelCheckout(scoped, { tenant, buyer: held[0].buyer }, held[0].request_id)
-          );
-          expect(await balance(db, parent, `wallet:${agent}`)).toBe(7200n);
-          expect(await balance(db, parent, `fee_pending:${agent}`)).toBe(0n);
-          expect(await operatingFunds(platformDatabase(drizzle(runtime)), owner)).toMatchObject({
-            available: '7200',
-            procurement: '0',
-            fees: '0',
-          });
-          return;
-        }
-        await withTenant(tenant, () => openCheckout(scoped, actor, input));
-        await withTenant(tenant, () => openCheckout(scoped, actor, input));
-        expect(await balance(db, parent, `wallet:${agent}`)).toBe(300n);
+          )
+        );
+        expect(outcomes.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+        expect(await balance(db, parent, `fee_pending:${agent}`)).toBe(200n);
+        expect(await operatingFunds(platformDatabase(drizzle(runtime)), owner)).toMatchObject({
+          available: '0',
+          procurement: '7000',
+          fees: '200',
+          shops: [{ branch: tenant, procurement: '7000', fees: '200' }],
+        });
+        expect(await balance(db, parent, `wallet:${agent}`)).toBe(0n);
         expect(await client`select available from offers where tenant=${parent}`).toMatchObject([
           { available: 1 },
         ]);
-        if (mode === '取消预留' || mode === '过期预留') {
-          if (mode === '取消预留')
-            await Promise.all([
-              withTenant(tenant, () => cancelCheckout(scoped, actor, input.requestId)),
-              withTenant(tenant, () => cancelCheckout(scoped, actor, input.requestId)),
-            ]);
-          else {
-            await client`update checkouts set expires_at=now()-interval '1 second' where tenant=${tenant}`;
-            await expireCheckouts(db);
-          }
-          expect(await balance(db, parent, `wallet:${agent}`)).toBe(500n);
-          expect(await client`select available from offers where tenant=${parent}`).toMatchObject([
-            { available: 2 },
-          ]);
-          return;
-        }
-        if (mode !== '自动供货') await client`update accounts set suspended=true where tenant=${parent}`;
-        await openCheckout(db, actor, input);
-        const payment = await preparePayment(db, actor, input.requestId, {
-          provider: 'alipay',
-          cents: '500',
-        });
-        await platformDatabase(drizzle(runtime)).transaction((tx) =>
-          receive(tx, 'alipay', {
-            tenant,
-            buyer,
-            id: randomUUID(),
-            request_id: payment.requestId,
-            cents: '500',
-          })
+        const held =
+          await client`select buyer,request_id from checkouts where tenant=${tenant} and state='pending'`;
+        expect(held).toHaveLength(1);
+        await withTenant(tenant, () =>
+          cancelCheckout(scoped, { tenant, buyer: held[0].buyer }, held[0].request_id)
         );
-      } finally {
-        await runtime.end();
-      }
-      const [order] = await client`select id,state from purchases where tenant=${tenant}`;
-      if (mode === '自动供货') {
-        expect(order?.state).toBe('claimed');
-        expect(await balance(db, parent, `wallet:${agent}`)).toBe(300n);
+        expect(await balance(db, parent, `wallet:${agent}`)).toBe(7200n);
+        expect(await balance(db, parent, `fee_pending:${agent}`)).toBe(0n);
+        expect(await operatingFunds(platformDatabase(drizzle(runtime)), owner)).toMatchObject({
+          available: '7200',
+          procurement: '0',
+          fees: '0',
+        });
         return;
       }
-      expect(order?.state).toBe('reserved');
-      await expect(finish(db, actor, order.id, 'claimed')).rejects.toThrow('REVIEW_REQUIRED');
-      await expect(deliverSupply(db, order.id, actor)).rejects.toThrow('FORBIDDEN');
-      await client`update accounts set suspended=false where tenant=${parent}`;
-      if (mode === '重试交付与退款') {
-        const race = await Promise.allSettled([
-          deliverSupply(db, order.id, owner),
-          finish(db, actor, order.id, 'refunded'),
-        ]);
-        expect(race.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-        const delivered = race[0].status === 'fulfilled';
-        expect(await balance(db, parent, `wallet:${agent}`)).toBe(delivered ? 300n : 500n);
-        expect(await client`select available from offers where tenant=${parent}`).toMatchObject([
-          { available: delivered ? 1 : 2 },
-        ]);
-        expect(await client`select state from purchases where tenant=${tenant}`).toMatchObject([
-          { state: delivered ? 'claimed' : 'refunded' },
-        ]);
-        return;
-      }
-      const result = await Promise.all([
-        deliverSupply(db, order.id, owner),
-        deliverSupply(db, order.id, owner),
-      ]);
-      expect(result.map((r) => r.status)).toEqual(['delivered', 'delivered']);
+      await withTenant(tenant, () => openCheckout(scoped, actor, input));
+      await withTenant(tenant, () => openCheckout(scoped, actor, input));
       expect(await balance(db, parent, `wallet:${agent}`)).toBe(300n);
-      expect(await client`select state from purchases where tenant=${parent}`).toMatchObject([
-        { state: 'claimed' },
-      ]);
       expect(await client`select available from offers where tenant=${parent}`).toMatchObject([
         { available: 1 },
       ]);
-      await expect(finish(db, actor, order.id, 'refunded')).rejects.toThrow('ORDER_FINAL');
+      if (mode === '取消预留' || mode === '过期预留') {
+        if (mode === '取消预留')
+          await Promise.all([
+            withTenant(tenant, () => cancelCheckout(scoped, actor, input.requestId)),
+            withTenant(tenant, () => cancelCheckout(scoped, actor, input.requestId)),
+          ]);
+        else {
+          await client`update checkouts set expires_at=now()-interval '1 second' where tenant=${tenant}`;
+          await expireCheckouts(db);
+        }
+        expect(await balance(db, parent, `wallet:${agent}`)).toBe(500n);
+        expect(await client`select available from offers where tenant=${parent}`).toMatchObject([
+          { available: 2 },
+        ]);
+        return;
+      }
+      if (mode !== '自动供货') await client`update accounts set suspended=true where tenant=${parent}`;
+      await openCheckout(db, actor, input);
+      const payment = await preparePayment(db, actor, input.requestId, {
+        provider: 'alipay',
+        cents: '500',
+      });
+      await platformDatabase(drizzle(runtime)).transaction((tx) =>
+        receive(tx, 'alipay', {
+          tenant,
+          buyer,
+          id: randomUUID(),
+          request_id: payment.requestId,
+          cents: '500',
+        })
+      );
     } finally {
-      await client.end();
+      await runtime.end();
     }
+    const [order] = await client`select id,state from purchases where tenant=${tenant}`;
+    if (mode === '自动供货') {
+      expect(order?.state).toBe('claimed');
+      expect(await balance(db, parent, `wallet:${agent}`)).toBe(300n);
+      return;
+    }
+    expect(order?.state).toBe('reserved');
+    await expect(finish(db, actor, order.id, 'claimed')).rejects.toThrow('REVIEW_REQUIRED');
+    await expect(deliverSupply(db, order.id, actor)).rejects.toThrow('FORBIDDEN');
+    await client`update accounts set suspended=false where tenant=${parent}`;
+    if (mode === '重试交付与退款') {
+      const race = await Promise.allSettled([
+        deliverSupply(db, order.id, owner),
+        finish(db, actor, order.id, 'refunded'),
+      ]);
+      expect(race.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const delivered = race[0].status === 'fulfilled';
+      expect(await balance(db, parent, `wallet:${agent}`)).toBe(delivered ? 300n : 500n);
+      expect(await client`select available from offers where tenant=${parent}`).toMatchObject([
+        { available: delivered ? 1 : 2 },
+      ]);
+      expect(await client`select state from purchases where tenant=${tenant}`).toMatchObject([
+        { state: delivered ? 'claimed' : 'refunded' },
+      ]);
+      return;
+    }
+    const result = await Promise.all([
+      deliverSupply(db, order.id, owner),
+      deliverSupply(db, order.id, owner),
+    ]);
+    expect(result.map((r) => r.status)).toEqual(['delivered', 'delivered']);
+    expect(await balance(db, parent, `wallet:${agent}`)).toBe(300n);
+    expect(await client`select state from purchases where tenant=${parent}`).toMatchObject([
+      { state: 'claimed' },
+    ]);
+    expect(await client`select available from offers where tenant=${parent}`).toMatchObject([
+      { available: 1 },
+    ]);
+    await expect(finish(db, actor, order.id, 'refunded')).rejects.toThrow('ORDER_FINAL');
+  } finally {
+    await client.end();
   }
-);
+});
 
 it('服务费优先级与实付快照覆盖预留、重复取消、交付和跨期冲正', async () => {
   const { db, client, tenant, sku, actor, buyer } = await fixture();

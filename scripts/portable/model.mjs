@@ -103,6 +103,7 @@ export function query(name, tenant) {
     return sql`select to_jsonb(x)::text doc from (
     select tenant,event,debit,credit,cents from portable_ledger where tenant=${tenant}
     union all select tenant,event,debit,credit,cents from prepurchase_ledger where tenant=${tenant}
+    union all select tenant,event,debit,credit,cents from resale_offsets where tenant=${tenant}
     union all select tenant,event,debit,credit,cents from withheld_fees where tenant=${tenant}
     union all select tenant,event,debit,credit,cents from collection_ledger where tenant=${tenant}
     union all select tenant,event,debit,credit,cents from partnership_ledger where tenant=${tenant}
