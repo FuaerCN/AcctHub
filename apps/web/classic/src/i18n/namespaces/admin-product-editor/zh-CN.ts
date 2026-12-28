@@ -180,6 +180,17 @@ export const adminProductEditorZhCN = {
   peRulesHeading: '购买风控限制',
   peMinQtyLabel: '最低起购件数',
   peMaxQtyLabel: '单笔限购件数（0 不限）',
+  peGuestPolicy: '游客购买',
+  peGuestInherit: '继承店铺设置',
+  peGuestAllow: '允许游客购买',
+  peGuestDefault: '默认允许游客购买',
+  peGuestBranches: '允许下级分站设置游客购买',
+  peGuestDescription:
+    '修改后立即保存。单品设置优先于店铺默认值。关闭分站授权将禁止所有下级店铺的游客购买。拼团仍需登录。',
+  peGuestRestricted: '上级店铺已禁止游客购买，商品例外也暂停生效。',
+  peGuestRetry: '读取失败，点击重试',
+  peGuestError: '保存失败，请核对最新设置后重试。',
+  peGuestSaved: '游客购买设置已保存。',
   peRequireLoginLabel: '仅限登录会员购买（禁止游客下单）',
 };
 

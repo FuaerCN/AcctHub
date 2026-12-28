@@ -1,0 +1,103 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import postgres from 'postgres';
+import { expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { createApp } from '../../apps/api/app.ts';
+import { balance } from '../ledger/index.ts';
+import { receive } from './tenders.ts';
+
+it('游客按单隔离，支付与查单口令、交付退款及邮箱关联保留原始账本', async () => {
+  const url = process.env.ACCT_TEST_URL;
+  if (!url || !process.env.STORE_RUNTIME_PASSWORD) throw new Error('需要隔离数据库');
+  const client = postgres(url, { max: 2 }),
+    addr = new URL(url);
+  addr.username = 'accthub_runtime';
+  addr.password = process.env.STORE_RUNTIME_PASSWORD;
+  const runtime = postgres(addr.href, { max: 3 }),
+    app = createApp(drizzle(runtime));
+  const tenant = randomUUID(),
+    sku = randomUUID(),
+    slug = tenant,
+    email = 'test@example.org';
+  const call = (path: string, token = '', body?: unknown) =>
+    app.request(`/api${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  const ok = async (path: string, token = '', body?: unknown) => {
+    const res = await call(path, token, body);
+    const data: unknown = await res.json();
+    expect(res.status, `${path}:${res.status}`).toBe(200);
+    return data;
+  };
+  try {
+    await client`insert into tenants(tenant,slug) values(${tenant},${slug})`;
+    await client`insert into offers(tenant,sku,title,price,cost,available) values(${tenant},${sku},'游客许可',500,200,4)`;
+    expect(await ok(`/guest/policy?slug=${slug}`)).toMatchObject({ enabled: true });
+    expect(await ok('/guest/quote', '', { slug, sku })).toMatchObject({ price: '500' });
+    const password = randomUUID();
+    for (const action of ['refund', 'claim']) {
+      const secret = randomUUID(),
+        requestId = randomUUID();
+      const cmd = { slug, sku, email, secret, password };
+      expect(await ok('/guest/start', '', cmd)).toEqual({ token: secret });
+      expect(await ok('/guest/start', '', cmd)).toEqual({ token: secret });
+      expect((await call('/auth/me', secret)).status).toBe(401);
+      const input = { sku, requestId, expectedCents: '500' };
+      expect(await ok('/checkout', secret, input)).toMatchObject({ requestId });
+      expect(await ok('/checkout', secret, input)).toMatchObject({ requestId });
+      expect((await call('/checkout', secret, { ...input, requestId: randomUUID() })).status).toBe(403);
+      const payment = z
+        .object({ requestId: z.uuid() })
+        .parse(await ok(`/checkout/${requestId}/payments`, secret, { provider: 'alipay', cents: '500' }));
+      const [{ buyer }] = await client<
+        { buyer: string }[]
+      >`select buyer from guest_receipts where tenant=${tenant} and request_id=${requestId}`;
+      await drizzle(client).transaction((tx) =>
+        receive(tx, 'alipay', {
+          tenant,
+          buyer,
+          id: randomUUID(),
+          request_id: payment.requestId,
+          cents: '500',
+        })
+      );
+      const {
+        orders: [row],
+      } = z.object({ orders: z.array(z.object({ id: z.uuid() })) }).parse(await ok('/guest/receipt', secret));
+      const id = row.id;
+      const recovered = z
+        .object({ token: z.uuid() })
+        .parse(await ok('/guest/recover', '', { slug, email, password, id }));
+      expect((await call('/guest/receipt', secret)).status).toBe(401);
+      expect(await ok(`/orders/${id}/${action}`, recovered.token, {})).toMatchObject({
+        state: action === 'claim' ? 'claimed' : 'refunded',
+      });
+      expect(await balance(drizzle(client), tenant, `wallet:${buyer}`)).toBe(0n);
+      if (action === 'refund')
+        expect(await ok('/refunds', recovered.token)).toMatchObject([{ status: 'waiting' }]);
+    }
+    const { token } = z
+      .object({ token: z.string() })
+      .parse(await ok('/auth/register', '', { slug, email, password: randomUUID() }));
+    expect(await ok('/guest/history', token)).toMatchObject({ items: [] });
+    vi.stubEnv('RESEND_API_KEY', 'test');
+    vi.stubEnv('MAIL_FROM', 'mail@example.org');
+    await ok('/guest/link', token, { lang: 'zh-CN' });
+    const code = 'a'.repeat(24);
+    await client`update guest_links set digest=${createHash('sha256').update(code).digest('hex')} where tenant=${tenant}`;
+    await ok('/guest/link', token, { lang: 'zh-CN', code });
+    expect((await call('/guest/link', token, { lang: 'zh-CN', code })).status).toBe(403);
+    const { items } = z
+      .object({ items: z.array(z.object({ buyer: z.uuid() })) })
+      .parse(await ok('/guest/history', token));
+    expect(items).toHaveLength(2);
+    expect(await ok('/guest/receipt', `${token}.${items[0].buyer}`)).toMatchObject({ email, sku });
+  } finally {
+    vi.unstubAllEnvs();
+    await runtime.end();
+    await client.end();
+  }
+}, 30000);

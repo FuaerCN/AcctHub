@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { FormAnswers } from '../../../../../packages/contracts/forms';
 import { type Order, order } from '../../../../../packages/contracts/store';
 import { api } from '../../../shop';
 import { inspectPayment, resumeCheckout, startCheckout } from './direct-payment';
@@ -71,6 +72,7 @@ export const ordersApi = {
     coupon_code?: string;
     use_promo_balance?: boolean;
     custom_inputs?: Record<string, string>;
+    form?: FormAnswers;
     idempotency_key?: string;
     checkout_secret?: string;
     turnstile_token?: string;
@@ -84,6 +86,7 @@ export const ordersApi = {
         payload.quantity !== 1 ||
         payload.payment_method !== 'balance' ||
         payload.group_buy_mode ||
+        payload.form ||
         payload.coupon_code ||
         payload.use_promo_balance ||
         Object.keys(payload.custom_inputs ?? {}).length
@@ -101,6 +104,7 @@ export const ordersApi = {
 
     if (
       payload.quantity !== 1 ||
+      (payload.form && payload.group_buy_mode) ||
       (payload.payment_method !== 'balance' && !!payload.group_buy_mode) ||
       payload.spec_id ||
       (payload.coupon_code && payload.saleId) ||
@@ -130,6 +134,7 @@ export const ordersApi = {
         {
           sku: payload.sku,
           instant: payload.instant,
+          form: payload.form,
           coupon: payload.coupon_code,
           expectedCents: payload.expectedCents,
           requestId: requestId(payload.idempotency_key),
@@ -144,6 +149,7 @@ export const ordersApi = {
       body: JSON.stringify({
         sku: payload.sku,
         instant: payload.instant,
+        form: payload.form,
         coupon: payload.coupon_code,
         expectedCents: payload.expectedCents,
         requestId: requestId(payload.idempotency_key),
@@ -180,14 +186,14 @@ export const ordersApi = {
   },
   getPaymentIntent: async (
     intentNo: string,
-    _viewToken?: string
+    _viewToken?: string,
+    token = session()
   ): Promise<{ intent: PaymentIntentInfo; locked?: false; order?: OrderRecord | null; balance?: number }> => {
-    const token = session();
     const { intent, orderId } = await inspectPayment(token, intentNo);
     return { intent, order: orderId ? record(await api(order, token, `/orders/${orderId}`)) : null };
   },
-  checkPaymentIntent: async (intentNo: string, receiptId?: string) => {
-    const { intent } = await inspectPayment(session(), intentNo, receiptId);
+  checkPaymentIntent: async (intentNo: string, receiptId?: string, token = session()) => {
+    const { intent } = await inspectPayment(token, intentNo, receiptId);
     return { ok: true, status: intent.status, paid_at: intent.paid_at ?? null };
   },
 };

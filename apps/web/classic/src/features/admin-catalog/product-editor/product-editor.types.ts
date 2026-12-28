@@ -43,7 +43,7 @@ export interface EditableProduct {
   sort_order: number;
   min_quantity?: number;
   max_quantity?: number;
-  require_login?: boolean;
+  guestPolicy?: 'inherit' | 'allow' | 'members';
   is_hidden?: boolean | number;
   access_password?: string;
   flash_sale_price?: number | null;

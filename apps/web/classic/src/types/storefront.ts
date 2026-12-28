@@ -125,6 +125,7 @@ export interface Product {
   min_quantity?: number;
   max_quantity?: number;
   require_login?: boolean;
+  hasForm?: boolean;
   is_hidden?: boolean;
   has_access_password?: boolean;
   flash_sale?: FlashSaleSnapshot;

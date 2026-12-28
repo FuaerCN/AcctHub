@@ -1,19 +1,15 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { merchants } from '../../packages/alipay/gateway.ts';
 import { catalog, command, coupon, uuid } from '../../packages/contracts/store.ts';
 import { unavailable } from '../../packages/database/availability.ts';
 import { platformDatabase, tenantDatabase } from '../../packages/database/scope.ts';
-import { gateways as epayGateways } from '../../packages/epay/index.ts';
 import { grantAgent } from '../../packages/identity/agents.ts';
-import { gateways as stripeGateways } from '../../packages/payments/index.ts';
 import { cancelCheckout, currentCheckout, openCheckout, preflight } from '../../packages/store/checkout.ts';
 import { type Actor, buy, Conflict, finish } from '../../packages/store/index.ts';
 import { orderDetail, paymentIntent, paymentResults } from '../../packages/store/journey.ts';
 import { snapshot } from '../../packages/store/read.ts';
 import { preparePayment, tender } from '../../packages/store/tenders.ts';
-import { networks } from '../../packages/usdt/index.ts';
 import { installAlipay, installAlipayWebhook } from './alipay.ts';
 import { installAssets } from './assets.ts';
 import { installAudit } from './audit.ts';
@@ -30,6 +26,9 @@ import { installFulfillment } from './fulfillment.ts';
 import { installFx } from './fx.ts';
 import { installGovernanceGate } from './governance.ts';
 import { installGroup } from './group.ts';
+import { createCheckoutMethods } from './guest-methods.ts';
+import { installGuestPolicy, installPublicGuestPolicy } from './guest-policy.ts';
+import { installPublicReceipts, installReceipts } from './guest-receipts.ts';
 import { installHooks } from './hooks.ts';
 import { installIdentity } from './identity.ts';
 import { installLocales } from './locales.ts';
@@ -68,7 +67,11 @@ export function createApp(root: PostgresJsDatabase) {
   installPublicContent(app, platform);
   installFx(app);
   installOpenApi(app, platform);
+  installPublicGuestPolicy(app, platform);
+  installPublicReceipts(app, platform);
   installIdentity(app, root);
+  installGuestPolicy(app, db);
+  installReceipts(app, db);
   installDeveloper(app, db);
   installAudit(app, db);
   installSeats(app, db);
@@ -160,26 +163,10 @@ export function createApp(root: PostgresJsDatabase) {
     if (!input.success) return c.json({ code: 'INVALID' }, 400);
     return c.json(await preflight(db, c.get('actor'), input.data.sku, input.data.coupon));
   });
-  const stripes = new Set(stripeGateways().map((g) => g.tenant));
-  const epay = new Set(
-    epayGateways()
-      .filter((g) => g.active)
-      .map((g) => g.tenant)
-  );
-  const alipay = new Set(
-    merchants()
-      .filter((g) => g.active)
-      .map((g) => g.tenant)
-  );
-  const chains = networks().map((n) => `usdt_${n.network.toLowerCase()}`);
+  const checkoutMethods = createCheckoutMethods();
   app.get('/api/checkout/methods', (c) => {
     const { tenant, role } = c.get('actor');
-    return c.json([
-      ...(stripes.has(tenant) ? ['stripe'] : []),
-      ...(alipay.has(tenant) ? ['alipay'] : []),
-      ...(epay.has(tenant) ? ['epay_alipay', 'epay_wxpay'] : []),
-      ...(role === 'admin' ? [] : chains),
-    ]);
+    return c.json(checkoutMethods(tenant, role));
   });
   app.get('/api/checkout/intents/:id', async (c) => {
     const id = uuid.safeParse(c.req.param('id'));

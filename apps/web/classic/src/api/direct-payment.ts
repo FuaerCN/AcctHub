@@ -5,7 +5,7 @@ import { paymentRequest } from '../../../tender';
 import type { OrderRecord, PaymentIntentInfo } from '../types';
 import { currentReceipt, type Method, recharge } from './recharge.api';
 
-const methods = {
+export const methods = {
   stripe: 'Stripe',
   alipay: 'Alipay',
   epay_alipay: 'Epay · Alipay',
@@ -37,10 +37,7 @@ function method(name: string): Method {
 }
 export async function startCheckout(token: string, command: BuyCommand, name: string) {
   const selected = channel.parse(name);
-  const [type, variant] = selected.split('_');
-  const provider = source.parse(type);
-  const network = method(selected);
-  if (provider === 'stripe' && BigInt(command.expectedCents) < 500n) throw new Error('INVALID');
+  if (selected === 'stripe' && BigInt(command.expectedCents) < 500n) throw new Error('INVALID');
   const held = await api(checkout, token, '/checkout', post(command));
   if (
     held.requestId !== command.requestId ||
@@ -48,6 +45,13 @@ export async function startCheckout(token: string, command: BuyCommand, name: st
     held.sku !== command.sku
   )
     throw new Error('CONFLICT');
+  return payHeld(token, held, selected);
+}
+
+async function payHeld(token: string, held: z.infer<typeof checkout>, selected: z.infer<typeof channel>) {
+  const [type, variant] = selected.split('_');
+  const provider = source.parse(type);
+  const network = method(selected);
   const request = await paymentRequest(
     token,
     { id: held.requestId, cents: held.expectedCents },
@@ -55,11 +59,14 @@ export async function startCheckout(token: string, command: BuyCommand, name: st
     provider === 'usdt' ? network : variant
   );
   if (request.cents !== held.expectedCents) throw new Error('CONFLICT');
-  const receipt: import('./recharge.api').Receipt = await recharge({
-    ...request,
-    method: network,
-    channel: variant === 'wxpay' ? 'wxpay' : 'alipay',
-  });
+  const receipt: import('./recharge.api').Receipt = await recharge(
+    {
+      ...request,
+      method: network,
+      channel: variant === 'wxpay' ? 'wxpay' : 'alipay',
+    },
+    token
+  );
   const amount = Number(request.cents) / 100;
   const intent: PaymentIntentInfo = {
     intent_no: request.requestId,
@@ -119,7 +126,9 @@ export async function inspectPayment(
   if (receiptId && row.state === 'pending' && row.checkout === 'pending' && row.provider !== 'usdt') {
     await currentReceipt(
       { method: method(selected), id: z.uuid().parse(receiptId), state: 'pending', cents: row.cents },
-      true
+      true,
+      undefined,
+      token
     );
     return inspectPayment(token, id);
   }
@@ -165,17 +174,8 @@ export async function resumeCheckout(token: string, id: string) {
   const selected = candidate.method
     ? `${candidate.provider}_${candidate.method.toLowerCase()}`
     : candidate.provider;
-  return startCheckout(
-    token,
-    {
-      requestId: id,
-      sku: held.sku,
-      expectedCents: held.expectedCents,
-      coupon: held.coupon ?? undefined,
-      instant: held.instant,
-    },
-    selected
-  );
+  // 恢复只复用已锁定的结算和渠道单，不能用缺少购买表单的指令重建结算。
+  return payHeld(token, held, channel.parse(selected));
 }
 
 const entry = z.object({

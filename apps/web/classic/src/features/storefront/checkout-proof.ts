@@ -2,7 +2,7 @@ import { type MutableRefObject, useEffect, useRef, useState } from 'react';
 import { BUSINESS_LIMITS } from '../../../shared/constants/limits';
 import type { Product } from '../../types';
 
-export type CheckoutProof = { idempotency_key: string; checkout_secret: string };
+export type CheckoutProof = { idempotency_key: string; checkout_secret: string; guestSecret?: string };
 
 export type CheckoutParamsSnapshot = {
   scope: string;
@@ -80,7 +80,11 @@ export function readCheckoutProof(key: string): CheckoutProof | null {
   try {
     const p = JSON.parse(sessionStorage.getItem(key) || 'null') as Partial<CheckoutProof> | null;
     if (!p?.idempotency_key || !/^[a-f0-9]{64}$/.test(p.checkout_secret ?? '')) return null;
-    return { idempotency_key: p.idempotency_key, checkout_secret: p.checkout_secret as string };
+    return {
+      idempotency_key: p.idempotency_key,
+      checkout_secret: p.checkout_secret as string,
+      guestSecret: typeof p.guestSecret === 'string' ? p.guestSecret : undefined,
+    };
   } catch {
     return null;
   }

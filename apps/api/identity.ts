@@ -27,6 +27,7 @@ import { assign, staff } from '../../packages/identity/staff.ts';
 import * as vault from '../../packages/identity/vault.ts';
 import { agentOrigin, mappedSlug } from '../../packages/sites/index.ts';
 import type { Actor } from '../../packages/store/index.ts';
+import { scopedReceipt } from './guest-receipts.ts';
 
 const change = z
   .strictObject({ currentPassword: passwordSchema, newPassword: passwordSchema, code: codeSchema.optional() })
@@ -118,7 +119,15 @@ export function installIdentity(app: Hono<{ Variables: { actor: Actor } }>, root
   }
   app.use('/api/*', async (c, next) => {
     const token = c.req.header('Authorization')?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
-    const actor = token && (await session(platform, token));
+    const actor = token
+      ? await session(platform, token)
+      : await scopedReceipt(
+          platform,
+          c.req.header('Authorization')?.match(/^Bearer (.+)$/)?.[1] ?? '',
+          c.req.method,
+          c.req.path,
+          () => c.req.json().catch(() => null)
+        );
     if (!actor) return c.json({ code: 'UNAUTHORIZED' }, 401);
     const bound = mappedSlug(c.req.url);
     if (bound && actor.slug !== bound) return c.json({ code: 'UNAUTHORIZED' }, 401);

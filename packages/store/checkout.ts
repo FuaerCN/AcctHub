@@ -5,6 +5,7 @@ import { Conflict } from './conflict.ts';
 import { pendingQuota } from './controls.ts';
 import { captureForm } from './forms.ts';
 import { checkLimit } from './fulfillment.ts';
+import { guestAllowed } from './guest-policy.ts';
 import type { Actor } from './index.ts';
 import { previewSale, resolveSale } from './promotions.ts';
 
@@ -101,6 +102,13 @@ export async function openCheckout(db: Db, actor: Actor, input: BuyCommand, addr
   return db.transaction(async (tx) => {
     await lockRequest(tx, actor, input.requestId);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`checkout:${tenant}:${buyer}`},0))`);
+    if (actor.receiptSku) {
+      if (actor.receiptSku !== input.sku || input.promoCents) throw new Conflict('FORBIDDEN');
+      const [bound] =
+        await tx.execute(sql`update guest_receipts set request_id=${input.requestId} where tenant=${tenant} and buyer=${buyer} and sku=${input.sku}
+     and (request_id=${input.requestId} or (request_id is null and created_at>clock_timestamp()-interval '30 minutes')) returning buyer`);
+      if (!bound) throw new Conflict('FORBIDDEN');
+    }
     if (await lockedCheckout(tx, actor, input)) {
       return currentCheckout(tx, actor);
     }
@@ -112,6 +120,7 @@ export async function openCheckout(db: Db, actor: Actor, input: BuyCommand, addr
       ).length
     )
       throw new Conflict('ORDER_FINAL');
+    if (actor.receiptSku && !(await guestAllowed(tx, tenant, input.sku))) throw new Conflict('FORBIDDEN');
     await pendingQuota(tx, actor, address);
     const [open] = await tx.execute<Pending & { elapsed: boolean }>(
       sql`select tenant,buyer,request_id,sku,coupon,expires_at<=clock_timestamp() as elapsed from checkouts where tenant=${tenant} and buyer=${buyer} and state='pending' for update`

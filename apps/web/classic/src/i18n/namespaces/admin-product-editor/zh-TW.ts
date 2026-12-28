@@ -182,5 +182,16 @@ export const adminProductEditorZhTW: AdminProductEditorDict = {
   peRulesHeading: '購買風控限制',
   peMinQtyLabel: '最低起購件數',
   peMaxQtyLabel: '單筆限購件數（0 不限）',
+  peGuestPolicy: '訪客購買',
+  peGuestInherit: '繼承商店設定',
+  peGuestAllow: '允許訪客購買',
+  peGuestDefault: '預設允許訪客購買',
+  peGuestBranches: '允許下級分店設定訪客購買',
+  peGuestDescription:
+    '變更會立即儲存。商品設定優先於商店預設值。關閉分店授權將禁止所有下級分店的訪客購買。團購仍須登入。',
+  peGuestRestricted: '上級商店已禁止訪客購買，商品例外也暫停生效。',
+  peGuestRetry: '讀取失敗，點選重試',
+  peGuestError: '儲存失敗，請核對最新設定後重試。',
+  peGuestSaved: '已儲存訪客購買設定。',
   peRequireLoginLabel: '僅限登入會員購買（禁止遊客下單）',
 };

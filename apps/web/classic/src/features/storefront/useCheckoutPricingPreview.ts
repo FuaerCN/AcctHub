@@ -305,9 +305,14 @@ export function useCheckoutPricingPreview(params: {
   const availablePayments = useMemo(() => {
     if (isPrivateProduct) {
       const own = bootstrap?.tenant_payment_methods ?? [];
-      return own.length > 0
-        ? own
-        : (bootstrap?.payment_methods ?? []).filter((m) => Boolean(m.is_tenant_own));
+      const available =
+        own.length > 0 ? own : (bootstrap?.payment_methods ?? []).filter((m) => Boolean(m.is_tenant_own));
+      return available.filter(
+        (m) =>
+          Boolean(m.enabled) &&
+          (m.id !== 'balance' || hasSignedInUser) &&
+          (m.id !== 'stripe' || totalAmount >= 5)
+      );
     }
     return (bootstrap?.payment_methods ?? []).filter(
       (m) =>

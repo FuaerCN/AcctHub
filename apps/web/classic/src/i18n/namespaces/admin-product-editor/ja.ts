@@ -182,5 +182,16 @@ export const adminProductEditorJa: AdminProductEditorDict = {
   peRulesHeading: '購入制限ルール',
   peMinQtyLabel: '最小購入数',
   peMaxQtyLabel: '1回あたり上限（0で無制限）',
+  peGuestPolicy: 'ゲスト購入',
+  peGuestInherit: '店舗の設定を使用',
+  peGuestAllow: 'ゲスト購入を許可',
+  peGuestDefault: '既定でゲスト購入を許可',
+  peGuestBranches: '下位店舗にゲスト購入の設定を許可',
+  peGuestDescription:
+    '変更はすぐに保存されます。商品ごとの設定が優先されます。下位店舗への許可をオフにすると、すべての下位店舗でゲスト購入が無効になります。共同購入にはログインが必要です。',
+  peGuestRestricted: '上位店舗がゲスト購入を禁止しています。商品ごとの例外も適用されません。',
+  peGuestRetry: '読み込みに失敗しました。再試行',
+  peGuestError: '保存できませんでした。最新の設定を確認して再試行してください。',
+  peGuestSaved: 'ゲスト購入の設定を保存しました。',
   peRequireLoginLabel: 'ログイン会員限定（ゲスト購入不可）',
 };

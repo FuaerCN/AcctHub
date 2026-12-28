@@ -3,7 +3,7 @@ import { type Navigation, navigation } from '../../../../../packages/contracts/n
 import { catalog, type Offer } from '../../../../../packages/contracts/store';
 import { api } from '../../../shop';
 import type { BootstrapPayload, Product, UserProfile } from '../types';
-import { directMethods } from './direct-payment';
+import { directMethods, methods } from './direct-payment';
 import { ApiRequestError, getAuthToken } from './http';
 
 const requested = new URLSearchParams(location.search).get('shop') ?? 'main';
@@ -140,7 +140,8 @@ export function directory(
       id: key(offer.sku),
       slug: offer.sku,
       max_quantity: 1,
-      require_login: true,
+      hasForm: offer.hasForm,
+      require_login: !!offer.selection,
       allow_card_selection: offer.selection,
       title: offer.title,
       title_en: offer.translations?.en?.title ?? offer.title,
@@ -227,6 +228,30 @@ export function directory(
   return { items, bootstrap, offers, tree };
 }
 export async function loadDirectory() {
+  const result = await readDirectory();
+  if (getAuthToken()) return result;
+  const policy = await api(
+    z.object({
+      enabled: z.boolean(),
+      overrides: z.record(z.string(), z.boolean()),
+      methods: z.array(z.string()),
+    }),
+    '',
+    `/guest/policy?slug=${encodeURIComponent(await shop())}`
+  );
+  for (const item of result.items)
+    item.require_login = !!item.require_login || !(policy.overrides[item.slug] ?? policy.enabled);
+  for (const id of policy.methods)
+    if (Object.hasOwn(methods, id))
+      result.bootstrap.payment_methods.push({
+        id,
+        name: methods[id as keyof typeof methods],
+        enabled: 1,
+        description: '',
+      });
+  return result;
+}
+async function readDirectory() {
   const session = getAuthToken();
   if (session) {
     const store = await api(catalog, session, '/store');

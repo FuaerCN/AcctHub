@@ -1,3 +1,4 @@
+import { GuestPolicyCard } from '../../components/GuestPolicyCard';
 /**
  * 总控后台站点运营配置标签页（5 个聚焦 Tab：品牌与首页 / 导航与客服 / 支付渠道 / 发信邮箱 / 运维告警）
  */
@@ -197,6 +198,7 @@ export function AdminSettingsTab({
         })}
       </div>
 
+      {subTab === 'brand' && <GuestPolicyCard />}
       {/* Tab 1：品牌与首页外观 */}
       {subTab === 'brand' && (
         <div className="paper-card rounded-2xl p-6 space-y-5">

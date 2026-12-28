@@ -90,6 +90,11 @@ export const ProductPaymentSection = memo(function ProductPaymentSection({
     <>
       <fieldset className="border-0 p-0 min-w-0" aria-label={sf.paymentMethodTitle}>
         <div className="text-xs font-semibold mb-2.5">{sf.paymentMethodTitle}</div>
+        {!availablePayments.length && !guestRequiresLogin && (
+          <p role="status" className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+            {sf.checkoutNoPayment}
+          </p>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {availablePayments.map((pm, idx) => {
             const isBalance = pm.id === 'balance';
@@ -122,6 +127,7 @@ export const ProductPaymentSection = memo(function ProductPaymentSection({
                   buttons?.[nextIdx]?.focus();
                 }}
                 aria-pressed={active}
+                data-payment-method={pm.id}
                 className="group px-3.5 py-3 rounded-xl border text-left cursor-pointer transition-all flex items-center justify-between gap-2.5"
                 style={{
                   borderColor: active ? 'var(--accent)' : 'var(--border-color)',
@@ -330,6 +336,7 @@ export const ProductPaymentSection = memo(function ProductPaymentSection({
       ) : (
         <button
           type="submit"
+          data-guest-submit={user ? undefined : ''}
           disabled={
             submitting ||
             balanceInsufficient ||

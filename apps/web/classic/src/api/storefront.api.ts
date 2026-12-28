@@ -4,7 +4,7 @@ import { api } from '../../../shop';
 import type { HelpArticle } from '../types/storefront';
 import { content } from './articles';
 import { getAuthToken } from './http';
-import { loadDirectory, skuFor, yuan } from './platform';
+import { loadDirectory, shop, skuFor, yuan } from './platform';
 /**
  * 前台商城（Storefront）领域 API 客户端
  */
@@ -19,11 +19,13 @@ import type { Product } from '../types';
 import { session } from './orders.api';
 
 async function quote(id: number | undefined, code: string, signal?: AbortSignal) {
+  const token = getAuthToken();
+  const payload = { sku: skuFor(id), coupon: code };
   const { price, pricing } = await api(
     z.object({ price: z.string(), pricing: z.object({ discount: z.string() }) }),
-    session(),
-    '/quote',
-    { method: 'POST', body: JSON.stringify({ sku: skuFor(id), coupon: code }), signal }
+    token || '',
+    token ? '/quote' : '/guest/quote',
+    { method: 'POST', body: JSON.stringify(token ? payload : { ...payload, slug: await shop() }), signal }
   );
   return {
     total: yuan(price),

@@ -214,7 +214,7 @@ export const accountApi = {
       transactions: recent_transactions.filter((x) => !type || type === 'all' || x.type === type),
     };
   },
-  createRechargeIntent: recharge,
+  createRechargeIntent: (input: Parameters<typeof recharge>[0]) => recharge(input),
   redeemCdk: async (code: string, _challenge?: string) => {
     const token = session();
     const { cents } = await api(z.object({ cents: z.string() }), token, '/redeem', {

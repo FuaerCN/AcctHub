@@ -87,11 +87,14 @@ export function resolvePaymentPollInterval(
     : false;
 }
 
-export function usePaymentIntentQuery(initial: PaymentIntentInfo | null) {
+export function usePaymentIntentQuery(initial: PaymentIntentInfo | null, guestToken?: string) {
   return useQuery({
-    queryKey: queryKeys.paymentIntent(initial?.intent_no, initial?.view_token),
+    queryKey: guestToken
+      ? ['guest-payment', initial?.intent_no]
+      : queryKeys.paymentIntent(initial?.intent_no, initial?.view_token),
+    ...(guestToken ? { gcTime: 0 } : {}),
     enabled: !!initial,
-    queryFn: () => ordersApi.getPaymentIntent(initial?.intent_no ?? '', initial?.view_token),
+    queryFn: () => ordersApi.getPaymentIntent(initial?.intent_no ?? '', initial?.view_token, guestToken),
     refetchInterval: (query) => resolvePaymentPollInterval(query.state.status, query.state.data),
     refetchIntervalInBackground: false,
   });

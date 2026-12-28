@@ -2,6 +2,7 @@ import { Check, Copy, Headphones, Loader2, Lock, ReceiptText, Search } from 'luc
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CredentialCard } from '../components/CredentialCard';
+import { GuestOrders } from '../components/GuestOrders';
 import { OrderActions } from '../components/OrderActions';
 import { TurnstileWidget } from '../components/TurnstileWidget';
 import { WarrantyStatusBadge } from '../components/WarrantyStatusBadge';
@@ -138,6 +139,13 @@ export function OrdersPage({
     }
   };
 
+  if (!user)
+    return (
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-10">
+        <h1 className="font-editorial text-3xl sm:text-4xl font-semibold mb-6">{t.ordersTitle}</h1>
+        <GuestOrders />
+      </main>
+    );
   return (
     <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-10">
       <div className="mb-6">
@@ -153,6 +161,7 @@ export function OrdersPage({
         </p>
       </div>
 
+      <GuestOrders key={user.id} member />
       <form
         onSubmit={(event) => void submitLookup(event)}
         className="paper-card rounded-2xl p-4 space-y-3 mb-6"

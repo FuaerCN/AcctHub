@@ -79,8 +79,7 @@ export async function rechargeHistory(signal?: AbortSignal) {
   return { methods, items, unavailable };
 }
 
-export async function recharge(input: RechargeInput): Promise<Receipt> {
-  const token = session();
+export async function recharge(input: RechargeInput, token = session()): Promise<Receipt> {
   const { method, requestId, cents, channel } = input;
   const command = { cents, requestId };
 
@@ -105,9 +104,12 @@ export async function recharge(input: RechargeInput): Promise<Receipt> {
   return fromChain(match);
 }
 
-export async function currentReceipt(item: Receipt, manual = false, signal?: AbortSignal): Promise<Receipt> {
-  const token = session();
-
+export async function currentReceipt(
+  item: Receipt,
+  manual = false,
+  signal?: AbortSignal,
+  token = session()
+): Promise<Receipt> {
   if (item.chain) {
     const result = await api(chains, token, '/usdt', { signal });
     const row = result.items.find(
@@ -132,6 +134,6 @@ export async function currentReceipt(item: Receipt, manual = false, signal?: Abo
   return { ...item, state: match.state };
 }
 
-export function chainProof(id: string, hash: string) {
-  return api(ok, session(), '/usdt/proof', post({ id: z.uuid().parse(id), hash: hash.trim() }));
+export function chainProof(id: string, hash: string, token = session()) {
+  return api(ok, token, '/usdt/proof', post({ id: z.uuid().parse(id), hash: hash.trim() }));
 }

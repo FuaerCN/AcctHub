@@ -93,6 +93,7 @@ export async function notify(
   const [account] = await db.execute<{ email: string; slug: string }>(
     sql`SELECT email,slug FROM accounts JOIN tenants USING(tenant) WHERE tenant=${tenant} AND buyer=${buyer}`
   );
+  if (account.email.endsWith('@guest.invalid')) return false;
   return enqueue(db, tenant, buyer, account, kind, code, lang, cfg, notAfter);
 }
 export async function sendGuestCode(

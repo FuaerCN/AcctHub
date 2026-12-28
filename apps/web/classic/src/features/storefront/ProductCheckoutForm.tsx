@@ -16,9 +16,11 @@ import { useStorefrontI18n } from '../../i18n/namespaces/storefront';
 import { useDisplayCurrency } from '../../lib/currency';
 import { toast } from '../../lib/toast';
 import type { BootstrapPayload, OrderRecord, PaymentIntentInfo, Product, UserProfile } from '../../types';
+import { guestMessages } from './guest-messages';
 import { ProductBulkPromoBox } from './ProductBulkPromoBox';
 import { ProductPaymentSection } from './ProductPaymentSection';
 import { ProductSpecSelector } from './ProductSpecSelector';
+import { PurchaseFields } from './PurchaseFields';
 import { useProductCheckout } from './useProductCheckout';
 
 export interface MobileCheckoutSummary {
@@ -86,7 +88,8 @@ export function ProductCheckoutForm({
     onRequirePayment,
   });
   const productRequiresLogin = !user && (Boolean(product.require_login) || c.groupBuyMode !== 'regular');
-  const guestRequiresLogin = !user && (bootstrap?.mail_delivery_enabled === false || productRequiresLogin);
+  const guestRequiresLogin = productRequiresLogin;
+  const guestText = guestMessages(locale);
 
   const applyCouponRef = useRef(c.handleApplyCoupon);
   applyCouponRef.current = c.handleApplyCoupon;
@@ -150,7 +153,7 @@ export function ProductCheckoutForm({
       bootstrap?.security?.turnstile_site_key
   );
 
-  const handleFormSubmit = (e: React.FormEvent) => {
+  const handleFormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     if (c.submitting) {
       e.preventDefault();
       return;
@@ -404,52 +407,63 @@ export function ProductCheckoutForm({
           </div>
         ))}
 
+        {c.needsForm && <PurchaseFields query={c.purchaseFields} />}
         {/* 收货与查单信息 */}
-        <div>
-          <label htmlFor="order-email" className="block text-xs font-semibold mb-1">
-            {sf.contactEmailLabel} <span style={{ color: 'var(--accent)' }}>*</span>
-          </label>
-          <span
-            id="order-email-hint"
-            className="block text-[11px] mb-1"
-            style={{ color: 'var(--ink-muted)' }}
-          >
-            {sf.contactEmailHint}
-          </span>
-          <input
-            id="order-email"
-            type="email"
-            required
-            autoComplete="email"
-            value={c.contactEmail}
-            onChange={(e) => c.setContactEmail(e.target.value)}
-            aria-describedby="order-email-hint"
-            data-error="order-email-err"
-            placeholder="you@example.com"
-            className="acct-input"
-          />
-          <div id="order-email-err" className="acct-field-error">
-            <span role="img" aria-label={sf.errIconAria}>
-              !
-            </span>{' '}
-            {sf.contactEmailInvalid}
-          </div>
-        </div>
+        {!user && !guestRequiresLogin && (
+          <>
+            <div>
+              <label htmlFor="order-email" className="block text-xs font-semibold mb-1">
+                {sf.contactEmailLabel} <span style={{ color: 'var(--accent)' }}>*</span>
+              </label>
+              <span
+                id="order-email-hint"
+                className="block text-[11px] mb-1"
+                style={{ color: 'var(--ink-muted)' }}
+              >
+                {guestText.email}
+              </span>
+              <input
+                id="order-email"
+                data-guest-email=""
+                maxLength={254}
+                type="email"
+                required
+                autoComplete="email"
+                value={c.contactEmail}
+                onChange={(e) => c.setContactEmail(e.target.value)}
+                aria-describedby="order-email-hint"
+                data-error="order-email-err"
+                placeholder="you@example.com"
+                className="acct-input"
+              />
+              <div id="order-email-err" className="acct-field-error">
+                <span role="img" aria-label={sf.errIconAria}>
+                  !
+                </span>{' '}
+                {sf.contactEmailInvalid}
+              </div>
+            </div>
 
-        <div>
-          <label htmlFor="order-pass" className="block text-xs font-semibold mb-1">
-            {sf.queryPasswordLabel}
-          </label>
-          <input
-            id="order-pass"
-            type="text"
-            value={c.queryPassword}
-            onChange={(e) => c.setQueryPassword(e.target.value)}
-            placeholder={sf.queryPasswordPlaceholder}
-            className="acct-input"
-          />
-        </div>
-
+            <div>
+              <label htmlFor="order-pass" className="block text-xs font-semibold mb-1">
+                {sf.queryPasswordLabel}
+              </label>
+              <input
+                id="order-pass"
+                data-guest-password=""
+                type="password"
+                minLength={8}
+                maxLength={128}
+                autoComplete="new-password"
+                value={c.queryPassword}
+                onChange={(e) => c.setQueryPassword(e.target.value)}
+                placeholder={guestText.password}
+                title={guestText.password}
+                className="acct-input"
+              />
+            </div>
+          </>
+        )}
         <ProductPaymentSection
           availablePayments={c.availablePayments}
           paymentMethod={c.paymentMethod}

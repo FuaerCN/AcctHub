@@ -184,5 +184,16 @@ export const adminProductEditorEn: AdminProductEditorDict = {
   peRulesHeading: 'Purchase Risk Limits',
   peMinQtyLabel: 'Min Quantity',
   peMaxQtyLabel: 'Max Quantity / Order (0 = unlimited)',
+  peGuestPolicy: 'Guest checkout',
+  peGuestInherit: 'Use store default',
+  peGuestAllow: 'Allow guest checkout',
+  peGuestDefault: 'Allow guests by default',
+  peGuestBranches: 'Let branches configure guest checkout',
+  peGuestDescription:
+    'Changes save immediately. Product rules override the store default. Turning off branch permission blocks guest checkout in all descendant stores. Group buying requires sign-in.',
+  peGuestRestricted: 'A parent store has disabled guest checkout, including product exceptions.',
+  peGuestRetry: 'Could not load. Retry',
+  peGuestError: 'Save failed. Review the latest settings and retry.',
+  peGuestSaved: 'Guest checkout settings saved.',
   peRequireLoginLabel: 'Require Login (Disable Guest Checkout)',
 };

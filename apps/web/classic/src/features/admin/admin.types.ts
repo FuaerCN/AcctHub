@@ -69,7 +69,7 @@ export interface AdminProductRow {
   sales_count: number;
   min_quantity?: number;
   max_quantity?: number;
-  require_login?: number | boolean;
+  guestPolicy?: 'inherit' | 'allow' | 'members';
   is_hidden?: number | boolean;
   access_password?: string;
   flash_sale_price?: number | null;
@@ -267,7 +267,7 @@ export function toEditableProduct(p: AdminProductRow): EditableProduct {
     sort_order: p.sort_order ?? 10,
     min_quantity: Math.max(1, Number(p.min_quantity || 1)),
     max_quantity: Math.max(0, Number(p.max_quantity || 0)),
-    require_login: Boolean(p.require_login),
+    guestPolicy: p.guestPolicy ?? 'inherit',
     is_hidden: Boolean(p.is_hidden),
     access_password: p.access_password || '',
     flash_sale_price: p.flash_sale_price ?? null,
@@ -322,7 +322,7 @@ export function buildNewProductDraft(defaultCatId: number, dict: AdminCoreDict):
     sort_order: 10,
     min_quantity: 1,
     max_quantity: 0,
-    require_login: false,
+    guestPolicy: 'inherit',
     is_hidden: false,
     access_password: '',
     flash_sale_price: null,

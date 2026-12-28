@@ -1,7 +1,9 @@
 import { type SetStateAction, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { guestCheckout, guestReceipts } from '../../api/guest-checkout';
 import { ApiRequestError, getCurrentHostScope } from '../../api/http';
-import type { CheckoutResult } from '../../api/orders.api';
-import { fmt } from '../../i18n';
+import { type CheckoutResult, ordersApi } from '../../api/orders.api';
+import { fmt, useI18n } from '../../i18n';
 import { useStorefrontI18n } from '../../i18n/namespaces/storefront';
 import { toast } from '../../lib/toast';
 import { useCreateOrderMutation, useRecoverCheckoutMutation } from '../../queries/orders.queries';
@@ -16,7 +18,9 @@ import {
   saveCheckoutProof,
   useCheckoutProofLifecycle,
 } from './checkout-proof';
+import { guestMessages } from './guest-messages';
 import { notifyOrderCompletionToast } from './orderCompletionToast';
+import { captureAnswers, usePurchaseFields } from './PurchaseFields';
 import { useCheckoutCoupon } from './useCheckoutCoupon';
 import { useCheckoutPricingPreview } from './useCheckoutPricingPreview';
 import { useCheckoutRestock } from './useCheckoutRestock';
@@ -46,6 +50,9 @@ export function useProductCheckout({
   onRequirePayment: (intent: PaymentIntentInfo) => void;
 }) {
   const sf = useStorefrontI18n();
+  const navigate = useNavigate();
+  const { locale } = useI18n();
+  const guestText = guestMessages(locale);
   const createOrderMutation = useCreateOrderMutation();
   const recoverCheckoutMutation = useRecoverCheckoutMutation();
 
@@ -58,6 +65,10 @@ export function useProductCheckout({
   const [groupBuyMode, setGroupBuyMode] = useState<'regular' | 'start' | 'join'>(() =>
     product.group_buy?.enabled && initialGroupBuyCode ? 'join' : 'regular'
   );
+  const needsForm = Boolean(
+    product.hasForm && (user || !product.require_login) && groupBuyMode === 'regular'
+  );
+  const purchaseFields = usePurchaseFields(product.slug, needsForm);
   const [groupBuyCode, setGroupBuyCode] = useState<string>(initialGroupBuyCode || '');
   const [selectedCardId, setSelectedCardId] = useState<number | null>(null);
   const [cardSelectFee, setCardSelectFee] = useState(0);
@@ -389,6 +400,16 @@ export function useProductCheckout({
     setSubmitError('');
     toast.clearErrors();
     try {
+      if (!user) {
+        const receipt = guestReceipts().find(
+          (row) => row.requestId === proof.idempotency_key.replace(/^ord_/, '') && row.sku === product.slug
+        );
+        if (receipt) {
+          clearCheckout();
+          void navigate(`/orders?shop=${encodeURIComponent(receipt.slug)}`);
+        } else setSubmitError(sf.checkoutNotFound);
+        return;
+      }
       const result = await recoverCheckoutMutation.mutateAsync(proof);
       if (latestScopeRef.current !== reqScope || checkoutSeqRef.current !== reqSeq) {
         if (!result.found) saveCheckoutProof(reqScope, null);
@@ -417,10 +438,15 @@ export function useProductCheckout({
     }
   };
 
-  const handleCheckout = async (e?: React.FormEvent): Promise<'busy' | 'settled'> => {
-    e?.preventDefault();
+  const handleCheckout = async (e: React.FormEvent<HTMLFormElement>): Promise<'busy' | 'settled'> => {
+    e.preventDefault();
     if (checkoutBusy.current) return 'busy';
     const existingProof = getProof();
+    const form = needsForm ? captureAnswers(e.currentTarget, purchaseFields.data) : undefined;
+    if (form === null) {
+      setSubmitError(guestText.invalid);
+      return 'settled';
+    }
     if (!existingProof && activeSpecStock < quantity) {
       const msg = fmt(sf.errLowSpecStock, { stock: activeSpecStock });
       setSubmitError(msg);
@@ -439,13 +465,46 @@ export function useProductCheckout({
     toast.clearErrors();
     setSubmitting(true);
     const proof = existingProof ?? createFreshCheckoutProof();
+    if (!user) proof.guestSecret ??= crypto.randomUUID();
     const groupId = pricing.effectiveGroupBuyMode ? product.sale_id : undefined;
     if (groupId && !existingProof) proof.idempotency_key = `ord_${groupId}`;
     try {
       persistProof(proof);
       if (readCheckoutProof(checkoutKey)?.idempotency_key !== proof.idempotency_key)
         throw new Error(sf.errOrderFailed);
-      const res = await createOrderMutation.mutateAsync({
+      if (!user) {
+        if (
+          !proof.guestSecret ||
+          product.require_login ||
+          groupId ||
+          quantity !== 1 ||
+          selectedCardId !== null ||
+          usePromoBalance ||
+          Object.keys(customInputs).length
+        )
+          throw new Error('INVALID');
+        const entry = await guestCheckout({
+          command: {
+            requestId: proof.idempotency_key.replace(/^ord_/, ''),
+            sku: product.slug,
+            expectedCents: String(Math.round(pricing.totalAmount * 100)),
+            instant: product.delivery_type === 'auto',
+            coupon: appliedCoupon?.code,
+            form,
+          },
+          method: paymentMethod,
+          email: contactEmail,
+          password: queryPassword,
+          secret: proof.guestSecret,
+        });
+        if (latestScopeRef.current === reqScope && checkoutSeqRef.current === reqSeq) {
+          clearCheckout();
+          setQueryPassword('');
+          void navigate(`/orders?shop=${encodeURIComponent(entry.slug)}`);
+        }
+        return 'settled';
+      }
+      const payload = {
         product_id: product.id,
         instant: product.delivery_type === 'auto',
         sku: product.slug,
@@ -454,7 +513,7 @@ export function useProductCheckout({
         spec_id: activeSpec?.id,
         quantity,
         contact_email: contactEmail,
-        query_password: queryPassword,
+        form,
         payment_method: paymentMethod,
         coupon_code: appliedCoupon?.code,
         use_promo_balance: usePromoBalance || undefined,
@@ -468,7 +527,11 @@ export function useProductCheckout({
           isProductCardSelectionAllowed && !pricing.effectiveGroupBuyMode && selectedCardId
             ? selectedCardId
             : undefined,
-      });
+      };
+      // 购买表单可能包含收货信息，避免在 React Query 的 mutation 记录中保留原文。
+      const res = form
+        ? await ordersApi.createOrder(payload)
+        : await createOrderMutation.mutateAsync(payload);
       if (latestScopeRef.current !== reqScope || checkoutSeqRef.current !== reqSeq) {
         if (!res.payment_intent || !['pending', 'paid'].includes(res.payment_intent.status)) {
           saveCheckoutProof(reqScope, null);
@@ -483,7 +546,18 @@ export function useProductCheckout({
         else saveCheckoutProof(reqScope, null);
       }
       if (latestScopeRef.current !== reqScope || checkoutSeqRef.current !== reqSeq) return 'settled';
-      const msg = err instanceof Error ? err.message : sf.errOrderFailed;
+      const msg = user
+        ? err instanceof Error
+          ? err.message
+          : sf.errOrderFailed
+        : err instanceof Error && err.message === 'STORAGE'
+          ? guestText.storage
+          : guestReceipts().some(
+                (row) =>
+                  row.requestId === proof.idempotency_key.replace(/^ord_/, '') && row.sku === product.slug
+              )
+            ? guestText.pending
+            : guestText.invalid;
       setSubmitError(msg);
       toast.error(msg, { alertRole: false });
       return 'settled';
@@ -521,6 +595,8 @@ export function useProductCheckout({
   };
 
   return {
+    needsForm,
+    purchaseFields,
     selectedSpecId,
     setSelectedSpecId: handleSetSelectedSpecId,
     groupBuyMode,

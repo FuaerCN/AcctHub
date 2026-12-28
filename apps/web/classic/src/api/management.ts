@@ -8,6 +8,7 @@ import { content } from './articles';
 import { preferences } from './branch-content';
 import { notifySettings } from './connectors';
 import { listPlugins } from './governance';
+import { getGuestPolicy, productPolicy } from './guest-policy';
 import { getAuthRevision } from './http';
 import { rememberNavigation } from './navigation';
 import { session } from './orders.api';
@@ -66,6 +67,7 @@ export async function overview(signal?: AbortSignal): Promise<AdminOverview> {
   const token = session(),
     revision = getAuthRevision();
   const config = await api(site, token, '/manage/site', { signal });
+  const policy = await getGuestPolicy(token, signal);
   const stock = await api(inventory, token, '/manage', { signal });
   const properties = new Map(config.offers.map((row) => [row.sku, row]));
   const { items, bootstrap, tree } = directory(
@@ -116,6 +118,7 @@ export async function overview(signal?: AbortSignal): Promise<AdminOverview> {
     categories: bootstrap.groups.flatMap((g) => g.categories),
     products: items.map((p, i) => ({
       ...p,
+      guestPolicy: productPolicy(policy, p.slug),
       stock_mode: stock.offers[i].kind === 'card' ? 'cards' : 'manual_stock',
       manual_stock: p.available_stock,
       available_cards: stock.offers[i].kind === 'card' ? p.available_stock : 0,

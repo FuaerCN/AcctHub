@@ -22,6 +22,7 @@ export const editProduct = z
     category: z.string().max(50),
     description: z.string().max(2000),
     tags: z.array(z.string().trim().min(1).max(32)).max(12),
+    guestPolicy: z.enum(['inherit', 'allow', 'members']).optional(),
     warranty: z.int().min(0).max(3650),
   })
   .refine((x) => !!x.sku === !!x.version);
@@ -63,6 +64,12 @@ export async function saveProduct(db: Db, a: Actor, input: z.infer<typeof editPr
     );
     await tx.execute(sql`update offers set instant=${input.instant},published=${input.published},featured=${input.featured},category=${input.category},description=${input.description},tags=${JSON.stringify(input.tags)}::jsonb,warranty_days=${input.warranty}
   where tenant=${a.tenant} and sku=${sku}`);
+    if (input.guestPolicy === 'inherit') {
+      await tx.execute(sql`delete from guest_products where tenant=${a.tenant} and sku=${sku}`);
+    } else if (input.guestPolicy) {
+      await tx.execute(sql`insert into guest_products(tenant,sku,enabled) values(${a.tenant},${sku},${input.guestPolicy === 'allow'})
+       on conflict(tenant,sku) do update set enabled=excluded.enabled`);
+    }
     return { sku };
   });
 }

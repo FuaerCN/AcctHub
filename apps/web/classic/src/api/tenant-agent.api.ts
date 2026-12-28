@@ -46,7 +46,7 @@ export interface AgentPrivateProductItem {
   sales_count: number;
   min_quantity?: number;
   max_quantity?: number;
-  require_login?: boolean;
+  guestPolicy?: 'inherit' | 'allow' | 'members';
   is_hidden?: boolean;
   access_password?: string;
   flash_sale_price?: number | null;

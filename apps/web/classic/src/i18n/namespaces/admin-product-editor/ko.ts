@@ -182,5 +182,16 @@ export const adminProductEditorKo: AdminProductEditorDict = {
   peRulesHeading: '구매 제한 규칙',
   peMinQtyLabel: '최소 구매 수량',
   peMaxQtyLabel: '1회 최대 수량 (0=무제한)',
+  peGuestPolicy: '비회원 구매',
+  peGuestInherit: '스토어 기본 설정 사용',
+  peGuestAllow: '비회원 구매 허용',
+  peGuestDefault: '기본적으로 비회원 구매 허용',
+  peGuestBranches: '하위 스토어의 비회원 구매 설정 허용',
+  peGuestDescription:
+    '변경 사항은 즉시 저장됩니다. 상품별 설정이 우선합니다. 하위 스토어 권한을 끄면 모든 하위 스토어에서 비회원 구매가 차단됩니다. 공동 구매는 로그인이 필요합니다.',
+  peGuestRestricted: '상위 스토어에서 비회원 구매를 차단했습니다. 상품별 예외도 적용되지 않습니다.',
+  peGuestRetry: '불러오기 실패. 다시 시도',
+  peGuestError: '저장하지 못했습니다. 최신 설정을 확인하고 다시 시도하세요.',
+  peGuestSaved: '비회원 구매 설정을 저장했습니다.',
   peRequireLoginLabel: '로그인 회원 전용 (비회원 주문 불가)',
 };

@@ -1,3 +1,4 @@
+import { GuestPolicyCard } from '../../components/GuestPolicyCard';
 /**
  * 分站站点运营配置工作台（品牌与 SEO / 导航与客服 / 域名与开关 / 发信邮箱 / 自有收款）
  */
@@ -262,6 +263,7 @@ export function AgentBrandDomainTab({
       </div>
 
       {/* Tab 1：品牌信息、默认加价与主题 SEO */}
+      {subTab === 'brand' && <GuestPolicyCard branch />}
       {subTab === 'brand' && (
         <form
           onSubmit={(e) => void handleSaveBrand(e, false)}

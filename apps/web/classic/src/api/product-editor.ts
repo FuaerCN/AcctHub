@@ -37,6 +37,7 @@ const product = z.object({
   is_featured: z.union([z.literal(0), z.literal(1), z.boolean()]),
   detail_markdown: z.string(),
   tags: z.array(z.string()),
+  guestPolicy: z.enum(['inherit', 'allow', 'members']).optional(),
   warranty_days: z.int().optional(),
 });
 const post = (data: unknown) => ({ method: 'POST', body: JSON.stringify(data) });
@@ -64,6 +65,7 @@ async function save(payload: Record<string, unknown>, id?: number) {
       category: p.category_id ? categorySource(p.category_id) : '',
       description: p.detail_markdown,
       tags: p.tags,
+      guestPolicy: p.guestPolicy,
       warranty: p.warranty_days ?? 7,
     })
   );

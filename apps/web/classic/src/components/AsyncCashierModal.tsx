@@ -21,6 +21,7 @@ import {
 import type { OrderRecord, PaymentIntentInfo } from '../types';
 
 interface AsyncCashierModalProps {
+  guestToken?: string;
   intent: PaymentIntentInfo | null;
   onClose: () => void;
   onTerminalClose?: () => void;
@@ -81,15 +82,21 @@ export function resolveMatchedCashierQueryData<
 /**
  * 统一异步支付收银台弹窗（支持 易支付 / Stripe / USDT TRC20 扫码、跳转、自动轮询）
  */
-export function AsyncCashierModal({ intent, onClose, onTerminalClose, onPaid }: AsyncCashierModalProps) {
+export function AsyncCashierModal({
+  guestToken,
+  intent,
+  onClose,
+  onTerminalClose,
+  onPaid,
+}: AsyncCashierModalProps) {
   const m = useCommonModalsI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const copyTimerRef = useRef<number | null>(null);
   const actionBusyRef = useRef(false);
   const actionSeqRef = useRef(0);
   const closingRef = useRef(false);
-  const query = usePaymentIntentQuery(intent);
-  const checkPaymentMutation = useCheckPaymentIntentMutation();
+  const query = usePaymentIntentQuery(intent, guestToken);
+  const checkPaymentMutation = useCheckPaymentIntentMutation(guestToken);
   const matchedQueryData = resolveMatchedCashierQueryData(intent, query.data);
   const { locale } = useI18n();
   const words = {
@@ -100,7 +107,7 @@ export function AsyncCashierModal({ intent, onClose, onTerminalClose, onPaid }: 
     ko: ['거래 해시 제출', '확인 중입니다. 중복 결제하지 마세요.', '토큰 계약', '확인 수'],
   }[locale];
   const proof = useMutation({
-    mutationFn: ({ id, hash }: { id: string; hash: string }) => chainProof(id, hash),
+    mutationFn: ({ id, hash }: { id: string; hash: string }) => chainProof(id, hash, guestToken),
     onSuccess: () => {
       void query.refetch();
     },

@@ -358,14 +358,20 @@ export const ProductBasicSection = memo(function ProductBasicSection({
             />
           </div>
         </div>
-        <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
-          <input
-            type="checkbox"
-            aria-label={ape.peRequireLoginLabel}
-            checked={Boolean(draft.require_login)}
-            onChange={(e) => setDraft({ ...draft, require_login: e.target.checked })}
-          />
-          {ape.peRequireLoginLabel}
+        <label className="block text-xs font-medium space-y-1.5">
+          <span>{ape.peGuestPolicy}</span>
+          <select
+            value={draft.guestPolicy ?? 'inherit'}
+            onChange={(e) => {
+              const v = e.currentTarget.value;
+              if (v === 'inherit' || v === 'allow' || v === 'members') setDraft({ ...draft, guestPolicy: v });
+            }}
+            className="acct-input text-xs"
+          >
+            <option value="inherit">{ape.peGuestInherit}</option>
+            <option value="allow">{ape.peGuestAllow}</option>
+            <option value="members">{ape.peRequireLoginLabel}</option>
+          </select>
         </label>
       </div>
 

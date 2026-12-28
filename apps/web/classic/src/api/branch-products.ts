@@ -4,6 +4,7 @@ import { api } from '../../../shop';
 import type { AgentPricingProductRow } from './agent.api';
 import { branchSession, cents, currentBranch, ok, post } from './branch';
 import { preferences } from './branch-content';
+import { getGuestPolicy, productPolicy } from './guest-policy';
 import { key, yuan } from './platform';
 import type { AgentPrivateProductItem } from './tenant-agent.api';
 
@@ -50,6 +51,7 @@ export async function products() {
   const token = branchSession();
   const { offers } = await api(z.object({ offers: z.array(inventory) }), token, '/manage');
   const site = await api(z.object({ navigation: layout, offers: z.array(style) }), token, '/manage/site');
+  const policy = await getGuestPolicy(token);
   const sales = await api(
     z.array(z.object({ sku: z.uuid(), sales: z.number() })),
     token,
@@ -89,6 +91,7 @@ export async function products() {
     manual_stock: o.available,
     detail_markdown: o.description,
     warranty_days: o.warrantyDays,
+    guestPolicy: productPolicy(policy, o.sku),
     is_featured: Number(o.featured),
     is_active: Number(o.published),
     sales_count: sold.get(o.sku) ?? 0,
@@ -120,6 +123,7 @@ export async function write(payload: Record<string, unknown>, id?: number) {
       featured: Boolean(payload.is_featured ?? row?.featured),
       description: payload.detail_markdown ?? row?.description ?? '',
       tags: payload.tags ?? row?.tags ?? [],
+      guestPolicy: payload.guestPolicy,
       warranty: Number(payload.warranty_days ?? row?.warrantyDays ?? 0),
     })
   );

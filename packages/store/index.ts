@@ -15,6 +15,7 @@ import { resolveSale } from './promotions.ts';
 
 type Db = PostgresJsDatabase;
 export type Actor = {
+  receiptSku?: string;
   duty?: import('../contracts/staff.ts').Duty | null;
   tenant: string;
   buyer: string;

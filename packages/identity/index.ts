@@ -47,7 +47,7 @@ function derive(password: string, salt: string) {
     );
   });
 }
-async function hash(password: string) {
+export async function hash(password: string) {
   const salt = random();
   return ['s1', salt, (await derive(password, salt)).toString('hex')].join(':');
 }
