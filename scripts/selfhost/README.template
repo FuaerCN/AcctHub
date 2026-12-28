@@ -1,10 +1,10 @@
 # AcctHub __VERSION__ 自托管安装包
 
-源版本 [__SHORT__](https://github.com/GXSZone/AcctHub/tree/__COMMIT__)。已包含编译后的商城、API、任务进程、82 项迁移及运维工具。请使用支持 Linux 容器的 Docker 和 Compose v2。首次构建联网下载基础镜像与锁定的运行依赖。
+源版本 [__SHORT__](https://github.com/GXSZone/AcctHub/tree/__COMMIT__)。已包含编译后的 Beta 2 商城、API、任务进程、对应版本的完整数据库迁移和运维工具。请使用支持 Linux 容器的 Docker 和 Compose v2。首次构建联网下载基础镜像与锁定的运行依赖。
 
 ## 首次安装
 
-在解压后的目录操作，首次安装使用空数据卷。请先确认同名项目 accthub-pg 不存在。需要并存时给每个目录指定不同 COMPOSE_PROJECT_NAME 和 STORE_PORT。下列命令使用默认项目和本机端口 3100。请将管理员邮箱改为你自己的地址，密码长度为 12 至 128 个字符。
+在解压后的目录操作，首次安装使用空数据卷。请先确认同名项目 accthub-pg 不存在。需要并存时给每个目录指定不同的 COMPOSE_PROJECT_NAME、STORE_IMAGE 和 STORE_PORT。下列命令使用默认项目和本机端口 3100。请将管理员邮箱改为你自己的地址，密码长度为 12 至 128 个字符。
 
 ### Windows PowerShell 7
 
