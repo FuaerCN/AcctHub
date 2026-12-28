@@ -67,11 +67,14 @@ try {
       ],
       { stdio: 'inherit', env }
     );
+    // 发布传播期间同一地址可能交替返回两个版本，持续就绪后才发起交易。
+    let consecutive = 0;
     for (let n = 0; n < 30; n++) {
       const status = await fetch(`${target}/readyz`, { signal: AbortSignal.timeout(6000) })
         .then((r) => r.json())
         .catch(() => null);
-      if (status?.revision === revision && status.configured) break;
+      consecutive = status?.revision === revision && status.configured ? consecutive + 1 : 0;
+      if (consecutive === 6) break;
       if (n === 29) throw new Error('演示版本未就绪');
       await wait(4000);
     }

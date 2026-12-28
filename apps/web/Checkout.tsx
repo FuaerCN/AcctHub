@@ -294,7 +294,7 @@ export default function Shop({
       inspection.warranty !== (selected.item.warrantyDays ?? 0));
   const balance = inspection?.balance ?? data?.balance ?? '0';
   const channels = useChannels(cash);
-  const online = channels.length > 0;
+  const online = import.meta.env.MODE !== 'demo' && channels.length > 0;
   function gap(value: string) {
     return BigInt(value) - BigInt(data?.balance ?? '0');
   }
@@ -454,7 +454,7 @@ export default function Shop({
                   )}
                 </h2>
                 <p>
-                  {t.fundNote}{' '}
+                  {import.meta.env.MODE === 'demo' ? t.INSUFFICIENT : t.fundNote}{' '}
                   {held && <HoldClock key={held.requestId} held={held} session={session} lang={lang} t={t} />}
                 </p>
                 {remainder > 0n ? (
@@ -482,39 +482,43 @@ export default function Shop({
               </article>
             )}
           </div>
-          <Redeem t={t} session={session} />
-          {held && remainder > 0n && remainder < heldDue && (
-            <label>
-              <input type="checkbox" checked={!full} onChange={(e) => setFull(!e.target.checked)} />
-              {t.wallet} · {price(data.balance)}
-            </label>
-          )}
-          {target && (
-            <p id="payment-split">
-              {t.wallet} · {price(String(heldDue - BigInt(target.cents)))} + {t.onlinePay} ·{' '}
-              {price(target.cents)}
-              <br />
-              {t.routeNote}
-            </p>
-          )}
-          <Topup
-            key={target ? `${target.id}-${target.cents}` : 'wallet'}
-            t={t}
-            session={session}
-            lang={lang}
-            target={target}
-          />
-          <Usdt
-            key={target ? `${target.id}-${target.cents}` : 'usdt'}
-            t={t}
-            session={session}
-            lang={lang}
-            target={target}
-          />
-          {!admin && active && (
+          {import.meta.env.MODE !== 'demo' && (
             <>
-              <Pricing t={t} session={session} admin={false} lang={lang} />
-              <Group t={t} session={session} admin={false} lang={lang} />
+              <Redeem t={t} session={session} />
+              {held && remainder > 0n && remainder < heldDue && (
+                <label>
+                  <input type="checkbox" checked={!full} onChange={(e) => setFull(!e.target.checked)} />
+                  {t.wallet} · {price(data.balance)}
+                </label>
+              )}
+              {target && (
+                <p id="payment-split">
+                  {t.wallet} · {price(String(heldDue - BigInt(target.cents)))} + {t.onlinePay} ·{' '}
+                  {price(target.cents)}
+                  <br />
+                  {t.routeNote}
+                </p>
+              )}
+              <Topup
+                key={target ? `${target.id}-${target.cents}` : 'wallet'}
+                t={t}
+                session={session}
+                lang={lang}
+                target={target}
+              />
+              <Usdt
+                key={target ? `${target.id}-${target.cents}` : 'usdt'}
+                t={t}
+                session={session}
+                lang={lang}
+                target={target}
+              />
+              {!admin && active && (
+                <>
+                  <Pricing t={t} session={session} admin={false} lang={lang} />
+                  <Group t={t} session={session} admin={false} lang={lang} />
+                </>
+              )}
             </>
           )}
           <Articles slug={slug} />
@@ -857,7 +861,7 @@ export default function Shop({
               <p>
                 {t.shortfall} · {price(shortfall.toString())}
                 <br />
-                {t.fundNote}
+                {import.meta.env.MODE === 'demo' ? t.INSUFFICIENT : t.fundNote}
               </p>
             )}
             {otherHold && (
@@ -902,6 +906,7 @@ export default function Shop({
                   action.isPending ||
                   reserve.isPending ||
                   stop ||
+                  (import.meta.env.MODE === 'demo' && shortfall > 0n) ||
                   otherHold ||
                   needsQuote ||
                   (!unknown && cmd.kind === 'buy' && site.data?.paused)
@@ -911,7 +916,9 @@ export default function Shop({
                 {action.isPending || reserve.isPending
                   ? t.busy
                   : shortfall > 0n
-                    ? t.fund
+                    ? import.meta.env.MODE === 'demo'
+                      ? t.INSUFFICIENT
+                      : t.fund
                     : unknown
                       ? t.retry
                       : cmd.kind === 'claim' && cmd.item.kind === 'card'

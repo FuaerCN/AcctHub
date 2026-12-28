@@ -5,6 +5,10 @@ export async function browserCheck(origin) {
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const errors = [];
+    page.on('request', (request) => {
+      const path = new URL(request.url()).pathname;
+      if (/^\/api\/(topups|usdt|alipay|epay|groups|bundles|pricing)$/.test(path)) errors.push(path);
+    });
     page.on('pageerror', (error) => errors.push(error.name));
     page.on('response', (r) => {
       if (r.status() >= 400) errors.push([r.status(), new URL(r.url()).pathname]);
