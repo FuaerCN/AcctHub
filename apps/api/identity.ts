@@ -64,8 +64,8 @@ export function installIdentity(app: Hono<{ Variables: { actor: Actor } }>, root
     await withTenant(actor.tenant, next);
   });
   app.get('/api/auth/me', (c) => {
-    const { email, slug, role, guest, duty } = c.get('actor') as SignedIn;
-    return c.json({ email, slug, role, guest, duty: duty ?? undefined });
+    const { buyer, email, slug, role, guest, duty } = c.get('actor') as SignedIn;
+    return c.json({ buyer, email, slug, role, guest, duty: duty ?? undefined });
   });
   app.get('/api/staff', async (c) => c.json(await staff(db, c.get('actor'))));
   app.post('/api/staff', async (c) => {

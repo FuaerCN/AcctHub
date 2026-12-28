@@ -3,8 +3,13 @@ import type { Hono } from 'hono';
 import { z } from 'zod';
 import { coupon, uuid } from '../../packages/contracts/store.ts';
 import type { Actor } from '../../packages/store/index.ts';
-import { coupons, createCoupon, history, previewSale } from '../../packages/store/promotions.ts';
+import { byRequest, coupons, createCoupon, history, previewSale } from '../../packages/store/promotions.ts';
 export function installPromotions(app: Hono<{ Variables: { actor: Actor } }>, db: PostgresJsDatabase) {
+  app.get('/api/orders/request/:requestId', async (c) => {
+    const id = uuid.safeParse(c.req.param('requestId'));
+    if (!id.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json({ order: await byRequest(db, c.get('actor'), id.data) });
+  });
   app.get('/api/orders', async (c) => {
     const input = z
       .object({

@@ -31,12 +31,18 @@ export async function verify(origin, revision) {
   const cmd = { sku, expectedCents: price, requestId: randomUUID() };
   const { id } = await call('/api/orders', cmd, member);
   assert.equal((await call('/api/orders', cmd, member)).id, id);
+  assert.equal((await call(`/api/orders/request/${cmd.requestId}`, null, member)).order.id, id);
   assert.equal((await call('/api/store', null, member)).balance, '3710');
   await call(`/api/orders/${id}/refund`, {}, member);
   assert.equal((await call('/api/store', null, member)).balance, '5000');
   const next = await call('/api/orders', { ...cmd, requestId: randomUUID() }, member);
   await call(`/api/orders/${next.id}/claim`, {}, member);
   assert.equal((await call(`/api/orders/${next.id}`, null, member)).state, 'claimed');
+  const overview = await call('/api/finance/overview', null, member);
+  assert.equal(overview.wallet, '3710');
+  assert.equal(overview.counts.total, 2);
+  assert.equal(overview.counts.open, 0);
+  assert.equal(overview.orders.length, 2);
   await call('/api/topups', {}, member, 403);
   const cashier = '/api/demo/cashier';
   const { code } = await call(cashier, null, member);
@@ -75,6 +81,7 @@ export async function verify(origin, revision) {
   const isolated = await login('member', randomBytes(32).toString('hex'));
   assert.notEqual((await call('/api/auth/me', null, isolated)).slug, slug);
   await call(`/api/orders/${id}`, null, isolated, 404);
+  assert.equal((await call(`/api/orders/request/${cmd.requestId}`, null, isolated)).order, null);
   await call('/api/auth/logout', {}, member);
   await call('/api/auth/me', null, member, 401);
   console.log('演示登录、三角色、跨店隔离、模拟购买、重复请求、退款、领取与退出通过');

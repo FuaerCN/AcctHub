@@ -14,6 +14,7 @@ scripts/**
 !scripts/key-custody.mjs
 **/*.test.ts
 **/dist
+**/build
 **/node_modules
 
 **/.env*

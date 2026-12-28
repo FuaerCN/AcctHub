@@ -10,6 +10,7 @@ import { period, reports } from '../../packages/finance/reports.ts';
 import { reversals, reverse } from '../../packages/finance/reversals.ts';
 import { MAX_CENTS } from '../../packages/money/index.ts';
 import type { Actor } from '../../packages/store/index.ts';
+import { accountOverview } from '../../packages/store/overview.ts';
 
 const email = z.string().trim().toLowerCase().pipe(z.email());
 const relation = z.strictObject({ email, parent: email.nullable(), bps: z.number().int().min(0).max(10000) });
@@ -66,6 +67,7 @@ export function installFinance(app: Hono<{ Variables: { actor: Actor } }>, db: P
     if (!input.success) return c.json({ code: 'INVALID' }, 400);
     return c.json(await memberHistory(db, actor.tenant, input.data));
   });
+  app.get('/api/finance/overview', async (c) => c.json(await accountOverview(db, c.get('actor'))));
   app.get('/api/finance/wallet', async (c) => {
     const before = z.string().min(1).max(512).optional().safeParse(c.req.query('before'));
     if (!before.success) return c.json({ code: 'INVALID' }, 400);

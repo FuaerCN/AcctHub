@@ -59,7 +59,10 @@ try {
   assert.equal((await fetch(`${origin}/`)).status, 200);
   await verify(origin, revision);
   await waitForMemory('浏览器');
-  await browserCheck(origin);
+  if (process.argv.includes('--classic')) {
+    const { classicBrowser } = await import('./classic-browser.mjs');
+    await classicBrowser(origin);
+  } else await browserCheck(origin);
 } finally {
   try {
     await worker?.stop();
