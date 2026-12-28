@@ -20,8 +20,8 @@
 
 1. 使用 [Neon Free](https://neon.com/pricing) 新建专用项目，选择 PostgreSQL 16、数据库名 `accthub_demo`、0.25 CU 与空闲休眠。不要共用现有集群或使用真实业务数据。使用直连地址和校验证书的 TLS 连接运行迁移。数据库所有者必须能创建受限运行角色。
 2. 在可信终端通过密钥管理工具注入所有者的 `DATABASE_URL` 和独立随机的 `STORE_RUNTIME_PASSWORD`，按[部署手册](postgres-store.md)运行 `pnpm run db:migrate`，再次执行确认新增零项。完成后移除本次环境变量。后续出现新迁移先在独立演示库执行，部署任务没有管理账号。
-3. 使用 Workers Free 和独立的 workers.dev 子域。GitHub 仓库机密为 `CLOUDFLARE_ACCOUNT_ID`、仅允许本账号部署 Worker 的 `CLOUDFLARE_API_TOKEN` 以及 `DEMO_DATABASE_URL`。连接串使用 Neon 直连主机、`accthub_runtime`、运行口令和库名 `accthub_demo`，不带查询参数，Worker 对 Neon 强制 TLS。不要把所有者连接串交给 Worker。
-4. 设置仓库变量 `PUBLIC_DEMO_URL` 为 `https://accthub-demo.<子域>.workers.dev`。没有该变量的派生仓库不会自动部署。主分支推送通过 CI 后，部署流程检查提交仍是主分支最新版本，依次发布 `accthub-demo-rc` 与 `accthub-demo`。两站共用独立演示库。每站核对提交号、三角色、跨店隔离、交易重放、退款、领取和浏览器重置。预览失败时公开站保持原版本。公开站失败时检查日志并按已通过验证的版本回退。部署流程不创建 Release。
+3. 使用 Workers Free 和独立的 workers.dev 子域。`wrangler.jsonc` 的 `placement.region` 指向演示库所在的 `aws:ap-southeast-1`，减少交易内多次查询的跨区延迟。更换数据库区域时一并修改。GitHub 仓库机密为 `CLOUDFLARE_ACCOUNT_ID`、仅允许本账号部署 Worker 的 `CLOUDFLARE_API_TOKEN` 以及 `DEMO_DATABASE_URL`。连接串使用 Neon 直连主机、`accthub_runtime`、运行口令和库名 `accthub_demo`，不带查询参数，Worker 对 Neon 强制 TLS。不要把所有者连接串交给 Worker。
+4. 设置仓库变量 `PUBLIC_DEMO_URL` 为 `https://accthub-demo.<子域>.workers.dev`。没有该变量的派生仓库不会自动部署。主分支推送通过 CI 后，部署流程检查提交仍是主分支最新版本，依次发布 `accthub-demo-rc` 与 `accthub-demo`。两站共用独立演示库。距离 UTC 零点不足五分钟时，发布脚本等待跨日再核对主分支。每站核对提交号、三角色、跨店隔离、交易重放、退款、领取和浏览器重置。预览失败时公开站保持原版本。公开站失败时检查日志并按已通过验证的版本回退。部署流程不创建 Release。
 5. 仓库可能留有旧版 Wrangler 构建缓存。使用 `pnpm run demo:build` 和仓库工作流显式指定 `wrangler.jsonc`。不要在旧构建目录直接执行默认发布命令。
 
 ## 验证与额度

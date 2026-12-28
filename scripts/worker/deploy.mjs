@@ -40,6 +40,12 @@ try {
   delete env.GH_TOKEN;
   for (const name of ['accthub-demo-rc', 'accthub-demo']) {
     const target = origin.replace('accthub-demo.', `${name}.`);
+    // 会话在 UTC 零点失效，避免验收跨日时错误使用上一天的店铺。
+    const untilReset = 86_400_000 - (Date.now() % 86_400_000);
+    if (untilReset < 300_000) {
+      console.log('等待演示业务日切换后再核对主分支和发布');
+      await wait(untilReset + 1000);
+    }
     const head = execFileSync('gh', ['api', `repos/${repo}/commits/main`, '--jq', '.sha'], {
       encoding: 'utf8',
     }).trim();

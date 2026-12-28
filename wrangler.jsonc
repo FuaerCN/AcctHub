@@ -8,6 +8,6 @@
   "minify": true,
   "preview_urls": false,
   "assets": { "directory": "./scripts/worker/dist" },
-  "placement": { "mode": "smart" },
+  "placement": { "region": "aws:ap-southeast-1" },
   "observability": { "enabled": false }
 }

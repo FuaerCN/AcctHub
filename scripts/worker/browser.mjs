@@ -20,8 +20,14 @@ export async function browserCheck(origin) {
     const offer = page.locator('article[id^=offer-]').filter({ hasText: 'Studio' });
     await offer.getByRole('button', { name: '购买', exact: true }).click();
     await expect(page.locator('#preflight')).toContainText('50.00');
-    await page.locator('dialog[open] button').last().click();
-    await expect(page.locator('article[data-order]')).toHaveCount(1);
+    const [purchase] = await Promise.all([
+      page.waitForResponse(
+        (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/orders'
+      ),
+      page.locator('dialog[open] button').last().click(),
+    ]);
+    assert.equal(purchase.ok(), true, `浏览器下单返回 ${purchase.status()}`);
+    await expect(page.locator('article[data-order]')).toHaveCount(1, { timeout: 15000 });
     await page.click('#logout');
     await page.click('#demo-admin');
     await page.click('#nav-manage');
