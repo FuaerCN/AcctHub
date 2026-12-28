@@ -24,7 +24,7 @@ Object.assign(env, {
   ACCT_ADMIN_PASSWORD: secret(),
   STORE_IMAGE: `${project}:test`,
   STORE_ORIGIN: 'https://main.test',
-  STORE_CARD_KEYS_FILE: '/rings/private/card',
+  STORE_CARD_KEYS_FILE: '/rings/shared/card',
   STORE_MFA_KEYS_FILE: '/rings/private/mfa',
   STORE_MAIL_KEYS_FILE: '/rings/shared/mail',
   MAIL_GATEWAY_URL: 'https://mail.test/submit',
@@ -58,7 +58,7 @@ const rings = Object.fromEntries(
 );
 function mount(versions) {
   for (const [scope, ring] of Object.entries(rings)) {
-    const path = join(dir, scope === 'mail' ? 'shared' : 'private', scope);
+    const path = join(dir, scope === 'mfa' ? 'private' : 'shared', scope);
     writeFileSync(`${path}.tmp`, JSON.stringify(Object.fromEntries(versions.map((v) => [v, ring[v]]))), {
       mode: 0o644,
     });
