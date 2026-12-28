@@ -419,10 +419,10 @@ export function CatalogPage({
                   }}
                 >
                   <span>{sf.catListColSpec}</span>
-                  <div className="flex items-center gap-7 pr-4">
-                    <span className="min-w-[78px] text-right">{t.price}</span>
-                    <span className="min-w-[64px] text-center">{t.stock}</span>
-                    <span className="min-w-[96px] text-right">{sf.catListColAction}</span>
+                  <div className="acct-catalog-columns shrink-0">
+                    <span className="text-right">{t.price}</span>
+                    <span className="text-center">{t.stock}</span>
+                    <span className="text-center">{sf.catListColAction}</span>
                   </div>
                 </div>
                 <div>

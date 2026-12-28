@@ -677,6 +677,22 @@ dialog.acct-dialog.acct-drawer[open]:where(:not([data-closing])) {
   contain-intrinsic-size: auto 76px;
 }
 
+/* 表头与商品行共用列宽，价格向左扩展，库存和操作不随文案移动。 */
+.acct-catalog-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 3rem 7rem;
+  align-items: center;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 40rem) {
+  .acct-catalog-columns {
+    grid-template-columns: minmax(78px, max-content) 4rem 7rem;
+    gap: 1.75rem;
+  }
+}
+
 .acct-catalog-card {
   content-visibility: auto;
   contain-intrinsic-size: auto 232px;

@@ -46,6 +46,21 @@ export async function classicBrowser(origin) {
       console.log(label);
     };
     await visit('/', 'storefront');
+    const currency = page.getByTestId('header-currency-select').first();
+    const initialCurrency = await currency.inputValue();
+    await currency.selectOption('USD');
+    const rows = page.locator('.acct-catalog-row');
+    await expect(rows.first()).toContainText('$');
+    await expect(rows.nth(1)).toContainText('暂时无货');
+    const columns = await page.locator('.acct-catalog-columns').evaluateAll((groups) =>
+      groups.slice(0, 4).map((group) => {
+        const [price, stock, action] = Array.from(group.children, (el) => el.getBoundingClientRect());
+        return [price.right, stock.left + stock.width / 2, action.left, action.right];
+      })
+    );
+    assert.equal(columns.length, 4);
+    for (const row of columns.slice(1)) assert.deepEqual(row, columns[0]);
+    await currency.selectOption(initialCurrency);
     await page.locator('header button:has(.theme-icon-to-dark)').first().click();
     await page.locator('main button:has(.lucide-layout-grid)').first().click();
     await page.getByTestId('header-locale-select').selectOption('en');
@@ -73,6 +88,11 @@ export async function classicBrowser(origin) {
     assert.ok(plus);
     await visit(`/item/${plus.sku}`, 'product-detail');
     await expect(page.locator('main')).toContainText('ChatGPT Plus');
+    const gap = await page.locator('label[for="order-coupon"]').evaluate((label) => {
+      const payments = label.parentElement.previousElementSibling;
+      return label.getBoundingClientRect().top - payments.getBoundingClientRect().bottom;
+    });
+    assert.ok(gap >= 16, `支付方式与优惠券间距过小，实际为 ${gap}px`);
     await visit(link, 'product-gemini');
     await visit('/?tenant=studio', 'agent-store');
     for (const role of ['admin', 'agent', 'member']) {

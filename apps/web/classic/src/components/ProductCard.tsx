@@ -328,8 +328,8 @@ export const ProductCard = memo(function ProductCard({
       </div>
 
       {/* 右侧：价格 + 库存 + 操作按钮 */}
-      <div className="flex items-center justify-between sm:justify-end gap-5 sm:gap-7 shrink-0 pl-[54px] sm:pl-0">
-        <div className="text-left sm:text-right min-w-[78px]">
+      <div className="acct-catalog-columns shrink-0 min-[25rem]:pl-[54px] sm:pl-0">
+        <div className="text-left sm:text-right">
           <div className="font-mono-num text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
             {formatCardPrice(product.price)}
           </div>
@@ -352,7 +352,7 @@ export const ProductCard = memo(function ProductCard({
           )}
         </div>
 
-        <div className="text-center min-w-[64px]">
+        <div className="text-center">
           <span
             className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full"
             style={{
@@ -366,7 +366,7 @@ export const ProductCard = memo(function ProductCard({
         </div>
 
         <span
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium transition-all group-hover:translate-x-0.5"
+          className="inline-flex items-center justify-center gap-1.5 px-2 py-2 rounded-full text-xs font-medium transition-colors"
           style={{
             backgroundColor: isOut ? 'var(--bg-subtle)' : 'var(--accent)',
             color: isOut ? (isPreorder ? 'var(--ink-primary)' : 'var(--ink-muted)') : '#FAF9F5',

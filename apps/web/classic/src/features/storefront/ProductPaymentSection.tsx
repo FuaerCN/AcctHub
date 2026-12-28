@@ -88,7 +88,7 @@ export const ProductPaymentSection = memo(function ProductPaymentSection({
   const finalPayAmount = payableWithFee ?? totalAmount;
   return (
     <>
-      <fieldset className="border-0 p-0 m-0 min-w-0" aria-label={sf.paymentMethodTitle}>
+      <fieldset className="border-0 p-0 min-w-0" aria-label={sf.paymentMethodTitle}>
         <div className="text-xs font-semibold mb-2.5">{sf.paymentMethodTitle}</div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {availablePayments.map((pm, idx) => {
