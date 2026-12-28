@@ -1,0 +1,113 @@
+.console-nav {
+  height: 100%;
+}
+.console-nav button:hover {
+  filter: brightness(0.95);
+}
+@media (max-width: 1023px) {
+  .console-nav {
+    padding: 12px;
+  }
+  .console-nav > aside {
+    width: 100%;
+    position: static;
+  }
+  .console-nav > aside > div:first-child {
+    display: none;
+  }
+  .console-nav nav {
+    display: flex;
+    overflow: auto;
+    gap: 8px;
+  }
+  .console-nav nav > div {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .console-nav nav > div > div {
+    display: none;
+  }
+  .console-nav nav button {
+    width: auto;
+    margin: 0;
+  }
+}
+
+.portal {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  max-width: 1440px;
+  gap: 24px;
+  margin: 28px auto;
+  padding: 0 24px;
+  align-items: start;
+}
+.portal main {
+  width: 100%;
+  padding: 0;
+  margin: 0;
+}
+.portal main:empty {
+  display: none;
+}
+.portal article,
+#manage-view article {
+  border-radius: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 4px 16px #1a191806;
+  padding: 22px;
+  margin-bottom: 16px;
+}
+.portal article h2,
+#manage-view article h2 {
+  font-size: 18px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+#merchant-desk > .between:first-child h2,
+.portal .portal-title {
+  font: 600 25px var(--font-serif);
+  margin: 0 0 18px;
+}
+.portal input,
+.portal textarea,
+#manage-view input,
+#manage-view textarea {
+  background: var(--bg-canvas);
+  border-radius: 12px;
+}
+.portal .inline,
+#manage-view .inline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+@media (max-width: 1023px) {
+  .portal {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 14px;
+    gap: 12px;
+    margin: 14px auto;
+  }
+  .portal .console-nav {
+    padding: 0;
+  }
+}
+
+.agent-overview .grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+}
+.agent-overview form {
+  padding: 0;
+}
+.agent-overview form button {
+  width: 100%;
+}
+.agent-overview .grid:first-child article:first-child :where(h2) {
+  color: var(--success, #168362);
+}

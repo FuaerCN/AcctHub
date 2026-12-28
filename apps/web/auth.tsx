@@ -3,6 +3,7 @@ import { ArrowRight } from 'lucide-react';
 import { useState } from 'react';
 import { z } from 'zod';
 import { duty } from '../../packages/contracts/staff.ts';
+import { AuthDialog } from './AuthDialog';
 import { Notice, type Props, post, type Text } from './fields';
 import { Guest } from './Guest';
 import { Mail } from './Mail';
@@ -86,101 +87,108 @@ export function Access({
             t={t}
             select={({ sku, title }) => {
               select({ slug, sku, title });
+              document.querySelector<HTMLDialogElement>('#access')?.showModal();
               document.getElementById('access-email')?.focus();
             }}
           />
         )}
       </section>
-      <form
-        id="access"
-        tabIndex={-1}
-        onSubmit={(e) => {
-          e.preventDefault();
-          login.mutate(new FormData(e.currentTarget));
-        }}
+      <AuthDialog
+        lang={lang}
+        busy={login.isPending}
+        show={!!invite || changed}
+        register={mode === 'register'}
       >
-        <h1>{t.market}</h1>
-        {item && (
-          <div role="status" style={{ overflowWrap: 'anywhere' }}>
-            {t.buy} · {item.title} · {item.sku}
-            <button className="plain" type="button" onClick={() => select(undefined)}>
-              {t.cancel}
-            </button>
+        <form
+          className="auth-fields"
+          onSubmit={(e) => {
+            e.preventDefault();
+            login.mutate(new FormData(e.currentTarget));
+          }}
+        >
+          <h1 className="sr-only">{t.market}</h1>
+          {item && (
+            <div role="status" style={{ overflowWrap: 'anywhere' }}>
+              {t.buy} · {item.title} · {item.sku}
+              <button className="plain" type="button" onClick={() => select(undefined)}>
+                {t.cancel}
+              </button>
+            </div>
+          )}
+          <div className="switch">
+            {(['login', 'register'] as const).map((key) => (
+              <button
+                type="button"
+                key={key}
+                id={`${key}-mode`}
+                aria-pressed={mode === key}
+                disabled={login.isPending}
+                onClick={() => {
+                  login.reset();
+                  setChallenge(false);
+                  setMode(key);
+                }}
+              >
+                {t[key]}
+              </button>
+            ))}
           </div>
-        )}
-        <div className="switch">
-          {(['login', 'register'] as const).map((key) => (
-            <button
-              type="button"
-              key={key}
-              id={`${key}-mode`}
-              aria-pressed={mode === key}
-              disabled={login.isPending}
-              onClick={() => {
-                login.reset();
-                setChallenge(false);
-                setMode(key);
-              }}
-            >
-              {t[key]}
+          {changed && <p role="status">{t.changed}</p>}
+          {mode === 'register' && invite && (
+            <p>
+              <input type="hidden" name="invite" value={invite} />
+              {referralText(lang).invited}
+              <button type="button" disabled={login.isPending} onClick={() => setInvite(null)}>
+                {referralText(lang).remove}
+              </button>
+            </p>
+          )}
+          <label>
+            {t.slug}
+            <input
+              required
+              name="slug"
+              value={slug}
+              readOnly={Boolean(host.data?.slug)}
+              onChange={(e) => setSlug(e.target.value.toLowerCase())}
+              maxLength={48}
+              autoCapitalize="off"
+            />
+          </label>
+          <label>
+            {t.email}
+            <input id="access-email" required type="email" name="email" autoComplete="username" />
+          </label>
+          <label>
+            {t.password}
+            <input
+              type="password"
+              name="password"
+              required
+              minLength={12}
+              maxLength={128}
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+            />
+          </label>
+          <small>{t.pwdHint}</small>
+          {challenge && <Code lang={lang} />}
+          {!login.isSuccess && <Notice t={t} result={login} />}
+          {host.error && (
+            <button type="button" onClick={() => host.refetch()}>
+              {t.retry}
             </button>
-          ))}
-        </div>
-        {changed && <p role="status">{t.changed}</p>}
-        {mode === 'register' && invite && (
-          <p>
-            <input type="hidden" name="invite" value={invite} />
-            {referralText(lang).invited}
-            <button type="button" disabled={login.isPending} onClick={() => setInvite(null)}>
-              {referralText(lang).remove}
-            </button>
-          </p>
-        )}
-        <label>
-          {t.slug}
-          <input
-            required
-            name="slug"
-            value={slug}
-            readOnly={Boolean(host.data?.slug)}
-            onChange={(e) => setSlug(e.target.value.toLowerCase())}
-            maxLength={48}
-            autoCapitalize="off"
-          />
-        </label>
-        <label>
-          {t.email}
-          <input id="access-email" required type="email" name="email" autoComplete="username" />
-        </label>
-        <label>
-          {t.password}
-          <input
-            type="password"
-            name="password"
-            required
-            minLength={12}
-            maxLength={128}
-            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-          />
-        </label>
-        <small>{t.pwdHint}</small>
-        {challenge && <Code lang={lang} />}
-        {!login.isSuccess && <Notice t={t} result={login} />}
-        {host.error && (
-          <button type="button" onClick={() => host.refetch()}>
-            {t.retry}
+          )}
+          <button type="submit" id="auth-submit" disabled={login.isPending || !host.data}>
+            {t[mode]}
+            <ArrowRight size={17} />
           </button>
+        </form>
+        {host.data && mode === 'login' && <Guest key={slug} slug={slug} lang={lang} t={t} enter={proceed} />}
+        {mode === 'login' && host.data && <Mail key={`mail:${slug}`} t={t} slug={slug} lang={lang} />}
+        {mode === 'login' && host.data && (
+          <Oidc key={`oidc:${slug}`} slug={slug} lang={lang} t={t} enter={proceed} />
         )}
-        <button type="submit" id="auth-submit" disabled={login.isPending || !host.data}>
-          {t[mode]}
-          <ArrowRight size={17} />
-        </button>
-      </form>
-      {host.data && mode === 'login' && <Guest key={slug} slug={slug} lang={lang} t={t} enter={proceed} />}
-      {mode === 'login' && host.data && <Mail key={`mail:${slug}`} t={t} slug={slug} lang={lang} />}
-      {mode === 'login' && host.data && (
-        <Oidc key={`oidc:${slug}`} slug={slug} lang={lang} t={t} enter={proceed} />
-      )}
+      </AuthDialog>{' '}
     </main>
   );
 }

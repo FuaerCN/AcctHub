@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { z } from 'zod';
+import { AuthDialog, authCopy } from '../../../apps/web/AuthDialog';
 import type { Access } from '../../../apps/web/auth';
 import { Notice, ProductRow, TagNames } from '../../../apps/web/Catalog';
 import { post } from '../../../apps/web/fields';
@@ -9,6 +10,7 @@ import { App } from '../../../apps/web/main';
 import { FilterOffers } from '../../../apps/web/PublicShop';
 import { api, issue } from '../../../apps/web/shop';
 import { products } from '../products';
+import { AuthDemoShortcuts } from './AuthDemoShortcuts';
 import './demo.css';
 
 const words: Record<string, string[]> = {
@@ -81,7 +83,11 @@ const Login: typeof Access = ({ lang = 'zh-CN', t, enter }) => {
   const w = words[lang] ?? words.en;
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
+  const [account, choose] = useState('member');
+  const copy = authCopy(lang);
   async function login(role: string) {
+    if (busy) return;
+    choose(role);
     setBusy(true);
     setError('');
     try {
@@ -112,35 +118,40 @@ const Login: typeof Access = ({ lang = 'zh-CN', t, enter }) => {
           ))
         }
       </FilterOffers>
-      <dialog className="demo-login" id="access" aria-labelledby="demo-title">
-        <button
-          type="button"
-          className="close-auth"
-          aria-label={t.cancel}
-          onClick={(e) => e.currentTarget.closest('dialog')?.close()}
+      <AuthDialog lang={lang} busy={busy}>
+        <AuthDemoShortcuts
+          busy={busy}
+          isSubAgentSite={false}
+          lang={lang}
+          onQuickFill={(role) => void login(role)}
+        />
+        <form
+          className="auth-fields"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void login(account);
+          }}
         >
-          ×
-        </button>
-        <section>
-          <small>ACCTHUB / DEMO</small>
-          <h1 id="demo-title">{w[0]}</h1>
-          <p>{w[4]}</p>
-          {['member', 'admin', 'agent'].map((role, i) => (
-            <button
-              type="button"
-              key={role}
-              id={`demo-${role}`}
-              disabled={busy}
-              onClick={() => void login(role)}
-            >
-              <strong>{w[i + 1]}</strong>
-              <span>{role}@example.invalid →</span>
-            </button>
-          ))}
-          <p>{busy ? t.busy : w[8]}</p>
+          <label>
+            {copy.authEmailLabel}
+            <input
+              readOnly
+              autoComplete="off"
+              className="acct-input"
+              value={`${account === 'agent' ? 'demo' : account}@accthub.dev`}
+            />
+          </label>
+          <label>
+            {copy.authPassLabel}
+            <input readOnly type="password" autoComplete="off" className="acct-input" value="••••••••••••" />
+          </label>
           {error && <p role="alert">{error}</p>}
-        </section>
-      </dialog>
+          <button type="submit" disabled={busy} id="auth-submit">
+            {busy ? t.busy : copy.authLoginBtn}
+          </button>
+          <p className="text-xs text-center">{w[8]}</p>
+        </form>
+      </AuthDialog>
     </main>
   );
 };

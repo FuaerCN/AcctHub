@@ -64,7 +64,12 @@ async function languagesAt(page: Page, stage: 'login' | 'buy') {
   for (const size of [desktop, mobile]) {
     await page.setViewportSize(size);
     for (const [lang, title, login, buy, cancel] of languages) {
+      if (stage === 'login') {
+        await page.locator('#access button[aria-label]').first().click();
+        await expect(page.locator('#access')).toBeHidden();
+      }
       await page.locator('header select').selectOption(lang);
+      if (stage === 'login') await page.click('.sign');
       await expect(page.locator('html')).toHaveAttribute('lang', lang);
       await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
       if (stage === 'login') {
@@ -128,6 +133,7 @@ try {
       page.on('requestfailed', (r) => pending.delete(r));
       const logout = async () => {
         await page.click('#logout');
+        await page.click('.sign');
         await expect(page.locator('#register-mode')).toBeVisible();
         await expect(page.locator('#auth-submit')).toBeEnabled();
         // 等登录页的店铺和登录方式查询完成，再整页跳转，避免中断尚未读完的响应。
@@ -143,6 +149,7 @@ try {
       page.on('pageerror', (e) => errors.push(e.message));
       page.setDefaultTimeout(6000);
       await page.goto(`http://127.0.0.1:${addr.port}/`);
+      await page.click('.sign');
       await page.fill('[name=slug]', slug);
       await languagesAt(page, 'login');
       await page.fill('[name=email]', email);
@@ -494,6 +501,7 @@ try {
       };
       try {
         await page.goto(`http://127.0.0.1:${addr.port}/?shop=${slug}`);
+        await page.click('.sign');
         await page.getByText('游客购买', { exact: true }).click();
         await page.locator('details:has(input[name=email]) [name=email]').fill('visitor@example.com');
         await page.getByRole('button', { name: '发送登录码' }).click();

@@ -1,3 +1,45 @@
+import {
+  Boxes,
+  ChartNoAxesCombined,
+  FileText,
+  Globe,
+  KeyRound,
+  Newspaper,
+  Package,
+  Power,
+  ReceiptText,
+  RefreshCw,
+  Settings,
+  ShoppingBasket,
+  Store,
+  Tags,
+  Truck,
+  Users,
+  Webhook,
+} from 'lucide-react';
+import { Sidebar } from './Sidebar';
+
+const icons = {
+  desk: ChartNoAxesCombined,
+  operations: ReceiptText,
+  products: Package,
+  storefront: Store,
+  system: Settings,
+  catalog: Boxes,
+  supply: Package,
+  upstream: Truck,
+  forms: FileText,
+  fulfillment: KeyRound,
+  seats: Users,
+  sites: Globe,
+  content: Newspaper,
+  pricing: Tags,
+  group: ShoppingBasket,
+  trading: Power,
+  rotation: RefreshCw,
+  hooks: Webhook,
+};
+
 import { lazy, Suspense, useState } from 'react';
 import type { Person } from './auth';
 import { ManageContent } from './Content';
@@ -190,10 +232,33 @@ export default function Management(options: Options) {
     <>
       {links.length > 0 && (
         <div id="manage-menu">
-          <nav aria-label={t.manage}>{links.map(button)}</nav>
-          {group && page !== group && !duty && (
-            <nav aria-label={words[group]}>{groups[group].map(button)}</nav>
-          )}
+          <Sidebar<Destination>
+            lang={lang}
+            activeTab={page}
+            onSelectTab={open}
+            navGroups={[
+              {
+                groupLabel: words.desk,
+                items: links.map((value) => ({
+                  id: value,
+                  label: words[value],
+                  icon: icons[value],
+                  control: categories.some((k) => k === value) ? `manage-group-${value}` : `manage-${value}`,
+                })),
+              },
+              ...(!duty
+                ? categories.map((c) => ({
+                    groupLabel: words[c],
+                    items: groups[c].map((value) => ({
+                      id: value,
+                      label: words[value],
+                      icon: icons[value],
+                      control: page === c ? undefined : `manage-${value}`,
+                    })),
+                  }))
+                : []),
+            ]}
+          />
         </div>
       )}
       <div id="manage-view">

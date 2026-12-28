@@ -9,6 +9,7 @@ import { Seats } from './Seats';
 import { api, issue } from './shop';
 import './paper.css';
 
+const Sidebar = React.lazy(() => import('./Sidebar').then((m) => ({ default: m.Sidebar })));
 const Management = React.lazy(() => import('./Management'));
 const Finance = React.lazy(() => import('./finance').then((m) => ({ default: m.Finance })));
 const Reseller = React.lazy(() => import('./Reseller').then((m) => ({ default: m.Reseller })));
@@ -129,6 +130,9 @@ function Shell({
   const user = me.data;
   const manageDuty = user?.role === 'admin' || user?.duty === 'support' ? undefined : user?.duty;
   const canManage = user?.role === 'admin' || !!manageDuty;
+  const portals = (['finance', 'agent', 'support', 'account'] as const).filter(
+    (k) => k !== 'agent' || user?.role === 'agent'
+  );
   const tab = selection === 'manage' && !canManage ? 'store' : selection;
   const logout = useMutation({
     mutationFn: () => api(ok, session, '/auth/logout', { method: 'POST' }),
@@ -303,7 +307,69 @@ function Shell({
             </React.Suspense>
           </div>
           <React.Suspense fallback={<main>{t.busy}</main>}>
-            {tab === 'finance' && <Finance session={session} user={user} t={t} lang={lang} />}
+            {tab !== 'store' && tab !== 'manage' && (
+              <div className="portal">
+                <Sidebar
+                  lang={lang}
+                  title={tab === 'agent' ? t.agent : t.account}
+                  eyebrow={tab === 'agent' ? 'STORE CONSOLE' : 'ACCOUNT'}
+                  navGroups={[
+                    {
+                      groupLabel: t.account,
+                      items: portals.map((id) => ({ id, label: t[id], icon: navIcons[id] })),
+                    },
+                    { groupLabel: t.store, items: [{ id: 'store', label: w[9], icon: navIcons.store }] },
+                  ]}
+                  activeTab={tab}
+                  onSelectTab={(id) => {
+                    setSupportOrder(undefined);
+                    setTab(portals.find((p) => p === id) ?? 'store');
+                  }}
+                />
+                <div>
+                  {tab !== 'finance' && <h1 className="portal-title">{t[tab]}</h1>}
+                  {tab === 'finance' && <Finance session={session} user={user} t={t} lang={lang} />}
+
+                  {tab === 'agent' && user.role === 'agent' && (
+                    <main>
+                      <Finance session={session} user={user} t={t} lang={lang} agentOverview />
+                      <Developer t={t} session={session} lang={lang} />
+                      <Reseller t={t} session={session} lang={lang} />
+                    </main>
+                  )}
+                  {tab === 'support' && (
+                    <Support
+                      orderId={supportOrder}
+                      clear={() => setSupportOrder(undefined)}
+                      user={user}
+                      t={t}
+                      session={session}
+                      lang={lang}
+                    />
+                  )}
+                  {tab === 'account' && (
+                    <main>
+                      {user.role !== 'member' && <Branches t={t} session={session} lang={lang} user={user} />}
+                      <Notifications t={t} session={session} lang={lang} admin={user.role === 'admin'} />
+                      {!user.guest && (
+                        <Staff t={t} lang={lang} session={session} admin={user.role === 'admin'} />
+                      )}
+                      <Seats t={t} session={session} lang={lang} />
+                      <Referral t={t} session={session} lang={lang} user={user} />
+                    </main>
+                  )}
+                  {tab === 'account' && (
+                    <Account
+                      lang={lang}
+                      user={user}
+                      session={session}
+                      t={t}
+                      changed={() => enter('', true)}
+                    />
+                  )}
+                </div>
+              </div>
+            )}
             {tab === 'manage' && canManage && (
               <Management
                 onSupport={(id) => {
@@ -317,34 +383,6 @@ function Shell({
                 t={t}
                 duty={manageDuty}
               />
-            )}
-            {tab === 'agent' && user.role === 'agent' && (
-              <main>
-                <Developer t={t} session={session} lang={lang} />
-                <Reseller t={t} session={session} lang={lang} />
-              </main>
-            )}
-            {tab === 'support' && (
-              <Support
-                orderId={supportOrder}
-                clear={() => setSupportOrder(undefined)}
-                user={user}
-                t={t}
-                session={session}
-                lang={lang}
-              />
-            )}
-            {tab === 'account' && (
-              <main>
-                {user.role !== 'member' && <Branches t={t} session={session} lang={lang} user={user} />}
-                <Notifications t={t} session={session} lang={lang} admin={user.role === 'admin'} />
-                {!user.guest && <Staff t={t} lang={lang} session={session} admin={user.role === 'admin'} />}
-                <Seats t={t} session={session} lang={lang} />
-                <Referral t={t} session={session} lang={lang} user={user} />
-              </main>
-            )}
-            {tab === 'account' && (
-              <Account lang={lang} user={user} session={session} t={t} changed={() => enter('', true)} />
             )}
           </React.Suspense>
         </>

@@ -199,7 +199,7 @@ function Overview({ session, t, lang, openPage, duty }: Common) {
           </article>
         ))}
       </div>
-      <details open={!store.catalog || !store.delivered}>
+      <details open={!store.orders && (!store.catalog || !store.delivered)}>
         <summary>
           {w.setup} · {ready.filter(Boolean).length}/{ready.length}
         </summary>

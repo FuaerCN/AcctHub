@@ -36,6 +36,9 @@ export async function browserCheck(origin) {
       await page.waitForLoadState('networkidle');
     };
     await page.click('.sign');
+    await expect(page.locator('#access')).toBeVisible();
+    for (const role of ['member', 'agent', 'admin'])
+      await expect(page.locator(`#access #demo-${role}`)).toBeEnabled();
     await page.click('#demo-member');
     const offer = page.locator('article[id^=offer-]').filter({ hasText: 'Studio' });
     await offer.getByRole('button', { name: '购买', exact: true }).click();
@@ -56,6 +59,7 @@ export async function browserCheck(origin) {
     await page.waitForLoadState('networkidle');
     await openRole('admin', '#nav-manage', '/api/manage/desk/summary');
     await openRole('agent', '#nav-agent', '/api/agent/key');
+    await expect(page.locator('.agent-overview #withdraw-form')).toBeVisible();
     page.once('dialog', (dialog) => dialog.accept());
     await page.click('#demo-reset');
     await page.click('.sign');

@@ -16,7 +16,7 @@
 
 [打开演示商城](https://accthub-demo.gxszone.workers.dev) · [演示部署与限制](docs/worker-demo.md)
 
-用模拟账号体验买家、商家和分销商视角。演示站支持四渠道模拟充值、兑换码、双人拼团、套餐和限时秒杀，全程使用测试余额，按 UTC 日期隔离数据。自托管版使用独立的正式登录、完整 API、任务进程和自有 PostgreSQL 数据库，安装时不会生成演示账号。
+打开「登录 / 注册」，一键登录普通会员、认证代理或总管理员。演示站支持四渠道模拟充值、兑换码、双人拼团、套餐和限时秒杀，全程使用测试余额，按 UTC 日期隔离数据。自托管版使用独立的正式登录、完整 API、任务进程和自有 PostgreSQL 数据库，安装时不会生成演示账号。
 
 ## 界面预览
 
@@ -27,6 +27,8 @@
 | [![商城首页](docs/assets/shot-storefront.png)](docs/assets/shot-storefront.png)         | [![深色卡片](docs/assets/shot-storefront-dark.png)](docs/assets/shot-storefront-dark.png) |
 | 商品详情与购买确认                                                                      | 商家经营工作台                                                                            |
 | [![商品详情](docs/assets/shot-product-detail.png)](docs/assets/shot-product-detail.png) | [![经营工作台](docs/assets/shot-admin-overview.png)](docs/assets/shot-admin-overview.png) |
+| 演示身份快捷登录                                                                        | 代理中心                                                                                  |
+| [![演示登录](docs/assets/shot-demo-login.png)](docs/assets/shot-demo-login.png)         | [![代理中心](docs/assets/shot-agent-portal.png)](docs/assets/shot-agent-portal.png)       |
 
 ## 版本与安装方式
 

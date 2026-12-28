@@ -74,7 +74,7 @@ try {
     if (
       !file.isFile() ||
       /^(\.env|demo|mock)|\.test\.|\.(key|pem|log|map)$/.test(file.name) ||
-      /demo-member|demo-reset|demo-cashier|demo-voucher|demo\/(login|cashier)|accthub\.demo\.seed|模拟账号登录|wrangler|playwright|vitest/.test(
+      /admin@accthub\.dev|member@accthub\.dev|demo@accthub\.dev|demo-member|demo-reset|demo-cashier|demo-voucher|demo\/(login|cashier)|accthub\.demo\.seed|模拟账号登录|wrangler|playwright|vitest/.test(
         readFileSync(join(file.parentPath, file.name), 'utf8')
       )
     )

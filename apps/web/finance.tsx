@@ -295,15 +295,22 @@ function Withdraw({ session, t }: Props) {
     </form>
   );
 }
-export function Finance({ session, t, user, lang }: Props & { user: Person; lang: string }) {
+export function Finance({
+  session,
+  t,
+  user,
+  lang,
+  agentOverview,
+}: Props & { user: Person; lang: string; agentOverview?: boolean }) {
   const client = useQueryClient();
   const { data, error, refetch } = useQuery({
     queryKey: ['finance'],
     queryFn: ({ signal }) => api(schema, session, '/finance', { signal }),
   });
+  const Container = agentOverview ? 'section' : 'main';
   if (error || !data)
     return (
-      <main>
+      <Container>
         {error ? (
           <>
             <p role="alert">{t[issue(error)]}</p>
@@ -314,12 +321,51 @@ export function Finance({ session, t, user, lang }: Props & { user: Person; lang
         ) : (
           t.busy
         )}
-      </main>
+      </Container>
     );
   const { report, accounts, withdrawals } = data;
+  if (agentOverview && user.role === 'agent')
+    return (
+      <section className="agent-overview">
+        <div className="grid">
+          {[
+            [t.wallet, price(data.wallet)],
+            [t.withdrawable, price(data.withdrawable)],
+            [t.debt, price(data.debt)],
+            [t.withdrawals, String(withdrawals.length)],
+          ].map(([label, value]) => (
+            <article key={label}>
+              <small>{label}</small>
+              <h2>{value}</h2>
+            </article>
+          ))}
+        </div>
+        <div className="grid start">
+          <article>
+            <h2>{t.withdraw}</h2>
+            <Withdraw session={session} t={t} />
+          </article>
+          <article>
+            <div className="between">
+              <h2>{t.withdrawals}</h2>
+              <button type="button" className="plain" onClick={() => void refetch()}>
+                {t.refresh}
+              </button>
+            </div>
+            {!withdrawals.length && <small>{t.empty}</small>}
+            {withdrawals.map((row) => (
+              <div className="between" key={row.id}>
+                <b>{price(row.cents)}</b>
+                <span>{t[row.state]}</span>
+              </div>
+            ))}
+          </article>
+        </div>
+      </section>
+    );
   const agents = accounts?.filter((a) => a.role === 'agent') ?? [];
   return (
-    <main>
+    <Container>
       <Tiers session={session} lang={lang} t={t} />
       <div className="between">
         <h1>{t.finance}</h1>
@@ -402,7 +448,7 @@ export function Finance({ session, t, user, lang }: Props & { user: Person; lang
         </>
       )}
       <Wallet t={t} session={session} />
-    </main>
+    </Container>
   );
 }
 

@@ -1,0 +1,65 @@
+.auth-fields {
+  display: grid;
+  gap: 14px;
+  margin-top: 20px;
+  font-size: 13px;
+}
+#access .auth-fields label {
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  display: grid;
+  gap: 6px;
+}
+.auth-fields input {
+  display: block;
+  background: var(--bg-canvas);
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  width: 100%;
+  padding: 10px 14px;
+}
+.auth-fields small {
+  color: var(--ink-secondary);
+}
+.auth-fields .switch {
+  display: flex;
+  background: var(--bg-canvas);
+  padding: 4px;
+  border-radius: 14px;
+  gap: 6px;
+}
+.auth-fields .switch button {
+  flex: 1;
+  border-radius: 12px;
+  padding: 8px;
+}
+.auth-fields button[aria-pressed="true"] {
+  background: var(--bg-surface);
+  box-shadow: 0 1px 3px #0001;
+}
+#auth-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: var(--ink-primary);
+  color: var(--bg-canvas);
+  padding: 12px;
+  border-radius: 12px;
+  width: 100%;
+}
+#access details {
+  margin-top: 12px;
+  font-size: 13px;
+}
+#access summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+#access {
+  max-height: 92dvh;
+  overflow: auto;
+}
+#access button {
+  cursor: pointer;
+}

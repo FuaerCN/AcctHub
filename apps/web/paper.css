@@ -982,35 +982,11 @@ main:not(.market) h1 {
     max-width: 1440px;
     padding: 0 24px;
     margin: auto;
-    grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
     gap: 24px;
   }
   #root:has(#manage-menu) > *:not(#manage-menu, #manage-view) {
     grid-column: 1 / -1;
-  }
-  #manage-menu {
-    display: block;
-    width: 100%;
-    align-self: start;
-    padding: 12px;
-    background: var(--bg-surface);
-    border: 1px solid var(--border-color);
-    border-radius: 16px;
-  }
-  #manage-menu nav {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 4px;
-  }
-  #manage-menu button {
-    width: 100%;
-    justify-content: flex-start;
-    border-radius: 12px;
-    padding: 10px 12px;
-  }
-  #manage-menu button.plain {
-    background: transparent;
-    color: var(--ink-secondary);
   }
   #manage-view main {
     padding-top: 0;
@@ -1096,7 +1072,7 @@ main:not(.market) h1 {
   .classic {
     gap: 12px;
   }
-  .classic form {
+  .classic:not(dialog) form {
     max-width: 100%;
   }
   .classic .acct-catalog-row > div:last-child {
@@ -1127,12 +1103,12 @@ main:not(.market) h1 {
 .classic .acct-catalog-row .text-right {
   flex-shrink: 0;
 }
-.classic form input {
+.classic:not(dialog) form input {
   width: 100%;
   max-width: 180px;
 }
 
-.classic form :where(button) {
+.classic:not(dialog) form :where(button) {
   white-space: nowrap;
   flex: none;
 }
@@ -1243,16 +1219,11 @@ dialog.detail-sheet::backdrop {
   }
 }
 
-#manage-menu nav,
 #desk-panel {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
-#manage-menu nav {
-  flex-direction: column;
-}
-#manage-menu button[aria-pressed="true"],
 #desk-panel button[aria-pressed="true"] {
   background: var(--accent);
   color: white;
@@ -1286,25 +1257,4 @@ dialog.detail-sheet::backdrop {
 }
 #desk-panel {
   margin: 18px 0;
-}
-#manage-menu:before {
-  content: "ADMIN CONSOLE";
-  font: 11px var(--font-mono);
-  letter-spacing: 0.14em;
-  display: block;
-  color: var(--accent);
-  padding: 10px 12px 16px;
-  border-bottom: 1px solid var(--border-color);
-  margin-bottom: 14px;
-}
-@media (max-width: 1023px) {
-  #manage-menu nav {
-    flex-direction: row;
-  }
-  #manage-menu {
-    padding: 14px;
-  }
-  #manage-menu:before {
-    display: none;
-  }
 }
