@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import type { BuyCommand } from '../contracts/store.ts';
 import { Conflict } from './conflict.ts';
+import { releaseSupply, reserveSupply } from './consignment.ts';
 import { pendingQuota } from './controls.ts';
 import { captureForm } from './forms.ts';
 import { checkLimit } from './fulfillment.ts';
@@ -62,6 +63,7 @@ export async function currentCheckout(tx: Db, { tenant, buyer }: Actor) {
 type Pending = Pick<Hold, 'tenant' | 'buyer' | 'request_id' | 'sku' | 'coupon'>;
 async function release(tx: Db, h: Pending, state: 'cancelled' | 'expired') {
   const { tenant, buyer, sku, coupon } = h;
+  await releaseSupply(tx, tenant, buyer, h.request_id);
   await tx.execute(
     sql`update offers set available=available+1,version=version+1 where tenant=${tenant} and sku=${sku}`
   );
@@ -154,8 +156,9 @@ export async function openCheckout(db: Db, actor: Actor, input: BuyCommand, addr
     const { price, discount } = await resolveSale(tx, actor, item, input, 'purchase');
     if (price !== input.expectedCents) throw new Conflict('PRICE_CHANGED');
     await captureForm(tx, actor, input, false);
-    await tx.execute(sql`insert into checkouts(source_address,instant,list_price,tenant,buyer,request_id,sku,title,kind,price,cost,discount,coupon,promo_cents,warranty_days)
-      values(${address ?? null},${item.instant},${item.retail},${tenant},${buyer},${input.requestId},${input.sku},${item.title},${item.kind},${price},${item.cost},${discount},${input.coupon ?? null},${input.promoCents ?? '0'},${item.warranty_days})`);
+    const supply = await reserveSupply(tx, tenant, input.sku, item.cost, item.instant);
+    await tx.execute(sql`insert into checkouts(supply_order,source_address,instant,list_price,tenant,buyer,request_id,sku,title,kind,price,cost,discount,coupon,promo_cents,warranty_days)
+      values(${supply},${address ?? null},${item.instant},${item.retail},${tenant},${buyer},${input.requestId},${input.sku},${item.title},${item.kind},${price},${item.cost},${discount},${input.coupon ?? null},${input.promoCents ?? '0'},${item.warranty_days})`);
     await tx.execute(
       sql`update offers set available=available-1,version=version+1 where tenant=${tenant} and sku=${input.sku}`
     );

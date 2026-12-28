@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
+import { atSupplier } from '../database/scope.ts';
 import { type Actor, buy, Conflict, finish } from './index.ts';
 
 export const agreement = z.strictObject({
@@ -32,7 +33,52 @@ export function authorizeSupply(db: Db, actor: Actor, input: z.infer<typeof agre
   });
 }
 
-// 锁定分店订单后再向父店采购。任何一方交付失败都回滚父店扣款与两边的交付。
+export async function reserveSupply(tx: Db, tenant: string, sku: string, cost: string, instant: boolean) {
+  const [s] = await tx.execute<{
+    parent: string;
+    agent: string;
+    source: string;
+    cents: string;
+    max_units: number;
+  }>(
+    sql`select parent,agent,source,cents::text,max_units from consignment_offers where tenant=${tenant} and sku=${sku}`
+  );
+  if (!s) return null;
+  if (!instant || s.cents !== cost) throw new Conflict('STALE');
+  const [used] = await tx.execute<{ n: number }>(
+    sql`select ((select count(*) from checkouts where tenant=${tenant} and sku=${sku} and state='pending')+(select count(*) from consignment_orders c join purchases p on p.tenant=c.tenant and p.id=c.order_id where c.tenant=${tenant} and c.sku=${sku} and p.state<>'refunded'))::int n`
+  );
+  if (used.n >= s.max_units) throw new Conflict('SOLD_OUT');
+  return atSupplier(tx, tenant, s.parent, async (db) => {
+    const [agent] = await db.execute(
+      sql`select 1 from accounts where tenant=${s.parent} and buyer=${s.agent} and role='agent' and not suspended for share`
+    );
+    if (!agent) throw new Conflict('STALE');
+    const order = await buy(
+      db,
+      { tenant: s.parent, buyer: s.agent },
+      { requestId: randomUUID(), sku: s.source, expectedCents: s.cents },
+      'reseller'
+    );
+    if (order.kind !== 'license' || order.state !== 'reserved') throw new Conflict('STALE');
+    return order.id;
+  });
+}
+
+export async function releaseSupply(tx: Db, tenant: string, buyer: string, request: string) {
+  const [s] = await tx.execute<{ parent: string; agent: string; supply_order: string }>(
+    sql`select s.parent,s.agent,h.supply_order from checkouts h join consignment_offers s using(tenant,sku) where h.tenant=${tenant} and h.buyer=${buyer} and h.request_id=${request} and h.supply_order is not null`
+  );
+  if (
+    s &&
+    !(await atSupplier(tx, tenant, s.parent, (db) =>
+      finish(db, { tenant: s.parent, buyer: s.agent }, s.supply_order, 'refunded', 'reseller')
+    ))
+  )
+    throw new Conflict('STALE');
+}
+
+// 收款只核销原预留。历史已收款且未采购的异常单允许代理手工补扣。
 export function fund(db: Db, id: string, owner: { tenant: string; buyer: string }, automatic = false) {
   return db.transaction(async (tx) => {
     const [row] = await tx.execute<{
@@ -44,8 +90,9 @@ export function fund(db: Db, id: string, owner: { tenant: string; buyer: string 
       cents: string;
       state: string;
       supplier_order: string | null;
+      supply_order: string | null;
     }>(sql`
- select p.tenant,p.buyer,s.parent,s.agent,s.source,s.cents::text,p.state,c.supplier_order from purchases p
+ select p.tenant,p.buyer,s.parent,s.agent,s.source,s.cents::text,p.state,c.supplier_order,h.supply_order from purchases p join checkouts h on h.tenant=p.tenant and h.buyer=p.buyer and h.request_id=p.request_id
  join consignment_orders c on c.tenant=p.tenant and c.order_id=p.id and c.sku=p.sku
  join consignment_offers s on s.tenant=c.tenant and s.sku=c.sku
  join branches b on b.branch=p.tenant and b.parent=s.parent and b.agent=s.agent
@@ -58,14 +105,17 @@ export function fund(db: Db, id: string, owner: { tenant: string; buyer: string 
     if (row.state === 'claimed' && row.supplier_order) return { ok: true, status: 'delivered' };
     if (row.state !== 'reserved' || row.supplier_order) throw new Conflict('ORDER_FINAL');
     const supplier = { tenant: row.parent, buyer: row.agent };
-    const order = await buy(
-      tx,
-      supplier,
-      { requestId: randomUUID(), sku: row.source, expectedCents: row.cents },
-      'reseller'
-    );
+    if (automatic && !row.supply_order) throw new Conflict('STALE');
+    const order = row.supply_order
+      ? { id: row.supply_order, kind: 'license' }
+      : await buy(
+          tx,
+          supplier,
+          { requestId: randomUUID(), sku: row.source, expectedCents: row.cents },
+          'reseller'
+        );
     if (order.kind !== 'license') throw new Conflict('STALE');
-    await finish(tx, supplier, order.id, 'claimed', 'reseller');
+    if (!(await finish(tx, supplier, order.id, 'claimed', 'reseller'))) throw new Conflict('STALE');
     await tx.execute(
       sql`update consignment_orders set supplier_order=${order.id} where tenant=${row.tenant} and order_id=${id}`
     );

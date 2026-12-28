@@ -55,3 +55,17 @@ export function tenantDatabase(db: Db) {
 export function platformDatabase(db: Db) {
   return scoped(db, () => 'system');
 }
+
+// 供货方只能来自分店已经签署的授权。事务失败时由保存点自动撤回绑定。
+export async function atSupplier<T>(db: Db, tenant: string, parent: string, work: (db: Db) => Promise<T>) {
+  return db.transaction(async (tx) => {
+    const [scope] = await tx.execute<{ scope: string }>(
+      sql`select current_setting('accthub.tenant',true) as scope from consignment_offers where tenant=${tenant} and parent=${parent} limit 1`
+    );
+    if (!scope) throw new Error('缺少供货授权');
+    if (scope.scope === tenant) await bindAgentTenant(tx, parent);
+    const value = await work(tx);
+    if (scope.scope === tenant) await bindAgentTenant(tx, tenant);
+    return value;
+  });
+}

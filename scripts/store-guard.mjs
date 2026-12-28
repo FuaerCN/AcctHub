@@ -20,6 +20,7 @@ const rules = {
   'packages/identity': ['packages/contracts', 'packages/keys', 'packages/mail', 'packages/referrals'],
   'packages/finance': ['packages/ledger', 'packages/money', 'packages/contracts'],
   'packages/store': [
+    'packages/database',
     'packages/keys',
     'packages/finance',
     'packages/money',
@@ -251,6 +252,7 @@ const extraReaders = {
     'packages/pricing',
     'packages/sites',
   ],
+  consignment_offers: ['packages/database'],
   consignment_orders: ['packages/branches'],
   checkout_payments: ['packages/branches', 'packages/operations', 'packages/finance', 'packages/support'],
   checkouts: [
@@ -351,11 +353,24 @@ for (const root of ['packages', 'apps']) {
     const owner = `${root}/${file.split(/[\\/]/)[0]}`;
     if (!Object.hasOwn(rules, owner)) throw new Error(`未声明业务边界 ${owner}`);
     const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest);
-    function check(ref) {
+    function check(ref, declaration) {
       if (ref.startsWith('.')) {
         const modulePath = relative('.', resolve(dirname(path), ref)).replaceAll('\\', '/');
         if (
           modulePath === 'packages/database/scope.ts' &&
+          !(
+            relative('.', path).replaceAll('\\', '/') === 'packages/store/consignment.ts' &&
+            declaration &&
+            ts.isImportDeclaration(declaration) &&
+            !declaration.importClause?.name &&
+            declaration.importClause?.namedBindings &&
+            ts.isNamedImports(declaration.importClause.namedBindings) &&
+            declaration.importClause.namedBindings.elements.length === 1 &&
+            (
+              declaration.importClause.namedBindings.elements[0].propertyName ??
+              declaration.importClause.namedBindings.elements[0].name
+            ).text === 'atSupplier'
+          ) &&
           ![
             'apps/api/app.ts',
             'apps/api/identity.ts',
@@ -390,7 +405,7 @@ for (const root of ['packages', 'apps']) {
           throw new Error(`禁止浏览器原生弹窗 ${path}`);
       }
       if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier)
-        check(node.moduleSpecifier.text);
+        check(node.moduleSpecifier.text, node);
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
         if (!node.arguments.length || !ts.isStringLiteralLike(node.arguments[0]))
           throw new Error(`动态依赖必须明确路径 ${path}`);

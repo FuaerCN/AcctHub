@@ -9,6 +9,7 @@ import { reserveCard } from './cards.ts';
 
 import { lockedCheckout, lockRequest } from './checkout.ts';
 import { Conflict } from './conflict.ts';
+import { releaseSupply } from './consignment.ts';
 import { captureForm } from './forms.ts';
 import { checkLimit, flagOrder, needsReview } from './fulfillment.ts';
 import { resolveSale } from './promotions.ts';
@@ -226,6 +227,12 @@ export async function finish(
     if (order.state === target) return result;
     if (order.state !== 'reserved') throw new Conflict('ORDER_FINAL');
     if (target === 'refunded') {
+      if (channel === 'store') {
+        const [source] = await tx.execute<{ request_id: string }>(
+          sql`select request_id from checkouts where tenant=${tenant} and buyer=${buyer} and order_id=${id} and supply_order is not null`
+        );
+        if (source) await releaseSupply(tx, tenant, buyer, source.request_id);
+      }
       const [returned] = await tx.execute<{ cost: string }>(
         sql`update offers set version=version+1,available=available+1 where tenant=${tenant} and sku=${order.sku} returning cost::text`
       );
