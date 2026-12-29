@@ -92,7 +92,7 @@ const projections = {
   guest_receipts: sql`to_jsonb(t) || jsonb_build_object('digest',replace(gen_random_uuid()::text,'-','')||replace(gen_random_uuid()::text,'-',''),'passphrase',null)`,
   offers: sql`case when exists(select from consignment_offers where tenant=t.tenant and sku=t.sku)
     or exists(select from supply_agreements where retailer=t.tenant and sku=t.sku)
-    then to_jsonb(t)||jsonb_build_object('published',false,'archived_at',now(),'available',0,'listing_state','draft')
+    then to_jsonb(t)||jsonb_build_object('published',false,'archived_at',now(),'available',0,'listing_state','draft','follows','[]'::jsonb)
     else to_jsonb(t) end`,
   checkouts: sql`to_jsonb(t) - 'supply_order' - 'source_address'`,
   seat_terms: sql`to_jsonb(t) - 'notice_id'`,

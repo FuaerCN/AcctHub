@@ -79,7 +79,7 @@ const view = z.object({
       expires: z.string(),
       terms: z.string(),
       state: z.enum(['pending', 'active', 'ended']),
-      preview: z.object({ local: copy, source: copy }).nullable(),
+      preview: z.object({ follows: z.array(z.string()), local: copy, source: copy }).nullable(),
       listingState: z.enum(['published', 'approved', 'rejected', 'blocked', 'pending', 'draft']).nullable(),
       incoming: z.boolean(),
     })
@@ -99,7 +99,7 @@ export type Invitation = {
 export function partnerships(branch: boolean) {
   const token = branch ? branchSession : session;
   return {
-    sync: (r: Contract, field: SyncField) =>
+    sync: (r: Contract, field: SyncField, follow?: boolean) =>
       api(
         ok,
         token(),
@@ -107,6 +107,7 @@ export function partnerships(branch: boolean) {
         post({
           version: r.version,
           field,
+          follow,
           source: r.preview?.source.revision,
           local: r.preview?.local.revision,
         })

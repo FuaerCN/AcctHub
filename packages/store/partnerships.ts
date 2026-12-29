@@ -51,7 +51,7 @@ export async function partnershipList(db: Db, a: Actor) {
    r.units,r.used,r.depth,r.warranty,r.expires,r.state,r.terms,r.retailer=${a.tenant} as incoming,case when s.paused or r.state='ended' or r.expires<=now() or o.cost>r.cents or o.variant<>r.variant or o.warranty_days<r.warranty then 0
    else least(r.units-r.used,saleable_stock(r.supplier,r.source)) end as stock,
    case when not s.paused and d.sku is not null and d.archived_at is null and r.state='active' and r.expires>now() and o.published and not o.restricted then
-    jsonb_build_object('local',jsonb_build_object('title',d.title,'category',d.category,'description',d.description,'priority',d.priority,'revision',d.version),
+    jsonb_build_object('follows',d.follows,'local',jsonb_build_object('title',d.title,'category',d.category,'description',d.description,'priority',d.priority,'revision',d.version),
      'source',jsonb_build_object('title',o.title,'category',o.category,'description',o.description,'priority',o.priority,'revision',o.version)) end as preview,
    case when d.published then 'published' else d.listing_state end as "listingState"
    from supply_agreements r join tenants s on s.tenant=r.supplier join tenants t on t.tenant=r.retailer
@@ -292,6 +292,7 @@ export function settleBooks(db: Db, a: Actor, input: z.infer<typeof settlementIn
 }
 
 export const syncInput = decision.extend({
+  follow: z.boolean().optional(),
   field: z.enum(['title', 'category', 'description', 'priority']),
   source: z.int().positive(),
   local: z.int().positive(),
@@ -321,7 +322,11 @@ export function syncListing(db: Db, a: Actor, id: string, input: z.infer<typeof 
       category: sql`category=${source.category}`,
       description: sql`description=${source.description}`,
     };
-    const [saved] = await tx.execute(sql`update offers set ${update[input.field]},version=version+1
+    const patch =
+      input.follow === false
+        ? sql`follows=array_remove(follows,${input.field}::text)`
+        : sql`${update[input.field]},follows=case when ${input.follow === true} then array_append(array_remove(follows,${input.field}::text),${input.field}::text) else array_remove(follows,${input.field}::text) end`;
+    const [saved] = await tx.execute(sql`update offers set ${patch},version=version+1
     where tenant=${a.tenant} and sku=${contract.sku} and version=${input.local} and archived_at is null returning sku`);
     if (!saved) throw new Conflict('STALE');
     return { ok: true };

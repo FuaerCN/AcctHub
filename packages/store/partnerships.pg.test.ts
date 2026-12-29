@@ -321,6 +321,24 @@ it('同步选品资料须双方版本一致，保留独立售价并重新执行�
         listing_state: 'pending',
       },
     ]);
+    await syncListing(db, b, id, { ...(await preview()), field: 'priority', follow: true });
+    await client`update offers set priority=37,version=version+1 where tenant=${a.tenant} and sku=${source}`;
+    const currentOffer = async () =>
+      (
+        await client`select priority,follows,listing_state,price::text from offers where tenant=${b.tenant} and sku=${sku}`
+      )[0];
+    expect(await currentOffer()).toMatchObject({
+      priority: 37,
+      follows: ['priority'],
+      listing_state: 'pending',
+      price: '6500',
+    });
+    await client`update offers set priority=42,version=version+1 where tenant=${b.tenant} and sku=${sku}`;
+    await client`update offers set priority=35,version=version+1 where tenant=${a.tenant} and sku=${source}`;
+    expect(await currentOffer()).toMatchObject({ priority: 42, follows: [] });
+    await syncListing(db, b, id, { ...(await preview()), field: 'priority', follow: true });
+    await syncListing(db, b, id, { ...(await preview()), field: 'priority', follow: false });
+    expect(await currentOffer()).toMatchObject({ priority: 35, follows: [] });
   } finally {
     await close();
   }
