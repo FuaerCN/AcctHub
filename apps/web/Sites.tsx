@@ -183,6 +183,7 @@ const schema = z.object({
     z.object({
       sku: z.uuid(),
       title: z.string(),
+      cover: z.string(),
       description: z.string(),
       version: z.int(),
       category: z.string(),
@@ -336,6 +337,7 @@ export function Sites({ session, t, lang }: Info) {
                 onSubmit={(e) => {
                   e.preventDefault();
                   const f = new FormData(e.currentTarget);
+                  if (!f.has('cover')) return;
                   const family = String(f.get('family')).trim(),
                     variant = String(f.get('variant')).trim();
                   if (
@@ -364,6 +366,7 @@ export function Sites({ session, t, lang }: Info) {
                       .split(/[,，]/u)
                       .map((s) => s.trim())
                       .filter(Boolean),
+                    cover: f.get('cover'),
                     description: f.get('description'),
                     memberBps: Math.round(Number(f.get('member')) * 100),
                     published: f.has('published'),
@@ -422,6 +425,7 @@ export function Sites({ session, t, lang }: Info) {
                   />{' '}
                   {featuredLabel}
                 </label>
+                <Cover lang={lang} initial={o.cover} />
                 <label>
                   {w.description}
                   <textarea name="description" maxLength={2000} defaultValue={o.description} />
@@ -762,5 +766,84 @@ function Batch({
         </>
       )}
     </details>
+  );
+}
+
+function Cover({ initial, lang }: { initial: string; lang: string }) {
+  const [value, set] = useState(initial),
+    [pending, busy] = useState(false),
+    [error, fail] = useState(false);
+  const [label, remove, invalid] = [
+    ['商品封面', '移除封面', '请选择 4 MB 以内的 PNG、JPEG 或 WebP 图片'],
+    ['商品封面', '移除封面', '請選擇 4 MB 以內的 PNG、JPEG 或 WebP 圖片'],
+    ['Product cover', 'Remove cover', 'Choose a PNG, JPEG or WebP up to 4 MB'],
+    ['商品画像', '画像を削除', '4 MB 以下の PNG、JPEG、WebP を選択してください'],
+    ['상품 표지', '표지 삭제', '4 MB 이하의 PNG, JPEG 또는 WebP를 선택하세요'],
+  ][Math.max(0, ['zh-CN', 'zh-TW', 'en', 'ja', 'ko'].indexOf(lang))];
+  return (
+    <div>
+      <label>
+        {label}
+        <input
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          disabled={pending}
+          onChange={async (e) => {
+            const file = e.currentTarget.files?.[0];
+            if (!file) return;
+            e.currentTarget.value = '';
+            busy(true);
+            fail(false);
+            try {
+              if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 4194304)
+                throw Error();
+              const image = await createImageBitmap(file, { resizeWidth: 192, resizeQuality: 'high' });
+              try {
+                const edge = Math.min(image.width, image.height);
+                const canvas = document.createElement('canvas');
+                canvas.width = canvas.height = 96;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) throw Error();
+                ctx.drawImage(
+                  image,
+                  (image.width - edge) / 2,
+                  (image.height - edge) / 2,
+                  edge,
+                  edge,
+                  0,
+                  0,
+                  96,
+                  96
+                );
+                for (const q of [0.86, 0.65, 0.4, 0.2]) {
+                  const src = canvas.toDataURL('image/webp', q);
+                  if (src.startsWith('data:image/webp;') && src.length <= 5600) {
+                    set(src);
+                    return;
+                  }
+                }
+                throw Error();
+              } finally {
+                image.close();
+              }
+            } catch {
+              fail(true);
+            } finally {
+              busy(false);
+            }
+          }}
+        />
+      </label>
+      {pending ? <progress /> : <input type="hidden" name="cover" value={value} />}
+      {error && <p role="alert">{invalid}</p>}
+      {value && (
+        <div className="inline">
+          <img alt={label} src={value} width="64" height="64" style={{ borderRadius: 12 }} />
+          <button type="button" className="plain" disabled={pending} onClick={() => set('')}>
+            {remove}
+          </button>
+        </div>
+      )}
+    </div>
   );
 }

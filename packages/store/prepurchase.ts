@@ -37,8 +37,7 @@ export async function prepurchaseOptions(db: Db, a: Actor) {
   if (!owner && a.role !== 'agent') throw new Conflict('FORBIDDEN');
   const sources = await db.execute(sql`select o.sku,o.title,coalesce(p.enabled,false) as enabled,
    least(o.available,(select count(*) from sellable_cards s join stock_cards c using(tenant,sku,id)
-     where s.tenant=o.tenant and s.sku=o.sku and s.expires_at is null
-     and not exists(select from prepurchase_receipts r where r.id=c.batch_id and r.branch=c.tenant)),500)::int as units,
+     where s.tenant=o.tenant and s.sku=o.sku and not exists(select from inventory_batches b where b.tenant=c.tenant and b.sku=c.sku and b.id=c.batch_id and b.transfer_id is not null)),500)::int as units,
    resale_price(o.tenant,${a.buyer},o.price,o.cost)::text as cents
    from offers o left join prepurchase_policies p using(tenant,sku)
    where o.tenant=${a.tenant} and o.kind='card' and o.service_days=0 and o.archived_at is null
@@ -66,23 +65,27 @@ async function moveCards(tx: Db, a: Actor, input: Input, id: string) {
     id: string;
     sealed: string;
     key_version: number;
+    expiry: string | null;
     fingerprint: string;
   }>(sql`
-    select c.id::text,c.sealed,c.key_version,c.fingerprint from sellable_cards s join stock_cards c using(tenant,sku,id)
-    where s.tenant=${a.tenant} and s.sku=${source} and s.expires_at is null
-    and not exists(select from prepurchase_receipts r where r.id=c.batch_id and r.branch=c.tenant)
-    order by c.id limit ${quantity} for update of c`);
+    select s.expires_at::text as expiry,c.id::text,c.sealed,c.key_version,c.fingerprint from sellable_cards s join stock_cards c using(tenant,sku,id)
+    where s.tenant=${a.tenant} and s.sku=${source} and not exists(select from inventory_batches b where b.tenant=c.tenant and b.sku=c.sku and b.id=c.batch_id and b.transfer_id is not null)
+    order by s.expires_at nulls last,c.id limit ${quantity} for update of c`);
   if (cards.length !== quantity) throw new Conflict('SOLD_OUT');
   using keys = cardKeys();
   const { version, live } = await activeKeys(tx, branch, keys);
   const key = secret(keys, version);
   const hashes: string[] = [];
+  const lots = new Map<string | null, { batch: string; count: number }>();
   const values = cards.map((card) => {
+    const lot = lots.get(card.expiry) ?? { batch: lots.size ? randomUUID() : id, count: 0 };
+    lot.count++;
+    lots.set(card.expiry, lot);
     const sourceKey = secret(keys, card.key_version);
     return withPlaintext(sourceKey, `${a.tenant}:${source}`, card.sealed, (code) => {
       if (fingerprint(sourceKey, a.tenant, code) !== card.fingerprint) throw new Conflict('UNAVAILABLE');
       for (const v of live) hashes.push(fingerprint(secret(keys, v), branch, code));
-      return sql`(${branch},${sku},${id},${version},${fingerprint(key, branch, code)},${seal(key, branch, sku, code)})`;
+      return sql`(${branch},${sku},${lot.batch},${version},${fingerprint(key, branch, code)},${seal(key, branch, sku, code)})`;
     });
   });
   const [duplicate] = await tx.execute(sql`select 1 from stock_cards where tenant=${branch}
@@ -91,8 +94,13 @@ async function moveCards(tx: Db, a: Actor, input: Input, id: string) {
       sql`,`
     )}) limit 1`);
   if (duplicate) throw new Conflict('DUPLICATE');
-  await tx.execute(sql`insert into inventory_batches(tenant,sku,id,source,quantity,unit_cost)
-    values(${branch},${sku},${id},'预采购',${quantity},${cents})`);
+  const batches = Array.from(
+    lots,
+    ([expiry, lot]) => sql`(${branch},${sku},${lot.batch},'预采购',${lot.count},${cents},${expiry},${id})`
+  );
+  await tx.execute(
+    sql`insert into inventory_batches(tenant,sku,id,source,quantity,unit_cost,expires_at,transfer_id) values ${sql.join(batches, sql`,`)}`
+  );
   await tx.execute(sql`update stock_cards set removed_at=clock_timestamp(),removed_by=${a.buyer}
     where tenant=${a.tenant} and sku=${source} and id in (${sql.join(
       cards.map((c) => sql`${c.id}`),

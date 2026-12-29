@@ -17,10 +17,17 @@ export const invitation = z.strictObject({
   units: z.int().min(1).max(10000),
   depth: z.int().min(0).max(8).default(0),
   expires: z.iso.datetime({ offset: true }),
+  responseHours: z.int().min(1).max(720).optional(),
+  refundDays: z.int().min(1).max(3650).optional(),
+  settlementDays: z.int().min(0).max(365).optional(),
   terms: z.string().trim().max(500).default(''),
 });
 export const decision = z.strictObject({ version: z.int().positive() });
-export const acceptance = decision.extend({ title: z.string().trim().min(1).max(120), price: amount });
+export const acceptance = decision.extend({
+  extraDays: z.int().min(0).max(3650).optional(),
+  title: z.string().trim().min(1).max(120),
+  price: amount,
+});
 
 async function merchant(tx: Db, a: Actor, write = false) {
   if (a.role !== 'admin' || a.duty) throw new Conflict('FORBIDDEN');
@@ -48,11 +55,11 @@ export async function partnershipList(db: Db, a: Actor) {
    order by o.title,o.sku`);
       const contracts =
         await tx.execute(sql`select r.id,r.version,s.slug as supplier,t.slug as retailer,r.source,o.title,o.category,r.sku,r.cents::text,
-   r.units,r.used,r.depth,r.warranty,r.expires,r.state,r.terms,r.retailer=${a.tenant} as incoming,case when s.paused or r.state='ended' or r.expires<=now() or o.cost>r.cents or o.variant<>r.variant or o.warranty_days<r.warranty then 0
+   r.units,r.used,r.depth,r.warranty,r.expires,r.state,r.terms,r.response_hours as "responseHours",r.refund_days as "refundDays",r.settlement_days as "settlementDays",r.extra_days as "extraDays",r.retailer=${a.tenant} as incoming,case when s.paused or r.state='ended' or r.expires<=now() or o.cost>r.cents or o.variant<>r.variant or o.warranty_days<r.warranty then 0
    else least(r.units-r.used,saleable_stock(r.supplier,r.source)) end as stock,
    case when not s.paused and d.sku is not null and d.archived_at is null and r.state='active' and r.expires>now() and o.published and not o.restricted then
-    jsonb_build_object('follows',d.follows,'local',jsonb_build_object('title',d.title,'category',d.category,'description',d.description,'priority',d.priority,'revision',d.version),
-     'source',jsonb_build_object('title',o.title,'category',o.category,'description',o.description,'priority',o.priority,'revision',o.version)) end as preview,
+    jsonb_build_object('follows',d.follows,'local',jsonb_build_object('title',d.title,'category',d.category,'description',d.description,'cover',d.cover,'priority',d.priority,'revision',d.version),
+     'source',jsonb_build_object('title',o.title,'category',o.category,'description',o.description,'cover',o.cover,'priority',o.priority,'revision',o.version)) end as preview,
    case when d.published then 'published' else d.listing_state end as "listingState"
    from supply_agreements r join tenants s on s.tenant=r.supplier join tenants t on t.tenant=r.retailer
    join offers o on o.tenant=r.supplier and o.sku=r.source
@@ -60,7 +67,7 @@ export async function partnershipList(db: Db, a: Actor) {
    where r.supplier=${a.tenant} or r.retailer=${a.tenant}
    order by r.proposed_at desc,r.id`);
       const orders = await tx.execute(sql`select s.id, a.version, o.title, t.slug as partner, s.cents::text,
-        s.retailer=${a.tenant} as incoming, s.requested_at is not null as requested, s.returned
+        s.retailer=${a.tenant} as incoming, s.earned_at+a.refund_days*interval '24 hours'>clock_timestamp() as eligible,coalesce(s.requested_at+a.response_hours*interval '1 hour'<=clock_timestamp(),false) as overdue,s.requested_at is not null as requested, s.returned
         from supply_steps s join supply_agreements a on s.agreement=a.id
         join offers o on (o.tenant,o.sku)=(s.supplier,s.source)
         join tenants t on t.tenant=case when s.retailer=${a.tenant} then s.supplier else s.retailer end
@@ -111,10 +118,11 @@ async function sourceItem(tx: Db, supplier: string, source: string, cents: strin
     warranty: number;
     variant: string;
     family: string;
+    cover: string;
     description: string;
     category: string;
   }>(sql`
-   select warranty_days as warranty,variant,family,description,category from offers o
+   select warranty_days as warranty,variant,family,cover,description,category from offers o
    where tenant=${supplier} and sku=${source} and kind='license' and instant and published and not restricted
    and cost<=${cents} and supply_capacity(o.tenant,o.sku,false)>=${units}
    and not exists(select from consignment_offers c where c.tenant=o.tenant and c.sku=o.sku)
@@ -137,8 +145,8 @@ export function propose(db: Db, a: Actor, input: z.infer<typeof invitation>) {
     const item = await sourceItem(tx, a.tenant, source, cents, units);
     await validateChain(tx, a.tenant, source, other.tenant, depth, expires);
     const [inserted] =
-      await tx.execute(sql`insert into supply_agreements(supplier,source,proposer,retailer,version,cents,units,depth,warranty,variant,expires,terms)
-    select ${a.tenant}::uuid,${source}::uuid,${a.buyer}::uuid,${other.tenant}::uuid,coalesce(max(version),0)+1,${cents}::bigint,${units}::int,${depth}::int,${item.warranty}::int,${item.variant},${expires}::timestamptz,${terms}
+      await tx.execute(sql`insert into supply_agreements(supplier,source,proposer,retailer,version,cents,units,depth,warranty,variant,expires,terms,response_hours,refund_days,settlement_days)
+    select ${a.tenant}::uuid,${source}::uuid,${a.buyer}::uuid,${other.tenant}::uuid,coalesce(max(version),0)+1,${cents}::bigint,${units}::int,${depth}::int,${item.warranty}::int,${item.variant},${expires}::timestamptz,${terms},${input.responseHours ?? 24},${input.refundDays ?? 30},${input.settlementDays ?? 0}
     from supply_agreements where supplier=${a.tenant} and source=${source} and retailer=${other.tenant}
     on conflict do nothing returning id`);
     if (!inserted) throw new Conflict('CONFLICT');
@@ -161,23 +169,30 @@ export function accept(db: Db, a: Actor, id: string, input: z.infer<typeof accep
       expires: string;
       valid: boolean;
       accepted_price: string | null;
+      extra_days: number;
       accepted_title: string | null;
-    }>(sql`select supplier,source,state,cents::text,units,depth,warranty,variant,expires,expires>clock_timestamp() as valid,accepted_price::text,accepted_title
+    }>(sql`select supplier,source,state,cents::text,units,depth,warranty,variant,expires,expires>clock_timestamp() as valid,extra_days,accepted_price::text,accepted_title
     from supply_agreements where id=${id} and retailer=${a.tenant} and version=${input.version} for update`);
     if (!row) throw new Conflict('NOT_FOUND');
-    if (row.state === 'active' && row.accepted_price === input.price && row.accepted_title === input.title)
+    if (
+      row.state === 'active' &&
+      row.accepted_price === input.price &&
+      row.accepted_title === input.title &&
+      row.extra_days === (input.extraDays ?? 0)
+    )
       return { ok: true };
-    if (!row.valid || row.state !== 'pending') throw new Conflict('STALE');
+    if (row.warranty + (input.extraDays ?? 0) > 3650 || !row.valid || row.state !== 'pending')
+      throw new Conflict('STALE');
     if (BigInt(row.cents) > BigInt(input.price)) throw new Conflict('BELOW_COST');
     const item = await sourceItem(tx, row.supplier, row.source, row.cents, row.units);
     if (item.warranty !== row.warranty || item.variant !== row.variant) throw new Conflict('STALE');
     await validateChain(tx, row.supplier, row.source, a.tenant, row.depth, row.expires);
     const sku = randomUUID();
     // 此处的 available 为销售配额，实际采购成交后才入账，不虚增自有库存估值。
-    await tx.execute(sql`insert into offers(tenant,sku,title,price,cost,available,kind,instant,published,warranty_days,category,description,family,variant)
-    values(${a.tenant},${sku},${input.title},${input.price},${row.cents},${row.units},'license',true,true,${row.warranty},${item.category},${item.description},${item.family ? sku : ''},${item.variant})`);
+    await tx.execute(sql`insert into offers(tenant,sku,title,price,cost,available,kind,instant,published,warranty_days,category,cover,description,family,variant)
+    values(${a.tenant},${sku},${input.title},${input.price},${row.cents},${row.units},'license',true,true,${row.warranty + (input.extraDays ?? 0)},${item.category},${item.cover},${item.description},${item.family ? sku : ''},${item.variant})`);
     await tx.execute(sql`update supply_agreements set sku=${sku},recipient=${a.buyer},accepted_title=${input.title},
-   accepted_price=${input.price},decided_at=clock_timestamp(),state='active' where id=${id}`);
+   extra_days=${input.extraDays ?? 0},accepted_price=${input.price},decided_at=clock_timestamp(),state='active' where id=${id}`);
     return { ok: true };
   });
 }
@@ -219,13 +234,15 @@ export function supplyReturn(db: Db, a: Actor, id: string, { action }: z.infer<t
     await merchant(tx, a, true);
     const request = action === 'request';
     const [s] = await tx.execute<{
+      eligible: boolean;
       requested: boolean;
       returned: boolean | null;
-    }>(sql`select requested_by is not null as requested,returned
+    }>(sql`select requested_by is not null as requested,returned,coalesce(earned_at+(select refund_days from supply_agreements where id=supply_steps.agreement)*interval '24 hours'>clock_timestamp(),false) as eligible
     from supply_steps where id=${id} and state='earned' and
     (case when ${request}::boolean then retailer else supplier end)=${a.tenant} for update`);
     if (!s) throw new Conflict('FORBIDDEN');
     if (request) {
+      if (!s.requested && !s.eligible) throw new Conflict('STALE');
       if (!s.requested)
         await tx.execute(
           sql`update supply_steps set requested_by=${a.buyer},requested_at=clock_timestamp() where id=${id} and retailer=${a.tenant}`
@@ -283,8 +300,8 @@ export function settleBooks(db: Db, a: Actor, input: z.infer<typeof settlementIn
     if (prior) return { ok: true };
     const [entry] =
       await tx.execute(sql`insert into shop_settlements(debtor,creditor,sender,recipient,cents,submitted_by,reference)
- select debtor,creditor,${a.tenant}::uuid,${recipient}::uuid,abs(cents),${a.buyer}::uuid,${reference} from shop_dues
- where debtor=${debtor} and creditor=${creditor} and not blocked and cents=${a.tenant === debtor ? cents : `-${cents}`}
+ select debtor,creditor,${a.tenant}::uuid,${recipient}::uuid,${cents}::bigint,${a.buyer}::uuid,${reference} from shop_dues
+ where debtor=${debtor} and creditor=${creditor} and not blocked and (case when debtor=${a.tenant} then cents else -cents end)>=${cents}::bigint
  on conflict do nothing returning id`);
     if (!entry) throw new Conflict('STALE');
     return { ok: true };
@@ -293,7 +310,7 @@ export function settleBooks(db: Db, a: Actor, input: z.infer<typeof settlementIn
 
 export const syncInput = decision.extend({
   follow: z.boolean().optional(),
-  field: z.enum(['title', 'category', 'description', 'priority']),
+  field: z.enum(['title', 'category', 'description', 'cover', 'priority']),
   source: z.int().positive(),
   local: z.int().positive(),
 });
@@ -309,10 +326,11 @@ export function syncListing(db: Db, a: Actor, id: string, input: z.infer<typeof 
     const [source] = await tx.execute<{
       title: string;
       category: string;
+      cover: string;
       description: string;
       priority: number;
     }>(sql`
-    select o.title,o.category,o.description,o.priority from offers o join tenants t using(tenant)
+    select o.title,o.category,o.cover,o.description,o.priority from offers o join tenants t using(tenant)
     where o.tenant=${contract.supplier} and o.sku=${contract.source} and o.version=${input.source}
     and o.published and not o.restricted and not t.paused for share of o,t`);
     if (!source) throw new Conflict('STALE');
@@ -320,6 +338,7 @@ export function syncListing(db: Db, a: Actor, id: string, input: z.infer<typeof 
       priority: sql`priority=${source.priority}`,
       title: sql`title=${source.title}`,
       category: sql`category=${source.category}`,
+      cover: sql`cover=${source.cover}`,
       description: sql`description=${source.description}`,
     };
     const patch =

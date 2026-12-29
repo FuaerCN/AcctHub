@@ -23,7 +23,7 @@ const buttons = 'flex flex-wrap items-center gap-2';
 const methods = ['markup', 'margin', 'fixed'] as const;
 const views = ['incoming', 'outgoing', 'propose'] as const;
 type View = (typeof views)[number];
-type Item = { row: Contract; title: string; price: string };
+type Item = { row: Contract; title: string; price: string; extraDays: number };
 type Action =
   | { sync: Contract; follow?: boolean; field: SyncField; summary: string }
   | { transfer: TransferCommand; summary: string }
@@ -154,7 +154,7 @@ function MarketPanel({ branch }: { branch: boolean }) {
       } else {
         for (const item of action.items) {
           if (!same()) return;
-          await api.accept(item.row, item.title, item.price);
+          await api.accept(item.row, item.title, item.price, item.extraDays);
           changed++;
         }
       }
@@ -252,10 +252,11 @@ function MarketPanel({ branch }: { branch: boolean }) {
                     <span>{order.returned ? t.returned : t.declined}</span>
                   ) : (
                     <div className={buttons}>
-                      {order.requested && <span>{t.awaiting}</span>}
+                      {order.requested && <span>{order.overdue ? t.overdue : t.awaiting}</span>}
+                      {!order.requested && !order.eligible && <span>{t.returnClosed}</span>}
                       {(order.requested && !order.incoming
                         ? (['approve', 'reject'] as const)
-                        : !order.requested && order.incoming
+                        : !order.requested && order.eligible && order.incoming
                           ? (['request'] as const)
                           : []
                       ).map((refund) => (
@@ -341,6 +342,9 @@ function OfferForm({ data, submit }: Props) {
           units,
           depth,
           expires: expires.toISOString(),
+          responseHours: Number(value('responseHours')),
+          refundDays: Number(value('refundDays')),
+          settlementDays: Number(value('settlementDays')),
           terms: value('terms'),
         };
         const preview = `${source.title} → @${retailer} · ¥${decimal(price)} × ${units} · ${t.depth} ${depth} · ${t.until} ${value('expires').replace('T', ' ')}`;
@@ -437,6 +441,26 @@ function OfferForm({ data, submit }: Props) {
         {t.until}
         <input className={input} type="datetime-local" name="expires" required />
       </label>
+      {(
+        [
+          ['responseHours', 1, 720, 24],
+          ['refundDays', 1, 3650, 30],
+          ['settlementDays', 0, 365, 0],
+        ] as const
+      ).map(([name, min, max, initial]) => (
+        <label key={name} className="min-w-0">
+          {t[name]}
+          <input
+            type="number"
+            className={input}
+            required
+            name={name}
+            min={min}
+            max={max}
+            defaultValue={initial}
+          />
+        </label>
+      ))}
       <label className="sm:col-span-2">
         {t.terms}
         <textarea className={input} name="terms" maxLength={500} rows={3} placeholder={t.defaultTerms} />
@@ -457,7 +481,7 @@ function OfferForm({ data, submit }: Props) {
   );
 }
 
-type Draft = { title: string; value: string; selected: boolean };
+type Draft = { extraDays?: string; title: string; value: string; selected: boolean };
 const keyOf = (r: Contract) => `${r.id}:${r.version}`;
 const room = (r: Contract) => Math.max(0, Math.min(r.stock, r.units - r.used));
 const expired = (r: Contract) => Date.parse(r.expires) <= Date.now();
@@ -497,13 +521,20 @@ function Offers({ data, incoming, submit }: Props & { incoming: boolean }) {
   function accept(items: Contract[]) {
     const offers: Item[] = [];
     for (const row of items) {
-      const { title, value } = draft(row);
+      const { title, value, extraDays = '0' } = draft(row);
       const price = shelfPrice(row.cents, 'fixed', value);
-      if (!eligible(row) || !title.trim() || title.trim().length > 120 || !price) {
+      if (
+        !/^\d+$/.test(extraDays) ||
+        Number(extraDays) + row.warranty > 3650 ||
+        !eligible(row) ||
+        !title.trim() ||
+        title.trim().length > 120 ||
+        !price
+      ) {
         setInvalid(true);
         return;
       }
-      offers.push({ row, title: title.trim(), price: String(price) });
+      offers.push({ extraDays: Number(extraDays), row, title: title.trim(), price: String(price) });
     }
     if (offers.length) void submit({ items: offers });
   }
@@ -640,6 +671,9 @@ function Offers({ data, incoming, submit }: Props & { incoming: boolean }) {
             <p className="leading-relaxed">
               {t.price} <strong className="font-mono-num">¥{decimal(r.cents)}</strong> · {t.stock} {room(r)} ·{' '}
               {t.used} {r.used} / {r.units} · {t.warranty} {r.warranty} · {t.depth} {r.depth}
+              <br />
+              {t.responseHours} {r.responseHours} · {t.refundDays} {r.refundDays} · {t.settlementDays}{' '}
+              {r.settlementDays} · {t.extraDays} {r.extraDays}
             </p>
             <p style={dim}>
               {t.until} {new Date(r.expires).toLocaleString(locale)}
@@ -662,7 +696,7 @@ function Offers({ data, incoming, submit }: Props & { incoming: boolean }) {
             )}
             {state === 'active' &&
               r.preview &&
-              (['title', 'category', 'description', 'priority'] as const).map((field) => {
+              (['title', 'category', 'description', 'cover', 'priority'] as const).map((field) => {
                 const preview = r.preview;
                 if (!preview) return null;
                 const follows = preview.follows.includes(field);
@@ -677,12 +711,20 @@ function Offers({ data, incoming, submit }: Props & { incoming: boolean }) {
                       <p style={dim}>
                         @{r.retailer}
                         <br />
-                        {before}
+                        {field === 'cover' && before !== '—' ? (
+                          <img src={before} alt={t.cover} className="h-14 w-14 rounded-2xl object-cover" />
+                        ) : (
+                          before
+                        )}
                       </p>
                       <p>
                         @{r.supplier}
                         <br />
-                        {after}
+                        {field === 'cover' && after !== '—' ? (
+                          <img src={after} alt={t.cover} className="h-14 w-14 rounded-2xl object-cover" />
+                        ) : (
+                          after
+                        )}
                       </p>
                     </div>
                     {!follows && before !== after && (
@@ -733,6 +775,20 @@ function Offers({ data, incoming, submit }: Props & { incoming: boolean }) {
                     onChange={(e) => {
                       const title = e.target.value;
                       update([r], () => ({ title }));
+                    }}
+                  />
+                </label>
+                <label className="min-w-0">
+                  {t.extraDays}
+                  <input
+                    type="number"
+                    className={input}
+                    min={0}
+                    max={3650 - r.warranty}
+                    value={draft(r).extraDays ?? '0'}
+                    onChange={(e) => {
+                      const extraDays = e.target.value;
+                      update([r], () => ({ extraDays }));
                     }}
                   />
                 </label>
@@ -788,6 +844,7 @@ function Offers({ data, incoming, submit }: Props & { incoming: boolean }) {
 
 function Transfers({ data, submit }: { data: Market; submit: (action: Action) => Promise<void> }) {
   const t = useMarketText();
+  const [payments, setPayments] = useState<Record<string, string>>({});
   const [refs, setRefs] = useState<Record<string, string>>({});
   if (!data.dues.length && !data.transfers.length) return null;
   return (
@@ -797,6 +854,8 @@ function Transfers({ data, submit }: { data: Market; submit: (action: Action) =>
       {data.dues.map(({ debtor, creditor, partner, cents, blocked, outgoing }) => {
         const key = `${debtor}/${creditor}/${cents}`,
           reference = refs[key]?.trim() ?? '';
+        const value = payments[key] ?? decimal(cents);
+        const paid = minorUnits(value);
         const pending = data.transfers.some(
           (r) => r.debtor === debtor && r.creditor === creditor && r.accepted === null
         );
@@ -811,6 +870,15 @@ function Transfers({ data, submit }: { data: Market; submit: (action: Action) =>
               !pending && (
                 <div className={buttons}>
                   <label className="min-w-0 flex-auto">
+                    {t.payable}
+                    <input
+                      className={input}
+                      inputMode="decimal"
+                      value={value}
+                      onChange={(e) => setPayments({ ...payments, [key]: e.target.value })}
+                    />
+                  </label>
+                  <label className="min-w-0 flex-auto">
                     {t.reference}
                     <input
                       className={input}
@@ -823,11 +891,19 @@ function Transfers({ data, submit }: { data: Market; submit: (action: Action) =>
                   <button
                     type="button"
                     className="acct-btn-secondary"
-                    disabled={!/^[a-zA-Z0-9_.-]{4,80}$/.test(reference)}
+                    disabled={
+                      !paid || BigInt(paid) > BigInt(cents) || !/^[a-zA-Z0-9_.-]{4,80}$/.test(reference)
+                    }
                     onClick={() =>
                       void submit({
-                        summary: `${title} · ${reference}`,
-                        transfer: { action: 'record', debtor, creditor, cents, reference },
+                        summary: `${title} · ${t.record} ¥${value} · ${reference}`,
+                        transfer: {
+                          action: 'record',
+                          debtor,
+                          creditor,
+                          cents: String(paid ?? ''),
+                          reference,
+                        },
                       })
                     }
                   >

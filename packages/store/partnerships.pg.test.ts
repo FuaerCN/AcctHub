@@ -5,6 +5,7 @@ import { expect, it } from 'vitest';
 import { platformDatabase, tenantDatabase, withTenant } from '../database/scope.ts';
 import { inspect } from '../finance/reconcile.ts';
 import { balance, post } from '../ledger/index.ts';
+import { incidents } from '../operations/desk.ts';
 import { storefront } from '../sites/index.ts';
 import { cancelCheckout, openCheckout } from './checkout.ts';
 import { buy } from './index.ts';
@@ -66,13 +67,23 @@ async function setup() {
       cents: string,
       price: string,
       depth = 0,
-      version = 1
+      version = 1,
+      extraDays = 0
     ) {
-      const contract = invitation.parse({ retailer: t.tenant, source: sku, units: 1, cents, depth, expires });
+      const contract = invitation.parse({
+        retailer: t.tenant,
+        source: sku,
+        units: 1,
+        cents,
+        depth,
+        expires,
+        responseHours: 2,
+        refundDays: 5,
+      });
       await propose(db, s, contract);
       const [row] =
         await client`select id from supply_agreements where supplier=${s.tenant} and retailer=${t.tenant} and state='pending'`;
-      const input = { version, title: '销售', price };
+      const input = { version, title: '销售', price, extraDays };
       await expect(accept(db, s, row.id, input)).rejects.toThrow('NOT_FOUND');
       await Promise.all([accept(db, t, row.id, input), accept(db, t, row.id, input)]);
       const [offer] = await client`select sku from supply_agreements where id=${row.id} and state='active'`;
@@ -88,7 +99,15 @@ async function setup() {
 it('同级签约与主站反向采购，50、65、90 逐层核算，撤权后继续完成原预留且仅有一笔交付', async () => {
   const { client, db, scoped, close, root, a, b, customer, source, sign } = await setup();
   try {
-    const first = await sign(a, b, source, '5000', '6500', 1);
+    const first = await sign(a, b, source, '5000', '6500', 1, 1, 3);
+    expect((await partnershipList(db, b)).contracts[0]).toMatchObject({
+      responseHours: 2,
+      refundDays: 5,
+      extraDays: 3,
+    });
+    expect(
+      await client`select warranty_days from offers where tenant=${b.tenant} and sku=${first.sku}`
+    ).toMatchObject([{ warranty_days: 10 }]);
     const second = await sign(b, root, first.sku, '6500', '9000');
     const cmd = { sku: second.sku, instant: true, expectedCents: '9000', requestId: randomUUID() };
     const call = <T>(fn: () => Promise<T>) => withTenant(root.tenant, fn);
@@ -145,9 +164,23 @@ it('同级签约与主站反向采购，50、65、90 逐层核算，撤权后继
     const approve = () => supplyReturn(db, a, step.id, { action: 'approve' });
     await expect(approve()).rejects.toThrow('STALE');
     await expect(supplyReturn(db, root, step.id, { action: 'request' })).rejects.toThrow('FORBIDDEN');
+    await client`update supply_steps set earned_at=now()-interval '6 days' where id=${step.id}`;
+    await expect(request()).rejects.toThrow('STALE');
+    await client`update supply_steps set earned_at=now()-interval '4 days' where id=${step.id}`;
     await Promise.all([request(), request()]);
+    expect((await partnershipList(db, a)).orders.find((o) => o.id === step.id)).toMatchObject({
+      overdue: false,
+    });
+    const routed = async (shop: typeof a) =>
+      (await incidents(db, shop.tenant, { page: 1, kind: 'supply' })).items.find(
+        (r) => r.ref === `return:${step.id}`
+      );
+    expect(await routed(a)).toMatchObject({ routing: { type: 'procurement', actionable: true } });
+    expect(await routed(b)).toMatchObject({ routing: { type: 'procurement', actionable: false } });
+    expect(await routed(root)).toBeUndefined();
     await expect(supplyReturn(db, b, step.id, { action: 'approve' })).rejects.toThrow('FORBIDDEN');
     await Promise.all([approve(), approve()]);
+    expect(await routed(a)).toBeUndefined();
     await expect(supplyReturn(db, a, step.id, { action: 'reject' })).rejects.toThrow('STALE');
     expect(await balance(db, root.tenant, `wallet:${b.agent}`)).toBe(5000n);
     expect(await balance(db, root.tenant, `wallet:${root.buyer}`)).toBe(0n);
@@ -226,13 +259,31 @@ values(${id},${tenant},${buyer},${p.requestId},'reserve-delegated','202688883800
     await expect(settleBooks(db, b, record)).rejects.toThrow('STALE');
     await expect(settleBooks(db, a, record)).rejects.toThrow('FORBIDDEN');
     await expect(settleBooks(db, root, { ...record, cents: '6301' })).rejects.toThrow('STALE');
-    await Promise.all([settleBooks(db, root, record), settleBooks(db, root, record)]);
+    const firstPart = { ...record, cents: '2300' };
+    await Promise.all([settleBooks(db, root, firstPart), settleBooks(db, root, firstPart)]);
     const [transfer] = (await partnershipList(db, b)).transfers;
     const confirm = { action: 'confirm' as const, id: String(transfer.id) };
+    const pendingTask = async (shop: typeof b) =>
+      (await incidents(db, shop.tenant, { page: 1, kind: 'finance' })).items.find(
+        (r) => r.ref === `transfer:${transfer.id}`
+      );
+    expect(await pendingTask(b)).toMatchObject({ routing: { type: 'settlement', actionable: true } });
+    expect(await pendingTask(root)).toMatchObject({ routing: { type: 'settlement', actionable: false } });
+    expect(await pendingTask(a)).toBeUndefined();
     await expect(settleBooks(db, root, confirm)).rejects.toThrow('FORBIDDEN');
     await expect(settleBooks(db, root, { ...record, reference: 'bank-102' })).rejects.toThrow('STALE');
     expect(await payable()).toBe(6300n);
     await Promise.all([settleBooks(db, b, confirm), settleBooks(db, b, confirm)]);
+    expect(await pendingTask(b)).toBeUndefined();
+    expect(await payable()).toBe(4000n);
+    await settleBooks(db, root, firstPart);
+    expect(await payable()).toBe(4000n);
+    await expect(settleBooks(db, root, { ...record, cents: '4001', reference: 'bank-102' })).rejects.toThrow(
+      'STALE'
+    );
+    await settleBooks(db, root, { ...record, cents: '4000', reference: 'bank-102' });
+    const last = (await partnershipList(db, b)).transfers.find((row) => row.accepted === null);
+    await settleBooks(db, b, { action: 'confirm', id: String(last?.id) });
     expect(await payable()).toBe(0n);
     expect(await balance(db, tenant, `due_from:${root.tenant}`)).toBe(0n);
     expect(await balance(db, tenant, 'bank')).toBe(-6300n);
@@ -247,7 +298,15 @@ values(${id},${tenant},${buyer},${p.requestId},'reserve-delegated','202688883800
 it('游客、会员及转供方看到相同的可售上限，配额不计入自有存货', async () => {
   const { client, db, scoped, close, root, a, b, customer, source, sign } = await setup();
   try {
-    const first = await sign(a, b, source, '5000', '6500', 1);
+    const first = await sign(a, b, source, '5000', '6500', 1, 1, 3);
+    expect((await partnershipList(db, b)).contracts[0]).toMatchObject({
+      responseHours: 2,
+      refundDays: 5,
+      extraDays: 3,
+    });
+    expect(
+      await client`select warranty_days from offers where tenant=${b.tenant} and sku=${first.sku}`
+    ).toMatchObject([{ warranty_days: 10 }]);
     const second = await sign(b, root, first.sku, '6500', '9000');
     const check = async (available: number) => {
       expect((await storefront(db, root.tenant)).offers).toMatchObject([{ sku: second.sku, available }]);
@@ -339,6 +398,16 @@ it('同步选品资料须双方版本一致，保留独立售价并重新执行�
     await syncListing(db, b, id, { ...(await preview()), field: 'priority', follow: true });
     await syncListing(db, b, id, { ...(await preview()), field: 'priority', follow: false });
     expect(await currentOffer()).toMatchObject({ priority: 35, follows: [] });
+    const cover = 'data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA';
+    await syncListing(db, b, id, { ...(await preview()), field: 'cover', follow: true });
+    await client`update offers set cover=${cover},version=version+1 where tenant=${a.tenant} and sku=${source}`;
+    const readCover = async () =>
+      (await client`select cover,follows,price::text from offers where tenant=${b.tenant} and sku=${sku}`)[0];
+    expect(await readCover()).toMatchObject({ cover, follows: ['cover'], price: '6500' });
+    await client`update offers set cover='',version=version+1 where tenant=${b.tenant} and sku=${sku}`;
+    expect(await readCover()).toMatchObject({ cover: '', follows: [] });
+    await syncListing(db, b, id, { ...(await preview()), field: 'cover', follow: true });
+    expect(await readCover()).toMatchObject({ cover, follows: ['cover'] });
   } finally {
     await close();
   }

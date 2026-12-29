@@ -17,6 +17,15 @@ function words(lang: string) {
     none: w('无可归属批次', '無可歸屬批次', 'Unassigned batch', 'ロット不明', '로트 미지정'),
     direct: w('直接购买', '直接購買', 'Direct orders', '直接購入', '직접 구매'),
     conversion: w('预留转支付', '預留轉支付', 'Paid reservations', '確保から決済', '예약 후 결제'),
+    sources: {
+      direct: w('直接', '直接', 'Direct', '直接', '직접'),
+      search: w('搜索', '搜尋', 'Search', '検索', '검색'),
+      social: w('社交', '社群', 'Social', 'SNS', '소셜'),
+      referral: w('外部推荐', '外部推薦', 'Referral', '参照元', '추천'),
+      campaign: w('推广活动', '推廣活動', 'Campaign', 'キャンペーン', '캠페인'),
+    },
+    visits: w('访客会话', '訪客工作階段', 'Visitor sessions', '訪問セッション', '방문 세션'),
+    refundVisits: w('发生退款', '發生退款', 'Refunded', '返金あり', '환불 발생'),
     views: w('详情浏览次数', '詳情瀏覽次數', 'Detail views', '詳細表示回数', '상세 조회 수'),
     age: w(
       '首发卡平均在库天数',
@@ -69,6 +78,16 @@ const metrics = z.object({
   profit: cents,
 });
 const response = z.object({
+  journey: z.array(
+    z.object({
+      source: z.enum(['direct', 'search', 'social', 'referral', 'campaign']),
+      visitors: z.number(),
+      started: z.number(),
+      paid: z.number(),
+      claimed: z.number(),
+      refunded: z.number(),
+    })
+  ),
   total: metrics,
   items: z.array(metrics.extend({ sku: z.uuid(), title: z.string(), batch: z.string().nullable() })),
   more: z.boolean(),
@@ -216,6 +235,18 @@ export default function DeskAnalysis({ session, lang, t }: Props & { lang: strin
                 </div>
               );
             })}
+            {data.journey.map((j) => (
+              <details key={j.source}>
+                <summary>
+                  {labels.sources[j.source]} · {labels.visits} {j.visitors} · {labels.paid}{' '}
+                  {(j.paid / j.visitors).toLocaleString(lang, { style: 'percent', maximumFractionDigits: 1 })}
+                </summary>
+                <p>
+                  {labels.started} {j.started} · {labels.paid} {j.paid} · {labels.claimed} {j.claimed} ·{' '}
+                  {labels.refundVisits} {j.refunded}
+                </p>
+              </details>
+            ))}
             {split(data.total)}
             {breakdown(data.total)}
           </article>

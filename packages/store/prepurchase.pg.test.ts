@@ -110,3 +110,24 @@ it('分店隔离、余额不足及抢购最后一张时，失败者不扣款、�
     await close();
   }
 });
+
+it('混合到期日预购按原期限分批，重试不延期也不重复入库', async () => {
+  const { db, client, tenant, source, branch, sku, agent, owner, input, close } = await setup(3);
+  try {
+    const batch = randomUUID();
+    await client`insert into inventory_batches(tenant,sku,id,source,quantity,unit_cost,actor,expires_at) values(${tenant},${source},${batch},'短期',1,600,${owner.buyer},now()+interval '1 day')`;
+    await client`update stock_cards set batch_id=${batch} where id=(select min(id) from stock_cards where tenant=${tenant} and sku=${source})`;
+    await post(db, tenant, 'fund', 'cash', `wallet:${agent.buyer}`, 3000n);
+    await changePrepurchase(db, owner, { sku: source, enabled: true });
+    const receipt = await prepurchase(db, agent, input);
+    expect(await prepurchase(db, agent, input)).toEqual(receipt);
+    const lots =
+      await client`select quantity,expires_at is null as perpetual,expires_at=(select expires_at from inventory_batches where tenant=${tenant} and id=${batch}) as same from inventory_batches where tenant=${branch} and sku=${sku} and transfer_id=${receipt.id} order by quantity`;
+    expect(lots).toMatchObject([
+      { quantity: 1, perpetual: false, same: true },
+      { quantity: 2, perpetual: true },
+    ]);
+  } finally {
+    await close();
+  }
+});

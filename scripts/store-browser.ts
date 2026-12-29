@@ -179,6 +179,8 @@ try {
       await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
       expect(committed).toBe(true);
       await page.unroute('**/api/orders');
+      await page.waitForLoadState('networkidle');
+      await expect.poll(() => pending.size).toBe(0);
       await page.reload();
       await expect(page.locator('html')).toHaveAttribute('lang', 'en');
       await page.locator('header select').selectOption('ko');
@@ -216,6 +218,8 @@ try {
         expect(success).toBe(true);
         await page.unroute(path);
         await expect(modal.locator('#wallet-estimate')).toHaveCount(0);
+        await page.waitForLoadState('networkidle');
+        await expect.poll(() => pending.size).toBe(0);
         await page.reload();
         const banner = page.locator('#pending-order');
         await expect(banner).toContainText(id);
@@ -286,6 +290,7 @@ try {
       await expect(page.getByText('说明与版本不符', { exact: false })).toBeVisible();
       await expect(page.locator('article details[open] [role=status]')).toBeVisible();
       await checkLayout(page, '移动售后');
+      await page.waitForLoadState('networkidle');
       await expect.poll(() => pending.size).toBe(0);
       await page.reload();
       expect(await balance(db, tenant, `wallet:${beneficiary}`)).toBe(500n);
@@ -432,6 +437,7 @@ try {
         fields: [{ label: '接收邮箱', kind: 'email', required: true, limit: 80, options: [] }],
       });
       await logout();
+      await page.waitForLoadState('networkidle');
       await page.goto(invitation);
       await expect(page.locator('#register-mode')).toHaveAttribute('aria-pressed', 'true');
       await expect(page.locator('[name=slug]')).toHaveValue(slug);
@@ -458,6 +464,7 @@ try {
       expect(await page.evaluate(() => JSON.stringify(sessionStorage).includes('receipt@example.org'))).toBe(
         false
       );
+      await page.waitForLoadState('networkidle');
       await expect.poll(() => pending.size).toBe(0);
       await page.reload();
       await expect(page.locator('#funding')).toContainText('12.90');
@@ -507,6 +514,8 @@ try {
         return Response.json({ id: 'test' });
       };
       try {
+        await page.waitForLoadState('networkidle');
+        await expect.poll(() => pending.size).toBe(0);
         await page.goto(`http://127.0.0.1:${addr.port}/?shop=${slug}`);
         await page.click('.sign');
         await page.getByText('游客购买', { exact: true }).click();

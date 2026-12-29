@@ -76,6 +76,11 @@ function sources(tenant: string) {
    join checkouts c on (c.tenant,c.buyer,c.request_id)=(x.tenant,x.buyer,x.checkout_id)
    where r.tenant=${tenant} and r.destination is null
    union all
+   select kind,ref,case when actionable then 0 else 1 end,opened,cents::text,0,null,null,purchase,null,kind from trade_tasks where tenant=${tenant}
+   union all
+   select 'refund','partial:'||id,0,created_at,channel::text,attempts,null,null,order_id,null,'unknown'
+   from partial_refunds where tenant=${tenant} and state='pending' and channel>0 and created_at<=now()-interval '10 minutes'
+   union all
    select 'payment',id::text,0,created_at,cents::text,attempts,id,'stripe',null,null,'payment' from topups
     where tenant=${tenant} and state in ('unknown','pending') and review_needed
    union all
@@ -131,11 +136,13 @@ export function incidents(db: Db, tenant: string, { kind, page }: z.infer<typeof
     );
     const rows =
       await tx.execute(sql`select s.kind,s.ref,s.priority,s.opened,s.attempts,s.receipt,s.provider,s.reason,
+       case when task.ref is not null then jsonb_build_object('type',task.reason,'responsible',task.responsible,'actionable',task.actionable,'counterpart',task.counterpart) end as routing,
        p.id as purchase,coalesce(s.sku,p.sku) as sku,coalesce(p.title,o.title) as title,coalesce(s.amount,p.price::text) as amount,h.generation,
        coalesce(a.revision,0) as revision,a.action,a.note,a.changed,a.owner from (
      select * from (${sources(tenant)}) i where ${kind ? sql`kind=${kind}` : sql`true`}
      order by priority,opened nulls last,kind,ref limit 21 offset ${(page - 1) * 20}
    ) s
+   left join trade_tasks task on task.tenant=${tenant} and task.kind=s.kind and task.ref=s.ref
    left join checkout_payments x on s.kind='refund' and x.tenant=${tenant} and x.provider=s.provider and x.receipt_id=s.receipt and x.state='applied'
    left join checkouts c on (c.tenant,c.buyer,c.request_id)=(x.tenant,x.buyer,x.checkout_id)
    left join purchases p on p.tenant=${tenant} and p.id=coalesce(s.purchase,c.order_id,

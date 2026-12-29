@@ -136,6 +136,9 @@ export function ListingDesk({ branch = false }: { branch?: boolean }) {
                     .join(' · ')}{' '}
                   · {t.warranty} {r.warranty} · {t.days} {r.days}
                 </p>
+                {r.cover && (
+                  <img alt={r.title} src={r.cover} className="h-14 w-14 rounded-2xl object-cover" />
+                )}
                 <p className="whitespace-pre-wrap">{r.description}</p>
                 <div className="flex flex-wrap gap-2">
                   <input

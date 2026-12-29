@@ -63,7 +63,57 @@ const historyItem = z.object({
   changed: z.string(),
   note: z.string(),
 });
+const routingText: Record<string, string[]> = {
+  'zh-CN': [
+    '处理店铺',
+    '合作方',
+    '请到供货市场审核采购退款，消费者退款需单独核对',
+    '请到供货市场核对转账凭证并确认收款',
+    '请核对供货成本、规格和质保，恢复原条件或重新签约',
+    '等待对方处理，勿重复操作',
+  ],
+  'zh-TW': [
+    '處理店鋪',
+    '合作方',
+    '請到供貨市場審核採購退款，消費者退款需單獨核對',
+    '請到供貨市場核對轉帳憑證並確認收款',
+    '請核對供貨成本、規格及保固，恢復原條件或重新簽約',
+    '等待對方處理，請勿重複操作',
+  ],
+  en: [
+    'Responsible shop',
+    'Partner',
+    'Review the purchase refund in the supply market. Check the customer refund separately.',
+    'Verify the transfer and confirm receipt in the supply market.',
+    'Check cost, variant and warranty. Restore terms or sign a new agreement.',
+    'Waiting for the partner. Do not resubmit.',
+  ],
+  ja: [
+    '担当店舗',
+    '取引先',
+    '供給市場で仕入返金を審査し、購入者への返金は別途確認してください',
+    '供給市場で振込明細を確認して受領してください',
+    '原価・仕様・保証を確認し、条件を戻すか再契約してください',
+    '相手の処理待ちです。再送しないでください',
+  ],
+  ko: [
+    '담당 상점',
+    '거래처',
+    '공급 시장에서 매입 환불을 검토하고 고객 환불은 별도로 확인하세요',
+    '공급 시장에서 이체 증빙을 확인하고 수령을 승인하세요',
+    '원가, 사양, 보증을 확인하고 기존 조건을 복원하거나 재계약하세요',
+    '거래처 처리 대기 중입니다. 다시 요청하지 마세요',
+  ],
+};
 const incident = z.object({
+  routing: z
+    .object({
+      type: z.enum(['procurement', 'settlement', 'terms']),
+      responsible: z.string(),
+      counterpart: z.string(),
+      actionable: z.boolean(),
+    })
+    .nullable(),
   kind: topic,
   reason: z.enum([...topic.options, 'unallocated', 'alipay', 'late', 'failed', 'review', 'unknown']),
   sku: z.uuid().nullable(),
@@ -306,6 +356,7 @@ function Case({ item, selectOrder, ...props }: Panel & { item: z.infer<typeof in
         predicate: (q) => q.queryKey[0] === 'desk' && /^(issues|history)\?/.test(String(q.queryKey[1])),
       }),
   });
+  const [responsible, peer, procurement, settlement, terms, waiting] = routingText[lang] ?? routingText.en;
   const finance = ['funding', 'finance', 'statement', 'refund', 'payment', 'chain'].includes(item.kind);
   const help = advice(lang);
   const target =
@@ -355,7 +406,17 @@ function Case({ item, selectOrder, ...props }: Panel & { item: z.infer<typeof in
         </code>
       )}
       <p>
-        {help.guide} · {help.steps[item.reason]}
+        {item.routing ? (
+          <>
+            {responsible} · @{item.routing.responsible} · {peer} · @{item.routing.counterpart}
+            <br />
+            {item.routing.actionable ? { procurement, settlement, terms }[item.routing.type] : waiting}
+          </>
+        ) : (
+          <>
+            {help.guide} · {help.steps[item.reason]}
+          </>
+        )}
       </p>
       {item.receipt && (
         <p>
@@ -373,7 +434,7 @@ function Case({ item, selectOrder, ...props }: Panel & { item: z.infer<typeof in
         </p>
       )}
       <div className="inline">
-        {target && props.openPage && (!props.duty || target === 'supply') && (
+        {!item.routing && target && props.openPage && (!props.duty || target === 'supply') && (
           <button type="button" className="plain" onClick={() => props.openPage?.(target)}>
             {help[target]}
           </button>
@@ -395,7 +456,7 @@ function Case({ item, selectOrder, ...props }: Panel & { item: z.infer<typeof in
             {w.lookup}
           </button>
         )}
-        {finance && props.onFinance && !props.duty && (
+        {!item.routing && finance && props.onFinance && !props.duty && (
           <button type="button" className="plain" onClick={props.onFinance}>
             {w.financeLink}
           </button>

@@ -33,6 +33,7 @@ const offer = product.extend({
     )
     .optional(),
   category: z.string().optional(),
+  cover: z.string().optional(),
   description: z.string().optional(),
   available: z.number().int().nonnegative(),
 });

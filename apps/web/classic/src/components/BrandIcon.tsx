@@ -354,11 +354,13 @@ export function CategoryIcon({
  * 卡片、列表行与详情页头部统一使用的暖纸色品牌容器徽标。
  */
 export function BrandBadge({
+  cover,
   icon,
   accentColor,
   size = 'md',
 }: {
   icon: string;
+  cover?: string;
   accentColor?: string;
   size?: 'sm' | 'md' | 'lg';
 }) {
@@ -375,7 +377,11 @@ export function BrandBadge({
         borderColor: `color-mix(in srgb, ${tint} 22%, var(--border-color))`,
       }}
     >
-      <CategoryIcon icon={icon} className={iconClass} accentColor={tint} />
+      {cover ? (
+        <img className="h-full w-full object-cover" style={{ borderRadius: 'inherit' }} alt="" src={cover} />
+      ) : (
+        <CategoryIcon icon={icon} className={iconClass} accentColor={tint} />
+      )}
     </div>
   );
 }

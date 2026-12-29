@@ -35,7 +35,7 @@ export async function listings(db: Db, a: Actor) {
  from branches b join tenants t on t.tenant=b.branch left join listing_policies p on p.branch=b.branch
  where b.parent=${tenant} order by t.slug`);
   const pending =
-    await db.execute(sql`select o.tenant as branch,t.slug,o.sku,o.title,o.description,o.price::text,o.kind,
+    await db.execute(sql`select o.tenant as branch,t.slug,o.sku,o.title,o.cover,o.description,o.price::text,o.kind,
  o.category,o.family,o.variant,o.warranty_days as warranty,o.service_days as days,o.instant,o.listing_revision as version
  from branches b join offers o on o.tenant=b.branch join tenants t on t.tenant=b.branch
  where b.parent=${tenant} and o.listing_state='pending' and o.archived_at is null order by t.slug,o.title,o.sku`);
@@ -93,7 +93,7 @@ export async function decideListing(db: Db, a: Actor, r: z.infer<typeof decision
     );
     if (!shop) throw new Conflict('FORBIDDEN');
     const [item] =
-      await tx.execute(sql`select sku,title,price::text,kind,category,tags,description,family,variant,warranty_days,service_days,instant,translations,member_bps,restricted
+      await tx.execute(sql`select sku,title,price::text,kind,category,tags,cover,description,family,variant,warranty_days,service_days,instant,translations,member_bps,restricted
  from offers where tenant=${r.branch} and sku=${r.sku} and listing_revision=${r.version}
  and listing_state='pending' and archived_at is null for update`);
     if (!item) throw new Conflict('STALE');
@@ -114,8 +114,8 @@ export async function copyListing(db: Db, a: Actor, r: z.infer<typeof copyInput>
     const [copy] = await tx.execute<{
       sku: string;
     }>(sql`insert into offers(tenant,sku,title,price,cost,kind,available,published,
- description,category,tags,warranty_days,service_days,instant,reorder_at,member_bps,priority,restricted)
- select tenant,gen_random_uuid(),${r.title},price,cost,kind,0,false,description,category,tags,warranty_days,
+ cover,description,category,tags,warranty_days,service_days,instant,reorder_at,member_bps,priority,restricted)
+ select tenant,gen_random_uuid(),${r.title},price,cost,kind,0,false,cover,description,category,tags,warranty_days,
  service_days,instant,reorder_at,member_bps,priority,restricted
  from offers where tenant=${a.tenant} and sku=${r.sku} and version=${r.version} for share returning sku`);
     if (!copy) throw new Conflict('STALE');

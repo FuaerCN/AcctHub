@@ -200,7 +200,12 @@ export function SmartSearchModal({ open, onClose }: SmartSearchModalProps) {
                 }}
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <BrandBadge icon={item.icon_key} accentColor={item.accent_color} size="sm" />
+                  <BrandBadge
+                    cover={item.cover}
+                    icon={item.icon_key}
+                    accentColor={item.accent_color}
+                    size="sm"
+                  />
                   <div className="min-w-0">
                     <div className="text-sm font-semibold truncate">{item.title}</div>
                     <div className="text-xs truncate" style={{ color: 'var(--ink-muted)' }}>

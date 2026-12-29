@@ -87,6 +87,7 @@ export interface Product {
   title_en: string;
   subtitle: string;
   subtitle_en: string;
+  cover?: string;
   icon_key: string;
   accent_color: string;
   delivery_type: DeliveryType | string;

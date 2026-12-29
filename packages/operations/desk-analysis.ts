@@ -59,7 +59,19 @@ export async function deskAnalysis(
  (s.sales-s.cost-s.commission-s.incentives-s.compensation-s.replacements)::text as profit
  from shown s left join offers o on o.tenant=${tenant} and o.sku=s.sku
  order by s.sku is null desc,s.sales desc,s.sku,s.batch nulls last`);
-  return { total: rows[0], items: rows.slice(1, 21), more: rows.length > 21 };
+  const journey = await db.execute(sql`with stages as (
+ select v.visit,v.source,min(v.first_seen) as seen,bool_or(s.request_id is not null) as started,
+ bool_or(p.id is not null) as paid,bool_or(p.state='claimed') as claimed,
+ bool_or(p.state='refunded' or r.order_id is not null or exists(select from partial_refunds f where f.tenant=v.tenant and f.order_id=p.id and f.state='succeeded')) as refunded
+ from product_visits v left join visit_starts s using(tenant,visit,sku)
+ left join purchases p on (p.tenant,p.buyer,p.request_id,p.sku)=(s.tenant,s.buyer,s.request_id,s.sku)
+ left join order_reversals r on r.tenant=p.tenant and r.order_id=p.id
+ where v.tenant=${tenant} and v.first_seen>=((statement_timestamp() at time zone 'UTC')::date-(${Number(days)}::int-1))::timestamp at time zone 'UTC' ${sku ? sql`and v.sku=${sku}` : sql``}
+ group by v.visit,v.source
+ ), unique_visits as (
+ select visit,(array_agg(source order by seen,source))[1] as source,bool_or(started) started,bool_or(paid) paid,bool_or(claimed) claimed,bool_or(refunded) refunded from stages group by visit
+ ) select source,count(*)::int visitors,count(*) filter(where started)::int started,count(*) filter(where paid)::int paid,count(*) filter(where claimed)::int claimed,count(*) filter(where refunded)::int refunded from unique_visits group by source order by visitors desc,source`);
+  return { journey, total: rows[0], items: rows.slice(1, 21), more: rows.length > 21 };
 }
 
 // 调用方提供 paid 订单集合，客户和商品分析共用凭证范围与借贷方向。
@@ -96,9 +108,15 @@ export function orderBook(tenant: string) {
  )`;
 }
 
-export async function recordView(db: Db, tenant: string, sku: string) {
-  await db.execute(sql`insert into product_views(tenant,sku,day,hits)
+export async function recordView(db: Db, tenant: string, sku: string, source: string) {
+  await db.execute(sql`with counted as (insert into product_views(tenant,sku,day,hits)
  select tenant,sku,(now() at time zone 'UTC')::date,1 from offers join tenants using(tenant)
  where tenant=${tenant} and sku=${sku} and published and not restricted and not paused and archived_at is null
- on conflict(tenant,day,sku) do update set hits=product_views.hits+1`);
+ on conflict(tenant,day,sku) do update set hits=product_views.hits+1 returning tenant,sku) insert into product_visits(tenant,sku,visit,source) select tenant,sku,nullif(current_setting('accthub.visit',true),'')::uuid,${['search', 'social', 'campaign', 'referral'].includes(source) ? source : 'direct'} from counted where nullif(current_setting('accthub.visit',true),'') is not null on conflict do nothing`);
+}
+
+export async function expireVisits(db: Db) {
+  await db.execute(
+    sql`delete from product_visits where (tenant,visit,sku) in (select tenant,visit,sku from product_visits where first_seen<now()-interval '91 days' order by first_seen limit 2000)`
+  );
 }

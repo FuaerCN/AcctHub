@@ -2,6 +2,11 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 
+const visits = new AsyncLocalStorage<string>();
+export function withVisit<T>(id: string, work: () => T) {
+  validate(id);
+  return visits.run(id, work);
+}
 const context = new AsyncLocalStorage<string>();
 
 function validate(tenant: string) {
@@ -15,7 +20,12 @@ export function withTenant<T>(tenant: string, work: () => T) {
 
 type Transaction = Parameters<Parameters<Db['transaction']>[0]>[0];
 function bind(tx: Transaction, tenant: string) {
-  return tx.execute(sql`select set_config('accthub.tenant',${tenant},true)`);
+  const visit = visits.getStore();
+  return tx.execute(
+    visit
+      ? sql`select set_config('accthub.tenant',${tenant},true),set_config('accthub.visit',${visit},true)`
+      : sql`select set_config('accthub.tenant',${tenant},true)`
+  );
 }
 
 // 分销入口先在事务中按密钥找到店铺，再将余下操作限定在该店。

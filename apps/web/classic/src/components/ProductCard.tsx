@@ -127,7 +127,12 @@ export const ProductCard = memo(function ProductCard({
       >
         <div>
           <div className="flex items-start justify-between gap-3">
-            <BrandBadge icon={product.icon_key} accentColor={product.accent_color} size="md" />
+            <BrandBadge
+              cover={product.cover}
+              icon={product.icon_key}
+              accentColor={product.accent_color}
+              size="md"
+            />
             <div className="flex items-center gap-1.5">
               {product.stock_mode === 'seats' && (
                 <SeatDots
@@ -258,7 +263,12 @@ export const ProductCard = memo(function ProductCard({
       {/* 左侧：图标 + 标题 + 副标题 + 标签 */}
       <div className="flex items-start sm:items-center gap-3.5 min-w-0 flex-1">
         <div className="mt-0.5 sm:mt-0">
-          <BrandBadge icon={product.icon_key} accentColor={product.accent_color} size="md" />
+          <BrandBadge
+            cover={product.cover}
+            icon={product.icon_key}
+            accentColor={product.accent_color}
+            size="md"
+          />
         </div>
 
         <div className="min-w-0 flex-1">

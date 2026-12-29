@@ -155,6 +155,7 @@ export function directory(
       subtitle_en: '',
       category_id: category.id,
       category,
+      cover: offer.cover,
       icon_key: icon(offer.title),
       accent_color: '',
       delivery_type: offer.instant ? 'auto' : 'manual',

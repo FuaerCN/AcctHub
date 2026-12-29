@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { afterAll, expect, it } from 'vitest';
 import { createApp } from '../../apps/api/app.ts';
+import { tenantDatabase, withTenant, withVisit } from '../database/scope.ts';
 import { acceptWalletRefund } from '../finance/refund-routing.ts';
 import { reverse } from '../finance/reversals.ts';
 import { issueSession } from '../identity/index.ts';
@@ -225,16 +226,22 @@ it('按发起统计未成交和直接购买，多层分佣、补偿和跨批次�
     await client`insert into stock_cards(tenant,sku,batch_id,fingerprint,sealed)
    values(${tenant},${cards},${batch},${batch},'test')`;
   }
+  const visit = randomUUID();
   const view = async (sku: string) =>
     app.request('/api/guest/view', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'X-Visit': visit, 'X-Visit-Source': 'campaign' },
       body: JSON.stringify({ slug: tenant, sku }),
     });
   expect((await view(cards)).status).toBe(200);
+  await view(cards);
   await view(other.sku);
   await client`update inventory_batches set acquired_at=now()-interval '3 days' where tenant=${tenant} and id=${first}`;
-  const { id } = await buy(db, user, { requestId: randomUUID(), sku: cards, expectedCents: '500' });
+  const { id } = await withVisit(visit, () =>
+    withTenant(tenant, () =>
+      buy(tenantDatabase(db), user, { requestId: randomUUID(), sku: cards, expectedCents: '500' })
+    )
+  );
   await finish(db, user, id, 'claimed');
   await submit(db, user, { orderId: id, revision: 0, action: 'message', body: '请换货' });
   expect(await (await admin('issues?kind=support')).json()).toMatchObject({
@@ -266,7 +273,8 @@ it('按发起统计未成交和直接购买，多层分佣、补偿和跨批次�
     more: false,
   });
   expect(await (await admin('analysis')).json()).toMatchObject({
-    total: { ...expected, views: 1, age: 3, direct: 1, started: 2, paid: 1, claimed: 1, retained: 1 },
+    journey: [{ source: 'campaign', visitors: 1, started: 1, paid: 1, claimed: 1, refunded: 0 }],
+    total: { ...expected, views: 2, age: 3, direct: 1, started: 2, paid: 1, claimed: 1, retained: 1 },
     items: [
       { ...expected, sku: cards, batch: null },
       { sku, direct: 0, started: 1, paid: 0, profit: '0' },

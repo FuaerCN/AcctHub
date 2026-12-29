@@ -48,7 +48,7 @@ export async function storefront(db: Db, slug: string) {
   const [row] = await db.execute(sql`
  SELECT coalesce((SELECT presentation FROM storefront_preferences WHERE tenant=t.tenant),'{}'::jsonb) AS presentation,(select sections from shop_navigation where tenant=t.tenant) as sections,slug,brand,announcement,theme,seo_title AS "seoTitle",seo_description AS "seoDescription",paused,
  COALESCE((SELECT jsonb_agg(jsonb_build_object('sku',sku,'kind',kind,'title',title,'price',price::text,
- 'collector',collection_target(o.tenant,o.sku,o.price),'instant',o.instant,'available',saleable_stock(o.tenant,o.sku),'category',category,'tags',tags,'description',description,'translations',o.translations,
+ 'collector',collection_target(o.tenant,o.sku,o.price),'instant',o.instant,'available',saleable_stock(o.tenant,o.sku),'category',category,'tags',tags,'description',description,'cover',cover,'translations',o.translations,
  'family',family,'variant',variant,'priority',priority,'featured',featured,'serviceDays',service_days) ORDER BY featured DESC,priority,title,sku)
  FROM offers o WHERE o.tenant=t.tenant AND o.published AND o.price>=o.cost AND NOT o.restricted),'[]'::jsonb) AS offers
  FROM tenants t WHERE slug=${slug}`);
@@ -67,7 +67,7 @@ export async function settings(db: Db, tenant: string) {
     sql`SELECT brand,announcement,theme,seo_title AS "seoTitle",seo_description AS "seoDescription",slug,site_version AS version FROM tenants WHERE tenant=${tenant}`
   );
   const offers =
-    await db.execute(sql`SELECT sku,version,title,description,category,tags,member_bps as "memberBps",family,variant,priority,featured,published FROM offers
+    await db.execute(sql`SELECT sku,version,title,cover,description,category,tags,member_bps as "memberBps",family,variant,priority,featured,published FROM offers
  WHERE tenant=${tenant} ORDER BY featured DESC,priority,title,sku`);
   const history = await db.execute(
     sql`select before_change as snapshot, changed_at as changed from site_changes where tenant=${tenant} and sku is null order by changed_at desc limit 20`
@@ -103,6 +103,21 @@ export const changes = z.discriminatedUnion('type', [
       type: z.literal('product'),
       version,
       sku: z.uuid(),
+      cover: z
+        .union([
+          z.literal(''),
+          z
+            .string()
+            .max(5600)
+            .regex(/^data:image\/webp;base64,UklGR[A-Za-z0-9+/]+={0,2}$/)
+            .refine((s) => {
+              const b = Buffer.from(s.slice(23), 'base64');
+              return (
+                b.length >= 20 && b.toString('ascii', 8, 12) === 'WEBP' && b.readUInt32LE(4) === b.length - 8
+              );
+            }),
+        ])
+        .optional(),
       description: z.string().trim().max(2000),
       category: z
         .string()
@@ -148,7 +163,7 @@ export async function edit(db: Db, { tenant, buyer }: Actor, data: z.infer<typeo
       const [before] = await tx.execute(
         data.type === 'brand'
           ? sql`SELECT brand,announcement,theme,seo_title AS "seoTitle",seo_description AS "seoDescription",site_version AS version FROM tenants WHERE tenant=${tenant} AND site_version=${data.version} FOR UPDATE`
-          : sql`SELECT description,category,tags,member_bps as "memberBps",family,variant,priority,featured,published,version FROM offers WHERE tenant=${tenant} AND sku=${data.sku} AND version=${data.version} FOR UPDATE`
+          : sql`SELECT cover,description,category,tags,member_bps as "memberBps",family,variant,priority,featured,published,version FROM offers WHERE tenant=${tenant} AND sku=${data.sku} AND version=${data.version} FOR UPDATE`
       );
       if (!before) return false;
       if (data.type === 'product' && data.published && !before.published) {
@@ -162,9 +177,9 @@ export async function edit(db: Db, { tenant, buyer }: Actor, data: z.infer<typeo
         data.type === 'brand'
           ? sql`UPDATE tenants SET brand=${data.brand},announcement=${data.announcement},theme=coalesce(${data.theme ?? null},theme),seo_title=coalesce(${data.seoTitle ?? null},seo_title),seo_description=coalesce(${data.seoDescription ?? null},seo_description),site_version=site_version+1
        WHERE tenant=${tenant} RETURNING brand,announcement,theme,seo_title AS "seoTitle",seo_description AS "seoDescription",site_version AS version`
-          : sql`UPDATE offers SET description=${data.description},category=${data.category},tags=coalesce(${data.tags ? JSON.stringify(data.tags) : null}::jsonb,tags),member_bps=${data.memberBps},published=${data.published},
+          : sql`UPDATE offers SET cover=coalesce(${data.cover ?? null},cover),description=${data.description},category=${data.category},tags=coalesce(${data.tags ? JSON.stringify(data.tags) : null}::jsonb,tags),member_bps=${data.memberBps},published=${data.published},
        family=coalesce(${data.family ?? null},family),variant=coalesce(${data.variant ?? null},variant),priority=coalesce(${data.priority ?? null},priority),featured=coalesce(${data.featured ?? null},featured),version=version+1
-       WHERE tenant=${tenant} AND sku=${data.sku} RETURNING description,category,tags,member_bps as "memberBps",family,variant,priority,featured,published,version`
+       WHERE tenant=${tenant} AND sku=${data.sku} RETURNING cover,description,category,tags,member_bps as "memberBps",family,variant,priority,featured,published,version`
       );
       await tx.execute(sql`INSERT INTO site_changes(tenant,actor,sku,before_change,after_change)
    VALUES (${tenant},${buyer},${data.type === 'product' ? data.sku : null},${JSON.stringify(before)}::jsonb,${JSON.stringify(after)}::jsonb)`);

@@ -23,11 +23,12 @@ export type TransferCommand =
 const copy = z.object({
   title: z.string(),
   category: z.string(),
+  cover: z.string(),
   description: z.string(),
   priority: z.number(),
   revision: z.int(),
 });
-export type SyncField = 'title' | 'category' | 'description' | 'priority';
+export type SyncField = 'title' | 'category' | 'description' | 'cover' | 'priority';
 const view = z.object({
   shop: z.string(),
   dues: z.array(z.object({ ...pair, blocked: z.boolean() })),
@@ -58,6 +59,8 @@ const view = z.object({
       partner: z.string(),
       cents: amount,
       incoming: z.boolean(),
+      eligible: z.boolean().nullable(),
+      overdue: z.boolean(),
       requested: z.boolean(),
       returned: z.boolean().nullable(),
     })
@@ -77,6 +80,10 @@ const view = z.object({
       stock: z.int(),
       depth: z.int(),
       expires: z.string(),
+      responseHours: z.int(),
+      refundDays: z.int(),
+      settlementDays: z.int(),
+      extraDays: z.int(),
       terms: z.string(),
       state: z.enum(['pending', 'active', 'ended']),
       preview: z.object({ follows: z.array(z.string()), local: copy, source: copy }).nullable(),
@@ -94,6 +101,9 @@ export type Invitation = {
   units: number;
   depth: number;
   expires: string;
+  responseHours: number;
+  refundDays: number;
+  settlementDays: number;
   terms: string;
 };
 export function partnerships(branch: boolean) {
@@ -117,8 +127,8 @@ export function partnerships(branch: boolean) {
     refund: (id: string, action: 'request' | 'approve' | 'reject') =>
       api(ok, token(), `${path}/${id}/return`, post({ action })),
     invite: (input: Invitation) => api(ok, token(), path, post(input)),
-    accept: (r: Contract, title: string, price: string) =>
-      api(ok, token(), `${path}/${r.id}/accept`, post({ version: r.version, title, price })),
+    accept: (r: Contract, title: string, price: string, extraDays: number) =>
+      api(ok, token(), `${path}/${r.id}/accept`, post({ version: r.version, title, price, extraDays })),
     end: (r: Contract) => api(ok, token(), `${path}/${r.id}/end`, post({ version: r.version })),
   };
 }

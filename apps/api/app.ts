@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Registration } from '../../packages/branches/collection.ts';
 import { catalog, command, coupon, uuid } from '../../packages/contracts/store.ts';
 import { unavailable } from '../../packages/database/availability.ts';
-import { platformDatabase, tenantDatabase } from '../../packages/database/scope.ts';
+import { platformDatabase, tenantDatabase, withVisit } from '../../packages/database/scope.ts';
 import { grantAgent } from '../../packages/identity/agents.ts';
 import { channelGateways } from '../../packages/returns/channels.ts';
 import { cancelCheckout, currentCheckout, openCheckout, preflight } from '../../packages/store/checkout.ts';
@@ -65,6 +65,12 @@ export function createApp(
   const platform = platformDatabase(root);
   const db = tenantDatabase(root);
   const app = new Hono<{ Variables: { actor: Actor } }>();
+  app.use('/api/*', async (c, next) => {
+    const visit = c.req.method === 'POST' ? c.req.header('X-Visit') : undefined;
+    if (visit && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(visit))
+      return withVisit(visit, next);
+    await next();
+  });
   installGovernanceGate(app, platform, db);
   installReseller(app, platform);
   installEpayWebhook(app, platform);

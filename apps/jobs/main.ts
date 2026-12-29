@@ -16,6 +16,7 @@ import { verifyDataKeys } from '../../packages/keys/index.ts';
 import { queueAlerts } from '../../packages/mail/alerts.ts';
 import { drainMail } from '../../packages/mail/index.ts';
 import { dispatchIntegrations } from '../../packages/mail/integrations.ts';
+import { expireVisits } from '../../packages/operations/desk-analysis.ts';
 import { dispatchPrices } from '../../packages/operations/notifications.ts';
 import { gateways } from '../../packages/payments/index.ts';
 import { recoverTopups } from '../../packages/payments/recover.ts';
@@ -79,6 +80,7 @@ async function submitRefunds() {
   }
 }
 const loops = [
+  schedule('visits', 3600000, controller.signal, () => expireVisits(db)),
   schedule('listings', 15000, controller.signal, () => runListings(db)),
   schedule('upstream-recovery', 15000, controller.signal, () => recoverDue(db)),
   schedule('integrations', 5000, controller.signal, () => dispatchIntegrations(db)),

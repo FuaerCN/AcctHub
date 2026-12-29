@@ -20,6 +20,7 @@ const data = z.object({
       version: z.int(),
       title: z.string(),
       price: z.string(),
+      cover: z.string(),
       description: z.string(),
       category: z.string(),
       family: z.string(),

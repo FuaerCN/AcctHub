@@ -114,7 +114,12 @@ export const ProductDetailContent = memo(function ProductDetailContent({
       )}
       <div className="paper-card rounded-2xl p-6 sm:p-8">
         <div className="flex items-start gap-4">
-          <BrandBadge icon={product.icon_key} accentColor={product.accent_color} size="lg" />
+          <BrandBadge
+            cover={product.cover}
+            icon={product.icon_key}
+            accentColor={product.accent_color}
+            size="lg"
+          />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap gap-1.5 mb-2">
               {product.tags.map((tag) => (

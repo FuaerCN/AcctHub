@@ -33,6 +33,32 @@ export function installRequestHeaders(provider: (path: string) => Record<string,
   requestHeaders = provider;
 }
 
+// 半小时内同一标签页只传随机访问编号和来源分类，不传入站网址。
+function visitHeaders(): Record<string, string> {
+  try {
+    if (navigator.doNotTrack === '1') return {};
+    const key = 'accthub.visit';
+    const [id, expiry, source] = (sessionStorage.getItem(key) ?? '').split('|');
+    if (id && Number(expiry) > Date.now()) return { 'X-Visit': id, 'X-Visit-Source': source };
+    const params = new URLSearchParams(location.search);
+    const host = document.referrer ? new URL(document.referrer).hostname : '';
+    const channel =
+      params.has('utm_campaign') || params.has('utm_source')
+        ? 'campaign'
+        : !host || host === location.hostname
+          ? 'direct'
+          : /(^|\.)(google|bing|baidu|duckduckgo)\./.test(host)
+            ? 'search'
+            : /(^|\.)(x|facebook|instagram|reddit|t)\.(com|me)$/.test(host)
+              ? 'social'
+              : 'referral';
+    const next = crypto.randomUUID();
+    sessionStorage.setItem(key, [next, Date.now() + 1800000, channel].join('|'));
+    return { 'X-Visit': next, 'X-Visit-Source': channel };
+  } catch {
+    return {};
+  }
+}
 export async function api<T>(
   schema: z.ZodType<T>,
   session: string,
@@ -40,10 +66,12 @@ export async function api<T>(
   init?: RequestInit
 ): Promise<T> {
   try {
+    const attribution = visitHeaders();
     const context = requestHeaders?.(path)['X-Store-Context'];
     const response = await fetch(`/api${path}`, {
       cache: 'no-store',
       headers: {
+        ...(init?.method === 'POST' ? attribution : {}),
         ...(context ? { 'X-Store-Context': context } : {}),
         ...(session ? { Authorization: `Bearer ${session}` } : {}),
         ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
