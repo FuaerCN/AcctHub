@@ -172,6 +172,7 @@ function AppShell() {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        if (document.querySelector('dialog:modal:not([aria-labelledby="smart-search-title"])')) return;
         setSearchOpen((prev) => !prev);
       }
     };

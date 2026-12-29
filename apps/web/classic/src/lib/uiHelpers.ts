@@ -228,38 +228,6 @@ export function handleRovingTabKeyDown<T extends string>(
   nextBtn?.scrollIntoView?.({ behavior: scrollBehavior(), inline: 'nearest', block: 'nearest' });
 }
 
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-export function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
-  if (!container) return [];
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (el) => !el.hasAttribute('hidden') && el.getAttribute('aria-hidden') !== 'true'
-  );
-}
-
-/** 在自定义保活抽屉容器内约束 Tab / Shift+Tab 循环焦点，避免键盘焦点穿透至遮罩下方页面 */
-export function trapContainerTabFocus(container: HTMLElement | null, event: KeyboardEvent): void {
-  if (event.key !== 'Tab' || !container) return;
-  const focusables = getFocusableElements(container);
-  if (focusables.length === 0) {
-    event.preventDefault();
-    return;
-  }
-  const first = focusables[0];
-  const last = focusables[focusables.length - 1];
-  const active = document.activeElement as HTMLElement | null;
-  if (event.shiftKey) {
-    if (!active || active === first || !container.contains(active)) {
-      event.preventDefault();
-      last.focus();
-    }
-  } else if (!active || active === last || !container.contains(active)) {
-    event.preventDefault();
-    first.focus();
-  }
-}
-
 /**
  * 按 modern-web-guidance 指引，使用单一 polite 实时区域将 aria-invalid 与 aria-describedby
  * 和 CSS :user-invalid 状态保持同步。

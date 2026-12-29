@@ -156,3 +156,12 @@ it('按行分配手续费时任意尾差不重复也不丢失', async () => {
  ) select count(*)::int errors from (select fee from shares group by fee having sum(part)<>fee or min(part)<0 or max(part)>1) bad`;
   expect(r.errors).toBe(0);
 });
+
+it('账本只有一个行级入账投影，运行角色不能直接调用内部投影', async () => {
+  const triggers =
+    await connection`select p.proname,has_function_privilege(current_user,p.oid,'execute') as callable from pg_trigger t join pg_proc p on p.oid=t.tgfoid where t.tgrelid='ledger_entries'::regclass and not t.tgisinternal and (t.tgtype::int & 7)=5 and t.tgenabled<>'D'`;
+  expect([...triggers]).toEqual([{ proname: 'ledger_apply', callable: false }]);
+  const [f] =
+    await connection`select has_function_privilege(current_user,'project_branch(ledger_entries)','execute') as callable,to_regprocedure('charge_branch()') is null as removed`;
+  expect(f).toEqual({ callable: false, removed: true });
+});

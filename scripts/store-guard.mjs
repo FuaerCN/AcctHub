@@ -521,9 +521,22 @@ function checkFieldName(node, owner, path, source) {
     owner === 'apps/web' &&
     path.replaceAll('\\', '/').includes('classic/src/') &&
     (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) &&
-    ['input', 'select', 'textarea'].includes(node.tagName.getText(source))
+    ['input', 'select', 'textarea', 'dialog'].includes(node.tagName.getText(source))
   ) {
     const attrs = node.attributes.properties;
+    if (node.tagName.getText(source) === 'dialog') {
+      if (
+        !attrs.some(
+          (a) =>
+            ts.isJsxAttribute(a) &&
+            ['aria-label', 'aria-labelledby'].includes(a.name.getText(source)) &&
+            a.initializer &&
+            (!ts.isStringLiteral(a.initializer) || a.initializer.text.trim())
+        )
+      )
+        throw new Error(`弹窗缺少可访问名称 ${path}`);
+      return;
+    }
     const named = attrs.some(
       (a) =>
         ts.isJsxSpreadAttribute(a) ||

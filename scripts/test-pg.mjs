@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import postgres from 'postgres';
 import { temporaryDatabase } from './temporary-postgres.ts';
 
 if (process.argv.includes('--db-only') && process.argv.includes('--browser-only'))
@@ -49,6 +50,24 @@ try {
       stdio: 'inherit',
       env: { ...env, DATABASE_URL: env.ACCT_TEST_URL },
     });
+  // 仅在本次新建的临时库中反转同表触发器排序，验证业务不依赖对象名称。
+  if (process.argv.includes('--reverse-triggers')) {
+    const admin = postgres(env.ACCT_TEST_URL, { max: 1 });
+    try {
+      await admin`DO $$ DECLARE t record; BEGIN
+        FOR t IN SELECT * FROM (
+          SELECT tgrelid::regclass AS tbl, tgname, row_number() OVER (PARTITION BY tgrelid ORDER BY tgname::text COLLATE "C" DESC) AS pos,
+            count(*) OVER (PARTITION BY tgrelid) AS total
+          FROM pg_trigger JOIN pg_class ON pg_class.oid=tgrelid
+          WHERE relnamespace='public'::regnamespace AND NOT tgisinternal AND tgenabled<>'D'
+        ) AS ranked WHERE total>1 LOOP
+          EXECUTE format('ALTER TRIGGER %I ON %s RENAME TO %I',t.tgname,t.tbl,'reversed_'||lpad(t.pos::text,6,'0'));
+        END LOOP;
+      END $$`;
+    } finally {
+      await admin.end();
+    }
+  }
   const classic = process.argv.includes('--classic-install');
   if (!classic && !process.argv.includes('--browser-only'))
     execFileSync(

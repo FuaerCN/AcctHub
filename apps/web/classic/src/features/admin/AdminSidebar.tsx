@@ -4,9 +4,9 @@
 
 import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import type React from 'react';
-import { memo, useEffect, useRef } from 'react';
+import { memo, useEffect } from 'react';
+import { MobileDrawer } from '../../components/MobileDrawer';
 import { useAdminCoreI18n } from '../../i18n/namespaces/admin-core';
-import { trapContainerTabFocus } from '../../lib/uiHelpers';
 import type { AdminTab } from './admin.types';
 
 export interface AdminNavItem<TTab extends string = AdminTab> {
@@ -51,20 +51,15 @@ function AdminSidebarInner<TTab extends string = AdminTab>({
   onSelectTab,
 }: AdminSidebarProps<TTab>) {
   const ac = useAdminCoreI18n();
-  const mobileDrawerRef = useRef<HTMLDivElement>(null);
-
   useEffect(() => {
-    if (!mobileOpen || typeof window === 'undefined') return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onCloseMobile();
-        return;
-      }
-      trapContainerTabFocus(mobileDrawerRef.current, e);
+    if (!mobileOpen) return;
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const close = () => {
+      if (desktop.matches) onCloseMobile();
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    close();
+    desktop.addEventListener('change', close);
+    return () => desktop.removeEventListener('change', close);
   }, [mobileOpen, onCloseMobile]);
 
   const renderNav = (isMobile = false) => {
@@ -212,21 +207,13 @@ function AdminSidebarInner<TTab extends string = AdminTab>({
       </aside>
 
       {mobileOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={mobileTitle || title || ac.sidebarMobileTitle}
-          className="fixed inset-0 z-50 lg:hidden flex"
+        <MobileDrawer
+          open={mobileOpen}
+          title={mobileTitle || title || ac.sidebarMobileTitle}
+          onDismiss={onCloseMobile}
+          position="left"
         >
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label={ac.sidebarCloseAria}
-            className="fixed inset-0 bg-black/40 backdrop-blur-[2px] border-0 cursor-default"
-            onClick={onCloseMobile}
-          />
           <div
-            ref={mobileDrawerRef}
             className="relative w-72 max-w-[85vw] h-full overflow-y-auto p-4 shadow-2xl border-r"
             style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-color)' }}
           >
@@ -254,7 +241,7 @@ function AdminSidebarInner<TTab extends string = AdminTab>({
               </div>
             )}
           </div>
-        </div>
+        </MobileDrawer>
       )}
     </>
   );

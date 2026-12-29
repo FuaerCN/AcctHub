@@ -342,6 +342,8 @@ export function AgentPortalPage({
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
+                aria-haspopup="dialog"
+                aria-expanded={mobileNavOpen}
                 onClick={() => setMobileNavOpen(true)}
                 className="lg:hidden p-2 rounded-xl border cursor-pointer shrink-0"
                 style={{ borderColor: 'var(--border-color)', backgroundColor: 'var(--bg-surface)' }}

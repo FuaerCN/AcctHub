@@ -24,6 +24,7 @@ export function FloatingSupport({
 }) {
   const t = useCommonModalsI18n();
   const lightboxRef = useRef<HTMLDialogElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [zoomedImg, setZoomedImg] = useState<{ title: string; url: string } | null>(null);
@@ -31,9 +32,13 @@ export function FloatingSupport({
   const closeZoom = useCallback(() => setZoomedImg(null), []);
 
   useEffect(() => {
+    if (expanded) closeRef.current?.focus({ preventScroll: true });
+  }, [expanded]);
+
+  useEffect(() => {
     if (!expanded || zoomedImg) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog:modal')) {
         e.preventDefault();
         setExpanded(false);
         triggerRef.current?.focus();
@@ -96,6 +101,7 @@ export function FloatingSupport({
                 {label || t.supDefaultLabel}
               </span>
               <button
+                ref={closeRef}
                 type="button"
                 onClick={() => {
                   setExpanded(false);

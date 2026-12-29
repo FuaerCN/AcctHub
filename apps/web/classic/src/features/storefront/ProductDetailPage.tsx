@@ -10,6 +10,7 @@ import { resolveLocalizedField } from '../../../shared/domain/i18n';
 import { formatYuanPrice } from '../../../shared/domain/money';
 import { invalidateOuterStorefrontQueries } from '../../app/query-client';
 import { CartLink } from '../../components/CartLink';
+import { MobileDrawer } from '../../components/MobileDrawer';
 import { useI18n } from '../../i18n';
 import { useCommerceI18n } from '../../i18n/namespaces/commerce';
 import { useCommonModalsI18n } from '../../i18n/namespaces/common-modals';
@@ -17,7 +18,6 @@ import { useStorefrontI18n } from '../../i18n/namespaces/storefront';
 import { cartKey, updateCart } from '../../lib/cart';
 import { useDisplayCurrency } from '../../lib/currency';
 import { prefetchProductCheckoutChunk } from '../../lib/routePrefetch';
-import { trapContainerTabFocus } from '../../lib/uiHelpers';
 import { useProductQuery, useProductsQuery } from '../../queries/storefront.queries';
 import type { BootstrapPayload, OrderRecord, PaymentIntentInfo, UserProfile } from '../../types';
 import { notifyOrderCompletionToast } from './orderCompletionToast';
@@ -114,8 +114,6 @@ export function ProductDetailPage({
   const cm = useCommerceI18n();
   const m = useCommonModalsI18n();
   const { currency, formatMoney } = useDisplayCurrency();
-  const mobileDrawerRef = useRef<HTMLDivElement>(null);
-  const mobileCloseBtnRef = useRef<HTMLButtonElement>(null);
   const mobileTriggerRef = useRef<HTMLButtonElement>(null);
 
   const closeMobileDrawer = useCallback((restoreFocus = false) => {
@@ -128,7 +126,10 @@ export function ProductDetailPage({
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mql = window.matchMedia('(min-width: 1024px)');
-    const sync = () => setIsDesktop(mql.matches);
+    const sync = () => {
+      setIsDesktop(mql.matches);
+      if (mql.matches) setMobileDrawerOpen(false);
+    };
     sync();
     mql.addEventListener('change', sync);
     return () => mql.removeEventListener('change', sync);
@@ -138,31 +139,6 @@ export function ProductDetailPage({
   useEffect(() => {
     setMobileSummary(null);
   }, [id]);
-
-  useEffect(() => {
-    if (isDesktop || !mobileDrawerOpen || typeof window === 'undefined') return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const focusId = requestAnimationFrame(() => {
-      if (mobileDrawerRef.current && !mobileDrawerRef.current.contains(document.activeElement)) {
-        mobileCloseBtnRef.current?.focus();
-      }
-    });
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        closeMobileDrawer(true);
-        return;
-      }
-      trapContainerTabFocus(mobileDrawerRef.current, e);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      cancelAnimationFrame(focusId);
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [closeMobileDrawer, isDesktop, mobileDrawerOpen]);
 
   const openMobileDrawer = useCallback(() => {
     setMobileDrawerMounted(true);
@@ -377,20 +353,13 @@ export function ProductDetailPage({
 
       {/* 移动端首次按需挂载、关闭保活秒开的结账底部抽屉（保留已选规格/优惠券/表单输入，支持点击遮罩收起与防穿透滚动锁） */}
       {!isDesktop && mobileDrawerMounted && (
-        <div
-          role="dialog"
-          aria-modal={mobileDrawerOpen ? 'true' : undefined}
-          aria-hidden={!mobileDrawerOpen}
-          aria-label={sf.selectSpecTitle}
-          hidden={!mobileDrawerOpen}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) closeMobileDrawer(true);
-          }}
-          className={mobileDrawerOpen ? 'lg:hidden fixed inset-0 z-40 flex flex-col justify-end' : 'hidden'}
-          style={{ backgroundColor: 'rgb(0 0 0 / 0.45)' }}
+        <MobileDrawer
+          open={mobileDrawerOpen}
+          title={sf.selectSpecTitle}
+          onDismiss={() => closeMobileDrawer(true)}
+          position="bottom"
         >
           <div
-            ref={mobileDrawerRef}
             className="max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-3xl border-t p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
             style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-color)' }}
           >
@@ -400,7 +369,6 @@ export function ProductDetailPage({
             >
               <span className="text-sm font-semibold">{sf.selectSpecTitle}</span>
               <button
-                ref={mobileCloseBtnRef}
                 type="button"
                 aria-label={m.closeBtnAria}
                 onClick={() => closeMobileDrawer(true)}
@@ -428,7 +396,7 @@ export function ProductDetailPage({
               />
             </Suspense>
           </div>
-        </div>
+        </MobileDrawer>
       )}
 
       {activePaymentIntent && (
