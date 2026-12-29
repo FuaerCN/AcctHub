@@ -33,7 +33,9 @@ export const AdminAgentsListTable = memo(function AdminAgentsListTable({
   const ss = useSaasI18n();
   const copy = useShopCopy();
   const updateAgentMutation = useUpdateAdminAgentMutation();
-  const [agentRates, setAgentRates] = useState<Record<number, { limit: string; tier_id: number }>>({});
+  const [agentRates, setAgentRates] = useState<
+    Record<number, { levels: string; limit: string; tier_id: number }>
+  >({});
   const [savingAgentId, setSavingAgentId] = useState<number | null>(null);
   const [visibleCount, setVisibleCount] = useState(AGENTS_PAGE_SIZE);
   const visibleAgents = useMemo(() => agents.slice(0, visibleCount), [agents, visibleCount]);
@@ -50,9 +52,10 @@ export const AdminAgentsListTable = memo(function AdminAgentsListTable({
   }, []);
 
   useEffect(() => {
-    const next: Record<number, { limit: string; tier_id: number }> = {};
+    const next: Record<number, { levels: string; limit: string; tier_id: number }> = {};
     for (const a of agents) {
       next[a.id] = {
+        levels: String(a.extraLevels),
         limit: String(a.shopLimit),
         tier_id: a.tier_id || agentTiers[0]?.id || 1,
       };
@@ -106,14 +109,17 @@ export const AdminAgentsListTable = memo(function AdminAgentsListTable({
             {visibleAgents.map((a) => {
               const persistedTierId = a.tier_id || agentTiers[0]?.id || 1;
               const rate = agentRates[a.id] || {
+                levels: String(a.extraLevels),
                 limit: String(a.shopLimit),
                 tier_id: persistedTierId,
               };
               const activeTierObj = agentTiers.find((t) => t.id === persistedTierId);
               const tierChanged = rate.tier_id !== persistedTierId;
               const limitChanged = Number(rate.limit) !== a.shopLimit;
-              const valid = /^([0-9]{1,2}|100)$/.test(rate.limit);
-              const isDirty = tierChanged || limitChanged || !valid;
+              const valid =
+                /^([0-9]{1,2}|100)$/.test(rate.limit) && /^([0-9]|[12][0-9]|3[01])$/.test(rate.levels);
+              const depthChanged = Number(rate.levels) !== a.extraLevels;
+              const isDirty = tierChanged || limitChanged || depthChanged || !valid;
               const isSaving = savingAgentId === a.id;
               const isJustSaved = Boolean(savedAgentIds[a.id]) && !isDirty;
               const privVal =
@@ -193,6 +199,32 @@ export const AdminAgentsListTable = memo(function AdminAgentsListTable({
                           }}
                         />
                       </label>
+                      <label className="flex items-center gap-2 text-xs" title={copy.levelHint}>
+                        <span style={{ color: 'var(--ink-muted)' }}>{copy.levels}</span>
+                        <input
+                          className="acct-input py-1 px-2 w-20 text-xs font-mono-num"
+                          type="number"
+                          min={0}
+                          max={31}
+                          step={1}
+                          required
+                          value={rate.levels}
+                          disabled={isSaving}
+                          aria-invalid={!valid}
+                          onChange={(e) => {
+                            const levels = e.currentTarget.value;
+                            setAgentRates((prev) => ({ ...prev, [a.id]: { ...rate, levels } }));
+                          }}
+                        />
+                      </label>
+                      {depthChanged && (
+                        <p
+                          className="text-[11px] whitespace-normal max-w-52"
+                          style={{ color: 'var(--ink-muted)' }}
+                        >
+                          {copy.levelHint}
+                        </p>
+                      )}
                       {(!valid || limitChanged) && (
                         <p
                           className="text-[11px] whitespace-normal max-w-52"
@@ -377,12 +409,13 @@ export const AdminAgentsListTable = memo(function AdminAgentsListTable({
                               id: a.id,
                               payload: {
                                 ...(tierChanged && { tier_id: rate.tier_id }),
+                                ...(depthChanged && { extra_levels: Number(rate.levels) }),
                                 ...(limitChanged && { shop_limit: Number(rate.limit) }),
                               },
                             });
                             markAgentSaved(a.id);
                             showToast(
-                              limitChanged
+                              limitChanged || depthChanged
                                 ? aa.agentsStatusUpdatedToast
                                 : fmt(aa.agentsTierSavedToast, { brand: a.brand_name })
                             );

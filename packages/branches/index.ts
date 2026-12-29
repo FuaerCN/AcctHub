@@ -8,15 +8,19 @@ type Actor = { tenant: string; buyer: string; role?: string };
 export const command = credentials
   .pick({ slug: true, password: true })
   .extend({ confirmed: z.literal(true) });
-const depth = (tenant: string) => sql`(with recursive lineage(id,level) as (
- select ${tenant}::uuid,0
+// 每层均须明确授权。上级减少层数后，历史店铺仍可管理。
+const lineage = (tenant: string) => sql`with recursive lineage(id,level,allowed) as (
+ select ${tenant}::uuid,0,true
  union all
- select parent,level+1 from branches b join lineage l on l.id=b.branch where level<32
-) select max(level) from lineage)`;
+ select b.parent,l.level+1,coalesce(c.extra_levels,0)>l.level
+ from branches b join lineage l on b.branch=l.id
+ left join branch_controls c on c.tenant=b.parent and c.buyer=b.agent
+ where l.level<32
+) select max(level) as depth,bool_and(allowed) and max(level)<32 as permitted from lineage`;
 export async function list(db: Db, { tenant, buyer, role }: Actor) {
   if (role !== 'admin' && role !== 'agent') return null;
   const [status] = await db.execute<{ depth: number; limit: number }>(
-    sql`select ${depth(tenant)} as depth, coalesce((select shop_limit from branch_controls where tenant=${tenant} and buyer=${buyer}),1) as limit`
+    sql`select depth,case when permitted then coalesce((select shop_limit from branch_controls where tenant=${tenant} and buyer=${buyer}),1) else 0 end as limit from (${lineage(tenant)}) l`
   );
   const items = await db.execute<{
     agent: string;
@@ -44,11 +48,11 @@ export async function openBranch(db: Db, actor: Actor, input: z.infer<typeof com
  where tenant=${tenant} and buyer=${buyer} and role='agent' and not suspended and password_hash<>'guest'
  for update`);
       if (!account) return 'FORBIDDEN' as const;
-      const [state] = await tx.execute<{ paused: boolean; depth: number; owned: boolean }>(sql`
- select paused,${depth(tenant)} as depth,
+      const [state] = await tx.execute<{ paused: boolean; permitted: boolean; owned: boolean }>(sql`
+ select paused,permitted,
  (select count(*) from branches where parent=${tenant} and agent=${buyer}) >= coalesce((select shop_limit from branch_controls where tenant=${tenant} and buyer=${buyer}),1) as owned
- from tenants where tenant=${tenant} for share`);
-      if (state.depth >= 32) return 'FORBIDDEN' as const;
+ from tenants cross join (${lineage(tenant)}) l where tenant=${tenant} for share of tenants`);
+      if (!state.permitted) return 'FORBIDDEN' as const;
       if (state.paused) return 'PAUSED' as const;
       if (state.owned) return 'CONFLICT' as const;
       if (await verify(input.password, account.password_hash)) return 'INVALID' as const;

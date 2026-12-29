@@ -2,6 +2,8 @@ import { useI18n } from './index';
 
 const copy = {
   'zh-CN': {
+    levels: '额外开店层数',
+    levelHint: '0 表示禁止下级开店。每一级均需上级授权，不影响已有店铺。',
     quota: '开店额度',
     used: '已开店铺',
     choose: '选择店铺',
@@ -14,6 +16,8 @@ const copy = {
     quotaHint: '可设为 0 至 100。调低额度不会关闭已开店铺。',
   },
   'zh-TW': {
+    levels: '額外開店層數',
+    levelHint: '0 表示禁止下級開店。每一級均需上級授權，不影響已有店鋪。',
     quota: '開店額度',
     used: '已開店鋪',
     choose: '選擇店鋪',
@@ -26,6 +30,9 @@ const copy = {
     quotaHint: '可設為 0 至 100。調低額度不會關閉已開店鋪。',
   },
   en: {
+    levels: 'Extra store levels',
+    levelHint:
+      'Zero blocks new sub-stores. Each level requires approval from all ancestors. Existing stores are unaffected.',
     quota: 'Store limit',
     used: 'Stores opened',
     choose: 'Choose store',
@@ -38,6 +45,8 @@ const copy = {
     quotaHint: 'Enter 0 to 100. Lowering the limit keeps existing stores open.',
   },
   ja: {
+    levels: '追加出店階層',
+    levelHint: '0 は下位出店を禁止します。各階層で上位の許可が必要です。既存店に影響しません。',
     quota: '出店上限',
     used: '開設済み店舗',
     choose: '店舗を選択',
@@ -50,6 +59,8 @@ const copy = {
     quotaHint: '0～100 で指定します。上限を下げても既存の店舗は閉鎖されません。',
   },
   ko: {
+    levels: '추가 개설 단계',
+    levelHint: '0은 하위 매장 개설을 차단합니다. 단계마다 상위 승인이 필요하며 기존 매장은 유지됩니다.',
     quota: '매장 개설 한도',
     used: '개설한 매장',
     choose: '매장 선택',

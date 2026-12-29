@@ -222,6 +222,7 @@ export async function changePayment(db: Db, a: Actor, provider: string, enabled:
 const override = z.union([z.literal(0), z.literal(1), z.null()]).optional();
 export const controlInput = z.strictObject({
   buyer: z.uuid(),
+  extra_levels: z.int().min(0).max(31).optional(),
   shop_limit: z.int().min(0).max(100).optional(),
   status: z.enum(['active', 'disabled', 'suspended']).optional(),
   tier_id: z.int().min(1).max(3).optional(),
@@ -237,6 +238,7 @@ export function controlAgent(db: Db, a: Actor, input: z.infer<typeof controlInpu
       !admin &&
       (a.role !== 'agent' ||
         input.shop_limit !== undefined ||
+        input.extra_levels !== undefined ||
         input.allow_private_products_override !== undefined ||
         input.allow_own_payment_override !== undefined)
     )
@@ -278,9 +280,9 @@ export function controlAgent(db: Db, a: Actor, input: z.infer<typeof controlInpu
     }
     const privateFlag = input.allow_private_products_override;
     const paymentFlag = input.allow_own_payment_override;
-    await tx.execute(sql`insert into branch_controls(tenant,buyer,actor,shop_limit,level,allow_private,allow_payment,frozen_version)
- values(${tenant},${buyer},${a.buyer},${input.shop_limit ?? 1},${level ?? null},${privateFlag == null ? null : !!privateFlag},${paymentFlag == null ? null : !!paymentFlag},${change && status !== 'active' ? row.action_version + 1 : null})
- on conflict(tenant,buyer) do update set actor=excluded.actor,shop_limit=coalesce(${input.shop_limit ?? null}::int,branch_controls.shop_limit),level=coalesce(excluded.level,branch_controls.level),
+    await tx.execute(sql`insert into branch_controls(tenant,buyer,actor,extra_levels,shop_limit,level,allow_private,allow_payment,frozen_version)
+ values(${tenant},${buyer},${a.buyer},${input.extra_levels ?? 0},${input.shop_limit ?? 1},${level ?? null},${privateFlag == null ? null : !!privateFlag},${paymentFlag == null ? null : !!paymentFlag},${change && status !== 'active' ? row.action_version + 1 : null})
+ on conflict(tenant,buyer) do update set actor=excluded.actor,extra_levels=coalesce(${input.extra_levels ?? null}::int,branch_controls.extra_levels),shop_limit=coalesce(${input.shop_limit ?? null}::int,branch_controls.shop_limit),level=coalesce(excluded.level,branch_controls.level),
  allow_private=case when ${privateFlag !== undefined} then excluded.allow_private else branch_controls.allow_private end,
  allow_payment=case when ${paymentFlag !== undefined} then excluded.allow_payment else branch_controls.allow_payment end,
  frozen_version=case when ${change} then excluded.frozen_version else branch_controls.frozen_version end`);

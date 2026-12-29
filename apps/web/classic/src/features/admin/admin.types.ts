@@ -132,6 +132,7 @@ export interface AdminAgentRow {
   parent_slug?: string | null;
   downline_count?: number;
   shopLimit: number;
+  extraLevels: number;
   shopsUsed: number;
   shops: { slug: string; url: string | null; domains: string[] }[];
   brand_name: string;

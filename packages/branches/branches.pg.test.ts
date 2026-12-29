@@ -92,7 +92,7 @@ it('绑定域名只返回可信主站入口，开店尊重交易暂停', async (
   await db.execute(sql`update tenants set paused=true where tenant=${tenant}`);
   expect(await (await agent('branches', input)).json()).toEqual({ code: 'PAUSED' });
 });
-it('分店可以继续开店，达到三十二层后拒绝创建', async () => {
+it('三十二层达到开店上限，拒绝继续创建', async () => {
   const { tenant, admin, email, agent } = await setup();
   await admin('agents', { email });
   let child = tenant;
@@ -269,4 +269,34 @@ it('管理员提额后只允许一个并发开店成功，域名、登录与工�
   expect((await agent('branches', create())).status).toBe(409);
   expect((await agent('branches/escalate', { slug: second.slug, id })).status).toBe(200);
   expect(await (await agent('branches')).json()).toMatchObject({ shopLimit: 0, items: list.items });
+});
+
+it('默认一级，开店数不能代替额外层级授权，祖先撤权后仍可查看原分店', async () => {
+  const { tenant, admin, email, agent, token } = await setup();
+  await admin('agents', { email });
+  const actor = await session(db, token);
+  if (!actor) throw new Error('未登录');
+  const open = () => ({ slug: randomUUID(), password: randomUUID(), confirmed: true });
+  const first = open();
+  expect((await agent('branches', first)).status).toBe(200);
+  const [child] = await client`select branch,administrator from branches where parent=${tenant}`;
+  const owner = api(await issueSession(db, child.branch, child.administrator));
+  const next = randomUUID();
+  await client`insert into accounts(tenant,buyer,email,password_hash,role) values(${child.branch},${next},'next@example.org','-','agent')`;
+  const nested = api(await issueSession(db, child.branch, next));
+  expect((await owner('branches/controls', { buyer: next, shop_limit: 2 })).status).toBe(200);
+  expect(await (await nested('branches')).json()).toMatchObject({ depth: 1, shopLimit: 0 });
+  expect((await nested('branches', open())).status).toBe(403);
+  const permission = { buyer: actor.buyer, extra_levels: 1 };
+  expect((await agent('branches/controls', permission)).status).toBe(403);
+  expect((await admin('branches/controls', permission)).status).toBe(200);
+  expect(await (await nested('branches')).json()).toMatchObject({ depth: 1, shopLimit: 2 });
+  const second = open();
+  expect((await nested('branches', second)).status).toBe(200);
+  expect((await admin('branches/controls', { ...permission, extra_levels: 0 })).status).toBe(200);
+  expect((await nested('branches', open())).status).toBe(403);
+  expect(await (await nested('branches')).json()).toMatchObject({
+    shopLimit: 0,
+    items: [{ slug: second.slug }],
+  });
 });

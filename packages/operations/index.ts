@@ -41,7 +41,7 @@ export function distribution(db: Db, tenant: string) {
   and not exists(select from order_reversals r where r.tenant=c.tenant and r.order_id=c.purchase)
   group by c.beneficiary
  )
- select a.buyer,a.email,a.suspended,coalesce(c.shop_limit,1) as "shopLimit",(select count(*)::int from branches b where b.parent=a.tenant and b.agent=a.buyer) as "shopsUsed", c.allow_private as "allowPrivate", c.allow_payment as "allowPayment", greatest(1,c.level,(select max(level) from tier_upgrades where tenant=a.tenant and buyer=a.buyer)) as level,coalesce(a.display_name,split_part(a.email,'@',1)) as name,
+ select a.buyer,a.email,a.suspended,coalesce(c.extra_levels,0) as "extraLevels",coalesce(c.shop_limit,1) as "shopLimit",(select count(*)::int from branches b where b.parent=a.tenant and b.agent=a.buyer) as "shopsUsed", c.allow_private as "allowPrivate", c.allow_payment as "allowPayment", greatest(1,c.level,(select max(level) from tier_upgrades where tenant=a.tenant and buyer=a.buyer)) as level,coalesce(a.display_name,split_part(a.email,'@',1)) as name,
   coalesce(r.bps,0) as bps,coalesce(m.revenue,0)::text as revenue,coalesce(m.commission,0)::text as commission,
   (select coalesce(sum(cents),0)::text from ledger_entries where tenant=a.tenant::text and credit='wallet:'||a.buyer and split_part(event,':',1) in ('topup','voucher','alipay','epay','usdt')) as recharged
  from accounts a left join branch_controls c on (c.tenant,c.buyer)=(a.tenant,a.buyer) left join money m on a.buyer=m.beneficiary
