@@ -20,7 +20,9 @@ commission_plan partial_refunds order_reversals commission_offsets operator_refu
 referrals referral_rates credit_rates credit_plans tier_configs tier_upgrades
 withdrawals payout_requests member_actions vouchers
 support_events support_credits support_tickets support_messages customer_notes upstream_rescues
-finance_alerts period_checks statement_checks ledger_entries ledger_balances portable_ledger`.split(/\s+/);
+finance_alerts period_checks statement_checks processing_fees ledger_entries ledger_balances portable_ledger`.split(
+  /\s+/
+);
 
 export function ensure(ok, message) {
   if (!ok) throw new Error(message);
@@ -48,6 +50,7 @@ export async function checkShop(tx, tenant) {
   ensure(shop?.paused, '店铺不存在或未暂停交易');
   const [unsettled] = await tx.execute(sql`
     select 1 from purchases where tenant=${tenant} and state='reserved'
+    union all select 1 from listing_schedules where tenant=${tenant} and state='pending'
     union all select 1 from checkouts where tenant=${tenant} and state='pending'
     union all select 1 from checkout_payments where tenant=${tenant} and state='pending'
     union all select 1 from checkout_refunds where tenant=${tenant} and destination is null

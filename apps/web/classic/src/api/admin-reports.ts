@@ -12,6 +12,7 @@ const ledger = z.object({
   cost: money,
   commission: money,
   tierIncome: money,
+  feeIncome: money,
   profit: money,
   topups: money,
   returns: money,
@@ -65,7 +66,9 @@ export async function financeReconciliation(
     pending_orders: snapshot.pending,
     refunded_orders: count('refunded'),
     gross_gmv: yuan(total.sales),
-    total_recognized_revenue: amount(BigInt(total.sales) + BigInt(total.tierIncome)),
+    total_recognized_revenue: amount(
+      BigInt(total.sales) + BigInt(total.feeIncome) + BigInt(total.tierIncome)
+    ),
     refunded_amount: yuan(total.refunds),
     coupon_discount_total: yuan(snapshot.discounts),
     promo_discount_total: amount(sum('promo')),
@@ -101,7 +104,7 @@ export async function financeReconciliation(
         gmv: yuan(d.sales),
         upgrade_total: yuan(d.tierIncome),
         upgrade_platform_net: amount(BigInt(d.tierIncome) - BigInt(a?.reward ?? '0')),
-        total_revenue: amount(BigInt(d.sales) + BigInt(d.tierIncome)),
+        total_revenue: amount(BigInt(d.sales) + BigInt(d.feeIncome) + BigInt(d.tierIncome)),
         upstream_cost: yuan(d.cost),
         commission: yuan(d.commission),
         refunded: yuan(d.refunds),

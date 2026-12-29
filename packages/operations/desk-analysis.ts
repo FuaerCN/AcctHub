@@ -28,34 +28,7 @@ export async function deskAnalysis(
    and not exists(select 1 from checkouts c where c.tenant=p.tenant and c.order_id=p.id)
  ), paid as (
   select p.id,p.sku,p.state,p.kind from starts s join purchases p on p.id=s.id and p.sku=s.sku where p.tenant=${tenant}
- ), refs as (
-  select id,n||':'||id as event from paid cross join (values
-   ('sale'),('cost'),('refund'),('promo_refund'),('reversal'),('promo_reverse'),('promo_reward'),('promo_revoke'),('service_credit')
-  ) e(n)
-  union all
-  select p.id,n||':'||p.id||':'||c.beneficiary from paid p join commission_plan c
-   on c.tenant=${tenant} and c.purchase=p.id cross join (values ('commission'),('clawback')) e(n)
-  union all
-  select r.order_id,n||':'||r.id from partial_refunds r join paid p on p.id=r.order_id
-   cross join (values ('partial_wallet'),('partial_channel')) e(n) where r.tenant=${tenant}
-  union all
-  select i.order_id,i.event from incentive_returns i join paid p on p.id=i.order_id where i.tenant=${tenant}
-  union all
-  select c.id,c.rebate from order_charges c join paid p using(id) where c.tenant=${tenant} and c.rebate is not null
-  union all
-  select p.id,'warranty:'||p.id||':'||e.revision from paid p join support_events e
-   on e.tenant=${tenant} and e.order_id=p.id and e.action='replace'
- ), book as (
-  select id,
-   sum(case when credit='sales' then cents when debit='sales' then -cents else 0 end) as sales,
-   sum(case when debit='cost_of_sales' then cents when credit='cost_of_sales' then -cents else 0 end) as cost,
-   sum(case when debit in ('unearned','sales') and (split_part(credit,':',1) in ('wallet','promo') or split_part(event,':',1)='partial_channel') then cents else 0 end) as refunds,
-   sum(case when debit='commission' then cents when credit='commission' then -cents else 0 end) as commission,
-   sum(case when debit='promo_expense' then cents when credit='promo_expense' then -cents else 0 end) as incentives,
-   sum(case when debit='service_cost' then cents else 0 end) as compensation,
-   sum(case when debit='warranty_cost' then cents else 0 end) as replacements
-  from refs join ledger_entries using(event) where tenant=${tenant} group by id
- ), facts as (
+ ), ${orderBook(tenant)}, facts as (
   select s.sku,s.direct,p.id,p.state,r.order_id as revoked,b.sales,coalesce(b.cost,0)+coalesce(ch.net_fee,0) as cost,b.refunds,b.commission,b.incentives,b.compensation,b.replacements,
   ${batch ? sql`card.batch_id` : sql`null::uuid`} as batch
   from starts s left join paid p on p.id=s.id
@@ -89,4 +62,38 @@ export async function deskAnalysis(
  from shown s left join offers o on o.tenant=${tenant} and o.sku=s.sku
  order by s.sku is null desc,s.sales desc,s.sku,s.batch nulls last`);
   return { total: rows[0], items: rows.slice(1, 21), more: rows.length > 21 };
+}
+
+// 调用方提供 paid 订单集合，客户和商品分析共用凭证范围与借贷方向。
+export function orderBook(tenant: string) {
+  return sql`refs as (
+  select id,n||':'||id as event from paid cross join (values
+   ('sale'),('cost'),('refund'),('promo_refund'),('reversal'),('promo_reverse'),('promo_reward'),('promo_revoke'),('service_credit')
+  ) e(n)
+  union all
+  select p.id,n||':'||p.id||':'||c.beneficiary from paid p join commission_plan c
+   on c.tenant=${tenant} and c.purchase=p.id cross join (values ('commission'),('clawback')) e(n)
+  union all
+  select r.order_id,n||':'||r.id from partial_refunds r join paid p on p.id=r.order_id
+   cross join (values ('partial_wallet'),('partial_channel')) e(n) where r.tenant=${tenant}
+  union all
+  select p.id,'processing:'||f.channel||':'||f.reference from paid p join checkouts c on c.tenant=${tenant} and c.order_id=p.id join checkout_payments x on x.tenant=c.tenant and x.buyer=c.buyer and x.checkout_id=c.request_id and x.state='applied' join processing_fees f on f.tenant=x.tenant and f.channel=x.provider and f.topup=x.receipt_id
+  union all
+  select i.order_id,i.event from incentive_returns i join paid p on p.id=i.order_id where i.tenant=${tenant}
+  union all
+  select c.id,c.rebate from order_charges c join paid p using(id) where c.tenant=${tenant} and c.rebate is not null
+  union all
+  select p.id,'warranty:'||p.id||':'||e.revision from paid p join support_events e
+   on e.tenant=${tenant} and e.order_id=p.id and e.action='replace'
+ ), book as (
+  select id,
+   sum(case when credit='sales' then cents when debit='sales' then -cents else 0 end) as sales,
+   sum(case when debit in ('cost_of_sales','processing_expense') then cents when credit='cost_of_sales' then -cents else 0 end) as cost,
+   sum(case when debit in ('unearned','sales') and (split_part(credit,':',1) in ('wallet','promo') or split_part(event,':',1)='partial_channel') then cents else 0 end) as refunds,
+   sum(case when debit='commission' then cents when credit='commission' then -cents else 0 end) as commission,
+   sum(case when debit='promo_expense' then cents when credit='promo_expense' then -cents else 0 end) as incentives,
+   sum(case when debit='service_cost' then cents else 0 end) as compensation,
+   sum(case when debit='warranty_cost' then cents else 0 end) as replacements
+  from refs join ledger_entries using(event) where tenant=${tenant} group by id
+ )`;
 }

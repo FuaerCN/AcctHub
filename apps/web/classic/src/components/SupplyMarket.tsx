@@ -656,11 +656,11 @@ function Offers({ data, incoming, submit }: Props & { incoming: boolean }) {
             )}
             {state === 'active' &&
               r.preview &&
-              (['title', 'category', 'description'] as const).map((field) => {
+              (['title', 'category', 'description', 'priority'] as const).map((field) => {
                 const preview = r.preview;
                 if (!preview || preview.local[field] === preview.source[field]) return null;
-                const before = preview.local[field] || '—',
-                  after = preview.source[field] || '—';
+                const before = String(preview.local[field]) || '—',
+                  after = String(preview.source[field]) || '—';
                 return (
                   <details key={field} className="min-w-0 rounded-xl border border-[var(--border-color)] p-3">
                     <summary className="cursor-pointer font-semibold">

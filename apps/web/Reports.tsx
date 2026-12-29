@@ -100,6 +100,7 @@ const text = {
 const fields = [
   'sales',
   'tierIncome',
+  'feeIncome',
   'cost',
   'commission',
   'profit',
@@ -114,6 +115,7 @@ const row = z.object({
   day: z.iso.date().nullable(),
   sales: money,
   tierIncome: money,
+  feeIncome: money,
   cost: money,
   commission: money,
   profit: money,
@@ -190,6 +192,7 @@ export function Reports({ session, lang, t }: Props & { lang: string }) {
     day,
     sales,
     t.tierIncome,
+    t.feeIncome,
     t.expenses,
     t.commission,
     t.profit,

@@ -9,6 +9,23 @@ export const period = z
   .object({ from: day, to: day })
   .refine(({ from, to }) => from < to && Date.parse(to) - Date.parse(from) <= 366 * 86400000);
 
+const earnings = sql`sum(CASE WHEN credit='fee_income' THEN cents WHEN debit='fee_income' THEN -cents ELSE 0 END) AS fee_income,
+        sum(CASE WHEN credit='tier_income' THEN cents WHEN debit='tier_income' THEN -cents ELSE 0 END) AS tier_income,
+        sum(CASE WHEN credit='sales' THEN cents WHEN debit='sales' THEN -cents ELSE 0 END) AS sales,
+        sum(CASE WHEN debit IN ('cost_of_sales','warranty_cost','service_cost','voucher_expense','promo_expense','service_expense','processing_expense') THEN cents WHEN credit IN ('cost_of_sales','warranty_cost','service_cost','voucher_expense','promo_expense','service_expense','processing_expense') THEN -cents ELSE 0 END) AS cost,
+        sum(CASE WHEN debit='commission' THEN cents WHEN credit='commission' THEN -cents ELSE 0 END) AS commission`;
+const totals = sql`coalesce(sum(sales),0)::text AS sales,
+      coalesce(sum(cost),0)::text AS cost,
+      coalesce(sum(commission),0)::text AS commission,
+      coalesce(sum(tier_income),0)::text AS "tierIncome",
+      coalesce(sum(fee_income),0)::text AS "feeIncome",
+      coalesce(sum(sales+fee_income+tier_income-cost-commission),0)::text AS profit`;
+export async function overview(tx: PostgresJsDatabase, tenant: string) {
+  const [report] =
+    await tx.execute(sql`with flow as (select ${earnings} from ledger_entries where tenant=${tenant}
+ union all select 0,0,0,coalesce(sum(expense),0),0 from owner_fee_expenses where tenant=${tenant}) select ${totals} from flow`);
+  return report;
+}
 export async function dailyReport(
   tx: PostgresJsDatabase,
   tenant: string,
@@ -19,11 +36,7 @@ export async function dailyReport(
       SELECT ${from}::date+i AS day FROM generate_series(0,${to}::date-${from}::date-1) i
     ), flow AS (
       SELECT (posted_at AT TIME ZONE 'UTC')::date AS day,
-        sum(CASE WHEN credit='fee_income' THEN cents WHEN debit='fee_income' THEN -cents ELSE 0 END) AS fee_income,
-        sum(CASE WHEN credit='tier_income' THEN cents WHEN debit='tier_income' THEN -cents ELSE 0 END) AS tier_income,
-        sum(CASE WHEN credit='sales' THEN cents WHEN debit='sales' THEN -cents ELSE 0 END) AS sales,
-        sum(CASE WHEN debit IN ('cost_of_sales','warranty_cost','service_cost','voucher_expense','promo_expense','service_expense') THEN cents WHEN credit IN ('cost_of_sales','warranty_cost','service_cost','voucher_expense','promo_expense','service_expense') THEN -cents ELSE 0 END) AS cost,
-        sum(CASE WHEN debit='commission' THEN cents WHEN credit='commission' THEN -cents ELSE 0 END) AS commission,
+        ${earnings},
         sum(CASE WHEN debit IN ('stripe_clearance','alipay_clearance','epay_clearance','usdt_clearance') THEN cents ELSE 0 END) AS topups,
         sum(CASE WHEN (debit,credit) IN (('stripe_refund_pending','stripe_clearance'),
           ('alipay_refund_pending','alipay_clearance'),('epay_refund_pending','epay_clearance'),('usdt_refund_pending','usdt_clearance')) THEN cents ELSE 0 END) AS returned,
@@ -34,14 +47,10 @@ export async function dailyReport(
         AND posted_at >= (${from}::date::timestamp AT TIME ZONE 'UTC')
         AND posted_at < (${to}::date::timestamp AT TIME ZONE 'UTC')
       GROUP BY 1
+      UNION ALL SELECT (posted_at AT TIME ZONE 'UTC')::date,0,0,0,sum(expense),0,0,0,0,0,0 FROM owner_fee_expenses WHERE tenant=${tenant} AND posted_at >= (${from}::date::timestamp AT TIME ZONE 'UTC') AND posted_at < (${to}::date::timestamp AT TIME ZONE 'UTC') GROUP BY 1
     )
     SELECT to_char(day,'YYYY-MM-DD') AS day,
-      coalesce(sum(sales),0)::text AS sales,
-      coalesce(sum(cost),0)::text AS cost,
-      coalesce(sum(commission),0)::text AS commission,
-      coalesce(sum(tier_income),0)::text AS "tierIncome",
-      coalesce(sum(fee_income),0)::text AS "feeIncome",
-      coalesce(sum(sales+fee_income+tier_income-cost-commission),0)::text AS profit,
+      ${totals},
       coalesce(sum(topups),0)::text AS topups,
       coalesce(sum(returned),0)::text AS "returns",
       coalesce(sum(payouts),0)::text AS payouts,

@@ -21,13 +21,18 @@ import { session } from './orders.api';
 async function quote(id: number | undefined, code: string, signal?: AbortSignal) {
   const token = getAuthToken();
   const payload = { sku: skuFor(id), coupon: code };
-  const { price, pricing } = await api(
-    z.object({ price: z.string(), pricing: z.object({ discount: z.string() }) }),
+  const { price, pricing, collector } = await api(
+    z.object({
+      price: z.string(),
+      collector: z.object({ id: z.uuid(), name: z.string(), standby: z.boolean() }).nullable(),
+      pricing: z.object({ discount: z.string() }),
+    }),
     token || '',
     token ? '/quote' : '/guest/quote',
     { method: 'POST', body: JSON.stringify(token ? payload : { ...payload, slug: await shop() }), signal }
   );
   return {
+    collector,
     total: yuan(price),
     discount: yuan(pricing.discount),
     subtotal: yuan(String(BigInt(price) + BigInt(pricing.discount))),
@@ -147,6 +152,7 @@ export const storefrontApi = {
     return {
       ok: true,
       coupon: { name: code, code },
+      collector: result.collector,
       discount_amount: result.discount,
       final_amount: result.total,
     };

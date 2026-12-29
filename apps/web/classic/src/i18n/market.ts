@@ -30,6 +30,7 @@ const labels = {
     sync: '同步供货资料',
     category: '分类',
     description: '商品详情',
+    priority: '排序',
     syncHint: '仅覆盖所选字段，可能触发重新审核。售价、库存和交付权益保持不变。',
     fundHint: '付款前预留采购款。余额不足时，仅已开通备用代收的商品可由买家确认切换。',
     incoming: '选品上架',
@@ -108,6 +109,7 @@ const labels = {
     sync: '同步供貨資料',
     category: '分類',
     description: '商品詳情',
+    priority: '排序',
     syncHint: '僅覆蓋所選欄位，可能觸發重新審核。售價、庫存和交付權益保持不變。',
     fundHint: '付款前預留採購款。餘額不足時，僅已開通備用代收的商品可由買家確認切換。',
     incoming: '選品上架',
@@ -187,6 +189,7 @@ const labels = {
     sync: 'Sync supplier details',
     category: 'Category',
     description: 'Description',
+    priority: 'Display order',
     syncHint:
       'Only the selected field changes. A new review may be required. Price, stock and entitlements stay unchanged.',
     fundHint:
@@ -270,6 +273,7 @@ const labels = {
     sync: '仕入先の情報を同期',
     category: 'カテゴリ',
     description: '商品説明',
+    priority: '表示順',
     syncHint:
       '選択した項目のみ上書きします。再審査が必要な場合があります。価格・在庫・利用権は変わりません。',
     fundHint:
@@ -350,6 +354,7 @@ const labels = {
     sync: '공급 정보 동기화',
     category: '분류',
     description: '상품 설명',
+    priority: '표시 순서',
     syncHint: '선택한 항목만 변경되며 재심사가 필요할 수 있습니다. 가격, 재고 및 이용 권한은 유지됩니다.',
     fundHint:
       '결제 전에 매입금을 확보합니다. 잔액이 부족하면 허용된 상품에 한해 구매자 동의 후 대리 수납으로 전환합니다.',

@@ -87,12 +87,12 @@ export function installPromotions(app: Hono<{ Variables: { actor: Actor } }>, db
   app.post('/api/quote', async (c) => {
     const input = z.strictObject({ sku: uuid, coupon }).safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ code: 'INVALID' }, 400);
-    const { price, retail, discount, kind, premium } = await previewSale(
+    const { price, retail, discount, kind, premium, collector } = await previewSale(
       db,
       c.get('actor'),
       input.data.sku,
       input.data.coupon
     );
-    return c.json({ price, pricing: { retail, discount, kind, premium } });
+    return c.json({ price, collector, pricing: { retail, discount, kind, premium } });
   });
 }

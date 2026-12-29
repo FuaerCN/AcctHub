@@ -86,7 +86,7 @@ export function useProductCheckout({
   const [queryPassword, setQueryPassword] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<string>('');
   const [promoSelected, setUsePromoBalance] = useState(false);
-  const usePromoBalance = !product.collector && promoSelected;
+
   const [customInputs, setCustomInputs] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
@@ -133,6 +133,8 @@ export function useProductCheckout({
     onSubmitError: setSubmitError,
   });
 
+  const collector = appliedCoupon ? appliedCoupon.collector : product.collector;
+  const usePromoBalance = !collector && promoSelected;
   const appliedCouponCode = appliedCoupon?.code ?? '';
   const customInputsJson = useMemo(
     () => JSON.stringify(Object.entries(customInputs).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
@@ -315,7 +317,7 @@ export function useProductCheckout({
   }, [activeSpecStock, checkoutKey, maxBuyQty, minBuyQty, quantity]);
 
   const pricing = useCheckoutPricingPreview({
-    product,
+    product: { ...product, collector },
     bootstrap,
     user,
     activeSpec,
@@ -489,13 +491,13 @@ export function useProductCheckout({
         void navigate(`/cart?shop=${bootstrap?.tenant.slug}`);
         return 'settled';
       }
-      if (!existingProof && product.collector?.standby) {
+      if (!existingProof && collector?.standby) {
         const t = collectionText[locale];
         if (
           !(await openConfirm({
             title: t.platform,
             description: t.switchPay,
-            detail: product.collector.name,
+            detail: collector.name,
             confirmLabel: t.platform,
             tone: 'accent',
           })) ||
@@ -526,8 +528,8 @@ export function useProductCheckout({
           command: {
             requestId: proof.idempotency_key.replace(/^ord_/, ''),
             sku: product.slug,
-            collector: product.collector?.id,
-            acceptStandby: product.collector?.standby ? (true as const) : undefined,
+            collector: collector?.id,
+            acceptStandby: collector?.standby ? (true as const) : undefined,
             expectedCents: String(Math.round(pricing.totalAmount * 100)),
             instant: product.delivery_type === 'auto',
             coupon: appliedCoupon?.code,
@@ -549,8 +551,8 @@ export function useProductCheckout({
         product_id: product.id,
         instant: product.delivery_type === 'auto',
         sku: product.slug,
-        collector: product.collector?.id,
-        acceptStandby: product.collector?.standby ? (true as const) : undefined,
+        collector: collector?.id,
+        acceptStandby: collector?.standby ? (true as const) : undefined,
         expectedCents: String(Math.round(pricing.totalAmount * 100)),
         saleId: groupId,
         spec_id: activeSpec?.id,

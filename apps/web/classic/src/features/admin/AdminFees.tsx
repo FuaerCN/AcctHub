@@ -75,6 +75,9 @@ export function AdminFees({ showToast }: { showToast: (s: string) => void }) {
           fixed: String(fixed),
           bps: Number(bps),
           cap: cap === null ? null : String(cap),
+          productLimit: form.get('productLimit') ? Number(form.get('productLimit')) : null,
+          staffLimit: form.get('staffLimit') ? Number(form.get('staffLimit')) : null,
+          allowUpstream: !plan || form.has('allowUpstream'),
           enabled: form.has('enabled'),
           revision: rule?.revision ?? 0,
         });
@@ -210,6 +213,40 @@ export function AdminFees({ showToast }: { showToast: (s: string) => void }) {
               </label>
             ) : (
               <>
+                {scope === 'plan' && (
+                  <>
+                    <label>
+                      {t.productLimit}
+                      <input
+                        className={input}
+                        name="productLimit"
+                        type="number"
+                        min={0}
+                        max={1000000}
+                        defaultValue={rule?.productLimit ?? ''}
+                      />
+                    </label>
+                    <label>
+                      {t.staffLimit}
+                      <input
+                        className={input}
+                        name="staffLimit"
+                        type="number"
+                        min={0}
+                        max={1000000}
+                        defaultValue={rule?.staffLimit ?? ''}
+                      />
+                    </label>
+                    <label>
+                      <input
+                        name="allowUpstream"
+                        type="checkbox"
+                        defaultChecked={rule?.allowUpstream ?? true}
+                      />{' '}
+                      {t.allowUpstream}
+                    </label>
+                  </>
+                )}
                 <label>
                   {t.fixed}
                   <input

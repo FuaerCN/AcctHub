@@ -69,9 +69,13 @@ export async function resolveSale(
 export async function previewSale(db: Db, actor: Actor, sku: string, coupon?: string) {
   const [item] =
     await db.execute<Item>(sql`select price::text as retail,retail_price(tenant,${actor.buyer},price,cost,member_bps)::text AS price,cost::text FROM offers
- WHERE tenant=${actor.tenant} AND sku=${sku} AND published AND NOT restricted AND available>0`);
+ WHERE tenant=${actor.tenant} AND sku=${sku} AND published AND NOT restricted AND saleable_stock(tenant,sku)>0`);
   if (!item) throw new Conflict('SOLD_OUT');
-  return resolveSale(db, actor, item, { coupon }, 'preview');
+  const sale = await resolveSale(db, actor, item, { coupon }, 'preview');
+  const [target] = await db.execute(
+    sql`select collection_target(${actor.tenant},${sku},${sale.price}::bigint) as collector`
+  );
+  return { ...sale, collector: target.collector };
 }
 
 const pricingFields = sql`case when list_price is not null then jsonb_build_object('kind',price_kind,'retail',list_price::text,'discount',discount::text,'premium',premium::text) end as pricing`;

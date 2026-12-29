@@ -152,7 +152,7 @@ export async function openCheckout(db: Db, actor: Actor, input: BuyCommand, addr
       instant: boolean;
       warranty_days: number;
     }>(sql`select title,kind,instant,warranty_days,cost::text,price::text as retail,retail_price(tenant,${buyer},price,cost,member_bps)::text as price
-      from offers where tenant=${tenant} and sku=${input.sku} and published and not restricted and available>0 for update`);
+      from offers where tenant=${tenant} and sku=${input.sku} and published and not restricted and saleable_stock(tenant,sku)>0 for update`);
     if (!item) throw new Conflict('SOLD_OUT');
     if (item.instant !== (input.instant ?? false)) throw new Conflict('STALE');
     if (item.kind === 'card' && !(await reservable(tx, tenant, input.sku))) throw new Conflict('SOLD_OUT');
@@ -202,7 +202,7 @@ export function preflight(db: Db, actor: Actor, sku: string, coupon?: string) {
         days: number;
         review: string;
       }>(sql`
-   select o.available,o.kind,t.paused,o.instant,o.warranty_days as warranty,
+   select saleable_stock(o.tenant,o.sku) as available,o.kind,t.paused,o.instant,o.warranty_days as warranty,
    retail_price(o.tenant,${buyer},o.price,o.cost,o.member_bps)::text as price,
    coalesce((select cents from ledger_balances where tenant=o.tenant::text and account=${`wallet:${buyer}`}),0)::text as balance,
    coalesce((select jsonb_array_length(fields)>0 from purchase_forms where tenant=o.tenant and sku=o.sku order by revision desc limit 1),false) as "hasForm",
@@ -223,6 +223,7 @@ export function preflight(db: Db, actor: Actor, sku: string, coupon?: string) {
       const total = coupon ? (await previewSale(tx, actor, sku, coupon)).price : row.price;
       return {
         ...row,
+        price: total,
         review: BigInt(row.review) > 0n && BigInt(total) >= BigInt(row.review),
         reservable: row.kind !== 'card' || (await reservable(tx, tenant, sku)),
       };

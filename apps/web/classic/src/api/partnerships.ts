@@ -24,9 +24,10 @@ const copy = z.object({
   title: z.string(),
   category: z.string(),
   description: z.string(),
+  priority: z.number(),
   revision: z.int(),
 });
-export type SyncField = 'title' | 'category' | 'description';
+export type SyncField = 'title' | 'category' | 'description' | 'priority';
 const view = z.object({
   shop: z.string(),
   dues: z.array(z.object({ ...pair, blocked: z.boolean() })),

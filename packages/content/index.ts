@@ -67,7 +67,7 @@ export async function subscribe(db: Db, a: Actor, input: z.infer<typeof preferen
   }
   const rows = await db.execute(sql`INSERT INTO restock_alerts(tenant,buyer,sku,lang)
  SELECT tenant,${a.buyer},sku,${input.lang} FROM offers WHERE tenant=${a.tenant}
- AND sku=${input.sku} AND published AND NOT restricted AND available=0 FOR SHARE
+ AND sku=${input.sku} AND published AND NOT restricted AND saleable_stock(tenant,sku)=0 FOR SHARE
  ON CONFLICT (tenant,buyer,sku) DO UPDATE SET lang=excluded.lang RETURNING sku`);
   return rows.length === 1;
 }
@@ -77,7 +77,7 @@ export async function dispatchRestock(db: Db) {
     const pending = await tx.execute<Actor & { sku: string; lang: string; title: string }>(sql`
  SELECT r.tenant,r.buyer,r.sku,r.lang,o.title FROM restock_alerts r
  JOIN offers o USING(tenant,sku) JOIN accounts a USING(tenant,buyer) JOIN tenants t USING(tenant)
- WHERE NOT a.suspended AND NOT t.paused AND o.available>0 AND o.published AND NOT o.restricted
+ WHERE NOT a.suspended AND NOT t.paused AND saleable_stock(o.tenant,o.sku)>0 AND o.published AND NOT o.restricted
  ORDER BY r.created_at,r.tenant,r.buyer,r.sku LIMIT 8
  FOR UPDATE OF r SKIP LOCKED FOR SHARE OF o SKIP LOCKED`);
     // 站内记录与可选邮件在同一事务消费登记，外部投递重试沿用队列的幂等键。

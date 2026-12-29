@@ -10,8 +10,8 @@ import { api, issue } from './shop';
 const Analysis = lazy(() => import('./DeskAnalysis'));
 type Common = Props & {
   lang: string;
-  onSupport: (id: string) => void;
-  onFinance: () => void;
+  onSupport?: (id: string) => void;
+  onFinance?: () => void;
   duty?: 'operations' | 'finance' | 'audit';
   openPage?: (
     page: 'sites' | 'catalog' | 'operations' | 'trading' | 'supply' | 'upstream' | 'fulfillment' | 'hooks'
@@ -111,6 +111,9 @@ const funds = z.object({
     cost: cents,
     discount: cents,
     promo: cents,
+    fee: cents,
+    estimate: cents,
+    processing: cents.nullable(),
     external: cents,
     wallet: cents,
     provider: z.string().nullable(),
@@ -392,17 +395,17 @@ function Case({ item, selectOrder, ...props }: Panel & { item: z.infer<typeof in
             {w.lookup}
           </button>
         )}
-        {finance && !props.duty && (
+        {finance && props.onFinance && !props.duty && (
           <button type="button" className="plain" onClick={props.onFinance}>
             {w.financeLink}
           </button>
         )}
-        {item.kind === 'support' && item.purchase && !props.duty && (
+        {item.kind === 'support' && item.purchase && props.onSupport && !props.duty && (
           <button
             type="button"
             className="plain"
             onClick={() => {
-              if (item.purchase) props.onSupport(item.purchase);
+              if (item.purchase) props.onSupport?.(item.purchase);
             }}
           >
             {w.supportLink}
@@ -637,6 +640,10 @@ function OrderFunds({ id, lang, t, session }: Common & { id: string }) {
       </p>
       <p>
         {w.wallet} {money(o.wallet)} · {t.promo} {money(o.promo)} · {w.external} {money(o.external)}
+      </p>
+      <p>
+        {t.netFee} {money(o.fee)} · {t.estimatedFee} {money(o.estimate)} · {t.actualFee}{' '}
+        {o.processing === null ? '—' : money(o.processing)}
       </p>
       {o.receipt && (
         <p>

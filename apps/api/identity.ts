@@ -196,7 +196,8 @@ export function installIdentity(app: Hono<{ Variables: { actor: Actor } }>, root
     const actor = c.get('actor');
     const cmd = staffChange.safeParse(await c.req.json().catch(() => null));
     if (!cmd.success) return c.json({ code: 'INVALID' }, 400);
-    if (cmd.data.action !== 'accept' && actor.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    if (cmd.data.action !== 'accept' && cmd.data.action !== 'select' && actor.role !== 'admin')
+      return c.json({ code: 'FORBIDDEN' }, 403);
     return (await assign(db, actor, cmd.data)) ? c.json({ ok: true }) : c.json({ code: 'CONFLICT' }, 409);
   });
   app.post('/api/auth/logout', async (c) => {

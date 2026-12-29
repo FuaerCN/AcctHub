@@ -265,6 +265,11 @@ export function AsyncCashierModal({
   const awaitingCredit = isWalletRechargeAwaitingCredit(liveIntent);
   const awaitingDelivery = isOrderAwaitingDelivery(liveIntent, matchedQueryData?.order);
   const deliveryFailed = isCashierDeliveryFailed(liveIntent, matchedQueryData?.order);
+  const paymentLink =
+    liveIntent.pay_url ||
+    (liveIntent.provider === 'alipay' && /^https:\/\/qr\.alipay\.com\//i.test(liveIntent.qr_content ?? '')
+      ? liveIntent.qr_content
+      : '');
   const isUsdt = liveIntent.provider.startsWith('usdt_');
   const usdtNetworkLabel =
     liveIntent.provider === 'usdt_bep20'
@@ -545,9 +550,9 @@ export function AsyncCashierModal({
                 </button>
               </form>
             )}
-            {liveIntent.pay_url && isSafeNavigateUrl(liveIntent.pay_url) && (
+            {paymentLink && isSafeNavigateUrl(paymentLink) && (
               <a
-                href={liveIntent.pay_url}
+                href={paymentLink}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-full py-2.5 rounded-xl text-sm font-medium inline-flex items-center justify-center gap-2 no-underline"

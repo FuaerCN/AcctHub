@@ -18,6 +18,7 @@ import {
   syncListing,
   terminate,
 } from './partnerships.ts';
+import { previewSale } from './promotions.ts';
 import { snapshot } from './read.ts';
 import { preparePayment, receive } from './tenders.ts';
 
@@ -255,6 +256,10 @@ it('游客、会员及转供方看到相同的可售上限，配额不计入自�
       ]);
       expect((await partnershipList(db, b)).products).toMatchObject([{ sku: first.sku, available }]);
     };
+    await check(0);
+    await post(db, root.tenant, 'capital', 'cash', `wallet:${root.buyer}`, 6500n);
+    expect((await storefront(db, root.tenant)).offers).toMatchObject([{ sku: second.sku, available: 0 }]);
+    await post(db, root.tenant, 'capital-agent', 'cash', `wallet:${b.agent}`, 5000n);
     await check(1);
     await client.begin(async (tx) => {
       await tx`select set_config('accthub.tenant', 'system', true)`;
@@ -294,11 +299,15 @@ it('同步选品资料须双方版本一致，保留独立售价并重新执行�
     };
     expect((await partnershipList(db, a)).contracts[0].preview).toBeNull();
     const original = await preview();
-    await client`update offers set description='更新说明',version=version+1 where tenant=${a.tenant} and sku=${source}`;
+    await client`update offers set description='更新说明',priority=0,version=version+1 where tenant=${a.tenant} and sku=${source}`;
     await expect(syncListing(db, b, id, original)).rejects.toThrow('STALE');
     const current = await preview();
     await expect(syncListing(db, a, id, current)).rejects.toThrow('NOT_FOUND');
     await syncListing(db, b, id, current);
+    await syncListing(db, b, id, { ...(await preview()), field: 'priority' });
+    expect(await client`select priority from offers where tenant=${b.tenant} and sku=${sku}`).toMatchObject([
+      { priority: 0 },
+    ]);
     await expect(syncListing(db, b, id, current)).rejects.toThrow('STALE');
     expect(
       await client`select title,description,price::text,available,published,listing_state from offers where tenant=${b.tenant} and sku=${sku}`
@@ -358,6 +367,36 @@ it('两种独立供货商品争用最后 72 元，只有一笔能冻结且取消
     });
     expect(await client`select sku from offers where tenant=${tenant} and available=1`).toHaveLength(2);
     expect(await client`select id from supply_steps where tenant=${tenant} and state='held'`).toHaveLength(0);
+  } finally {
+    await close();
+  }
+});
+
+it('标价资金不足但券后刚好覆盖，按最终价保留本店收款', async () => {
+  const { db, client, scoped, close, root, a, b, customer, source, sign } = await setup();
+  try {
+    const { sku } = await sign(a, b, source, '5000', '6500');
+    const tenant = b.tenant,
+      buyer = customer.buyer,
+      actor = { tenant, buyer };
+    await client`insert into accounts(tenant,buyer,email,password_hash) values(${tenant},${buyer},'buyer@example.org','-')`;
+    await client`insert into collection_rules(tenant,branch,actor,merchant,revision,standby) values(${root.tenant},${tenant},${root.buyer},'reserve-delegated',1,true)`;
+    await client`insert into shop_fee_rules(tenant,actor,fixed,bps,revision,enabled) values(${root.tenant},${root.buyer},0,1000,1,true)`;
+    await client`insert into coupons(tenant,code,cents,issued_by,expires_at,quota,remaining) values(${tenant},'SAVE',500,${buyer},now()+interval '1 hour',1,1)`;
+    await post(db, root.tenant, 'capital', 'cash', `wallet:${b.agent}`, 5600n);
+    await withTenant(tenant, async () => {
+      expect((await previewSale(scoped, actor, sku)).collector).toMatchObject({
+        standby: true,
+        id: root.tenant,
+      });
+      const quote = await previewSale(scoped, actor, sku, 'SAVE');
+      expect(quote.collector).toBeNull();
+      const input = { requestId: randomUUID(), sku, instant: true, coupon: 'SAVE', expectedCents: '6000' };
+      await openCheckout(scoped, actor, input);
+      expect(await balance(db, root.tenant, `wallet:${b.agent}`)).toBe(0n);
+      await cancelCheckout(scoped, actor, input.requestId);
+      expect(await balance(db, root.tenant, `wallet:${b.agent}`)).toBe(5600n);
+    });
   } finally {
     await close();
   }

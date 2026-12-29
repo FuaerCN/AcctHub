@@ -7,6 +7,7 @@ import { Amount, amount, Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
 type Words = {
+  retry: string;
   auto: string;
   title: string;
   none: string;
@@ -23,6 +24,7 @@ type Words = {
 };
 const labels: Record<string, Words> = {
   'zh-CN': {
+    retry: '明确拒单后，允许切换一次同价同规格来源',
     auto: '按优先级选择有货的同价来源',
     title: '上游采购',
     none: '未配置上游。',
@@ -38,6 +40,7 @@ const labels: Record<string, Words> = {
     match: '仅可入库到成本相同的卡密商品。',
   },
   'zh-TW': {
+    retry: '明確拒單後，允許切換一次同價同規格來源',
     auto: '按優先順序選擇有貨的同價來源',
     title: '上游採購',
     none: '未設定上游。',
@@ -53,6 +56,7 @@ const labels: Record<string, Words> = {
     match: '僅可入庫到成本相同的卡密商品。',
   },
   en: {
+    retry: 'Try one equivalent supplier at the same price after confirmed rejection',
     auto: 'First available supplier at matching cost',
     title: 'Supplier purchases',
     none: 'No supplier configured.',
@@ -68,6 +72,7 @@ const labels: Record<string, Words> = {
     match: 'Select a local card product with the same unit cost.',
   },
   ja: {
+    retry: '拒否確定後に同額・同仕様の別の仕入先を一度試す',
     auto: '同額で在庫のある仕入先を優先順で選択',
     title: '仕入れ',
     none: '仕入先が未設定です。',
@@ -83,6 +88,7 @@ const labels: Record<string, Words> = {
     match: '原価が同じカード商品を選択してください。',
   },
   ko: {
+    retry: '거절 확정 시 동일 가격과 사양의 다른 공급처로 한 번 재시도',
     auto: '동일 가격 및 재고가 있는 공급처 우선순위 선택',
     title: '공급처 구매',
     none: '공급처가 없습니다.',
@@ -223,6 +229,7 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
   const inventory = useMutation({ mutationFn: () => api(availability, session, '/upstream/availability') });
   const w = labels[lang] ?? labels.en;
   const [daily, spent, heldLabel, available, limited, note] = limits[lang] ?? limits.en;
+  const [retry, setRetry] = useState<string | null>(null);
   const [provider, setProvider] = useState('');
   const client = useQueryClient();
   const list = useQuery({
@@ -250,7 +257,7 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
     queryFn: ({ signal }) => api(products, session, `/upstream/products/${source}`, { signal }),
   });
   const action = useMutation({
-    mutationFn: (cmd: Cmd | Pick<Cmd, 'requestId' | 'sku' | 'cents'> | string) =>
+    mutationFn: (cmd: Cmd | (Pick<Cmd, 'requestId' | 'sku' | 'cents'> & { fallback?: true }) | string) =>
       typeof cmd === 'string'
         ? api(result, session, `/upstream/${cmd}/recover`, { method: 'POST' })
         : api(result, session, 'source' in cmd ? '/upstream' : '/upstream/route', post(cmd)),
@@ -346,6 +353,17 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
               return (
                 <article key={sku}>
                   <strong>{w.auto}</strong>
+                  {choices.length > 1 && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={retry === sku}
+                        onChange={(e) => setRetry(e.target.checked ? sku : null)}
+                        disabled={action.isPending}
+                      />
+                      {w.retry}
+                    </label>
+                  )}
                   <p>{label}</p>
                   {info && (
                     <p>
@@ -362,8 +380,16 @@ export function Upstream({ session, t, lang }: Props & { lang: string }) {
                       BigInt(data.budget.remaining) < BigInt(item.cost)
                     }
                     onClick={async () => {
-                      if (await askDecision([w.ask, label].join('\n')))
-                        action.mutate({ sku, cents: item.cost, requestId: crypto.randomUUID() });
+                      const allow = retry === sku && choices.length > 1;
+                      if (await askDecision([w.ask, label, ...(allow ? [w.retry] : [])].join('\n'))) {
+                        setRetry(null);
+                        action.mutate({
+                          sku,
+                          cents: item.cost,
+                          requestId: crypto.randomUUID(),
+                          fallback: allow ? true : undefined,
+                        });
+                      }
                     }}
                   >
                     {BigInt(data.budget.remaining) < BigInt(item.cost) ? limited : w.buy}

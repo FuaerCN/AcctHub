@@ -68,6 +68,7 @@ it('优惠码限额原子占用、错误价格回滚、退款归还与历史查�
   expect((await admin('coupons', { code: coupon, cents: '100', limit: 1, days: 3 })).ok).toBe(true);
   expect(await (await admin('quote', { sku, coupon })).json()).toEqual({
     price: '700',
+    collector: null,
     pricing: { retail: '800', kind: 'retail', premium: '0', discount: '100' },
   });
   const buy = (expectedCents = '700') =>

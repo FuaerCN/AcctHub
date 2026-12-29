@@ -129,6 +129,7 @@ export function useCheckoutCoupon(params: {
       if (!res) throw new Error(sf.errCouponInvalid);
       if (couponReqSeqRef.current !== reqSeq || latestScopeRef.current !== reqScope) return;
       setAppliedCoupon({
+        collector: res.collector,
         code: res.coupon.code,
         name: res.coupon.name,
         discount_amount: res.discount_amount,

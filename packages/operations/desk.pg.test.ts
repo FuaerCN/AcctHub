@@ -292,3 +292,23 @@ it('失败回调关联原订单和金额，跨店与普通账号不能重试，�
   expect((await retry('retry', hook)).status).toBe(409);
   expect(await queue()).toMatchObject({ items: [] });
 });
+
+it('同店多岗位按会话切换，另一会话不叠加权限', async () => {
+  const { tenant, buyer, actor } = await setup();
+  const token = await issueSession(db, tenant, buyer),
+    other = await issueSession(db, tenant, buyer);
+  await client`insert into staff_assignments(tenant,buyer,issuer,duty,accepted_at) values(${tenant},${buyer},${actor},'audit',now()-interval '1 minute')`;
+  const [role] =
+    await client`insert into staff_assignments(tenant,buyer,issuer,duty,accepted_at) values(${tenant},${buyer},${actor},'operations',now()) returning id`;
+  const switchTo = (id: string) =>
+    app.request('/api/staff', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'select', id }),
+    });
+  expect((await switchTo(randomUUID())).status).toBe(409);
+  expect((await switchTo(role.id)).status).toBe(200);
+  const note = { tag: '跟进', note: '客户回访', revision: 0 };
+  expect((await asUser(other)(`customers/${buyer}`, note)).status).toBe(403);
+  expect((await asUser(token)(`customers/${buyer}`, note)).status).toBe(200);
+});

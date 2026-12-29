@@ -6,6 +6,7 @@ import { afterAll, expect, it, vi } from 'vitest';
 import { installPartialRefunds } from '../../apps/api/partial-refunds.ts';
 import { inspect } from '../finance/reconcile.ts';
 import { FinanceConflict, reverse } from '../finance/reversals.ts';
+import { localRows } from '../finance/statements.ts';
 import { balance, post } from '../ledger/index.ts';
 import { openCheckout } from '../store/checkout.ts';
 import { type Actor, buy, finish } from '../store/index.ts';
@@ -155,6 +156,9 @@ it('混合支付原单验款，超时与重启只查原申请，退款冻结与�
   });
   expect(await balance(db, f.tenant, `wallet:${f.buyer}`)).toBe(3000n);
   expect(await balance(db, f.tenant, 'commission')).toBe(0n);
+  const payments = await localRows(db, f.tenant, new Date().toISOString().slice(0, 10), 'alipay');
+  expect(payments.filter((p) => p.kind === 'refund').map((p) => p.cents)).toEqual(['3500', '3500']);
+  expect(new Set(payments.map((p) => p.topup)).size).toBe(1);
   expect(await balance(db, f.tenant, 'alipay_clearance')).toBe(0n);
   expect(await balance(db, f.parent, `wallet:${f.agent}`)).toBe(1000n);
   expect((await inspect(db, f.tenant)).count).toBe(0);

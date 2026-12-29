@@ -96,7 +96,9 @@ it('分店外采授权，响应丢失只查原单，明确未受理后仅一次�
     expect((await send(shop, '/route', cmd)).status).toBe(403);
     expect((await send(owner, '/permissions', { branch, enabled: true, revision: 0 })).status).toBe(200);
     expect((await send(shop, '/budget', { cents: '100', version: 0 })).status).toBe(200);
-    expect(await (await send(shop, '/route', cmd)).json()).toMatchObject({ state: 'unknown' });
+    expect(await (await send(shop, '/route', { ...cmd, fallback: true })).json()).toMatchObject({
+      state: 'unknown',
+    });
     const path = `/${cmd.requestId}/fallback`;
     expect((await send(shop, path, {})).status).toBe(409);
     const run = async () => {
@@ -116,10 +118,12 @@ it('分店外采授权，响应丢失只查原单，明确未受理后仅一次�
     expect(await (await send(shop, path, {})).json()).toMatchObject({ code: 'SOLD_OUT' });
     expect(requests).toHaveLength(1);
     price = '100';
-    const [one, two] = await Promise.all([
+    const [automatic, one, two] = await Promise.all([
+      send(shop, '/route', { ...cmd, fallback: true }),
       fallback(db, actor, cmd.requestId),
       fallback(db, actor, cmd.requestId),
     ]);
+    expect(await automatic.json()).toMatchObject({ state: 'unknown' });
     expect(one).toEqual(two);
     expect(requests).toHaveLength(2);
     expect(requests[0]).not.toBe(requests[1]);

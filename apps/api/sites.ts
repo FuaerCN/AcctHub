@@ -1,7 +1,8 @@
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import type { Hono } from 'hono';
 import { layout } from '../../packages/contracts/navigation.ts';
-import { batch, batchCommand } from '../../packages/sites/batch.ts';
+import { uuid } from '../../packages/contracts/store.ts';
+import { batch, batchCommand, cancelListing } from '../../packages/sites/batch.ts';
 import { changes, edit, mappedSlug, settings, slugSchema, storefront } from '../../packages/sites/index.ts';
 import { arrange } from '../../packages/sites/navigation.ts';
 import { changeTrading, pauseCommand, trading } from '../../packages/sites/pause.ts';
@@ -30,6 +31,15 @@ export function installSites(app: App, db: PostgresJsDatabase) {
     const data = layout.safeParse(await c.req.json().catch(() => null));
     if (!data.success) return c.json({ code: 'INVALID' }, 400);
     return (await arrange(db, actor, data.data.revision, data.data.sections))
+      ? c.json({ ok: true })
+      : c.json({ code: 'STALE' }, 409);
+  });
+  app.delete('/api/manage/site/batch/:id', async (c) => {
+    const a = c.get('actor');
+    if (a.role !== 'admin' || a.duty) return c.json({ code: 'FORBIDDEN' }, 403);
+    const id = uuid.safeParse(c.req.param('id'));
+    if (!id.success) return c.json({ code: 'INVALID' }, 400);
+    return (await cancelListing(db, a.tenant, id.data))
       ? c.json({ ok: true })
       : c.json({ code: 'STALE' }, 409);
   });

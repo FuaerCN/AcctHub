@@ -5,6 +5,7 @@ import postgres from 'postgres';
 import { afterAll, expect, it, vi } from 'vitest';
 import { createApp } from '../../apps/api/app.ts';
 import { issueSession } from '../identity/index.ts';
+import { batch, cancelListing, runListings } from './batch.ts';
 
 const url = process.env.ACCT_TEST_URL;
 if (!url) throw new Error('必须提供独立的测试数据库');
@@ -84,4 +85,46 @@ it('预检后库存异常时阻断整批，不泄露卡密，不可用规则不�
   expect(await (await call([a, b])).json()).toMatchObject({ blocked: true });
   expect((await call([a, b], true)).status).toBe(409);
   expect(await history()).toHaveLength(0);
+});
+
+it('定时批次重复提交、取消、并发执行与商品变更保护', async () => {
+  const { tenant, admin, a, b, history } = await setup();
+  const actor = { tenant, buyer: admin };
+  const schedule = (sku: string) => ({
+    items: [{ sku, version: 1 }],
+    published: true,
+    apply: true,
+    schedule: { id: randomUUID(), at: new Date(Date.now() + 60000).toISOString() },
+  });
+  const first = schedule(a),
+    second = schedule(b),
+    cancel = schedule(a);
+  for (const cmd of [first, first, second, cancel])
+    expect(await batch(db, actor, cmd)).toMatchObject({ changed: 1 });
+  expect(await cancelListing(db, tenant, cancel.schedule.id)).toBe(true);
+  await db.execute(sql`update offers set version=version+1 where tenant=${tenant} and sku=${b}`);
+  await db.execute(sql`update listing_schedules set run_at=now() where tenant=${tenant}`);
+  await Promise.all([runListings(db, tenant), runListings(db, tenant)]);
+  await runListings(db, tenant);
+  expect(await history()).toHaveLength(1);
+  expect(
+    await db.execute(sql`select state from listing_schedules where tenant=${tenant} order by state`)
+  ).toMatchObject([{ state: 'applied' }, { state: 'cancelled' }, { state: 'stale' }]);
+});
+
+it('批量改价先预览，保留上下架，低于任一成本时整批拒绝，旧版本不能覆盖', async () => {
+  const { tenant, admin, a, b, history } = await setup();
+  const actor = { tenant, buyer: admin };
+  const change = { items: [a, b].map((sku) => ({ sku, version: 1 })), price: '90', apply: true };
+  await client`update offers set cost=95 where tenant=${tenant} and sku=${b}`;
+  expect(await batch(db, actor, change)).toMatchObject({ blocked: true });
+  const safe = { ...change, price: '110' };
+  expect(await batch(db, actor, { ...safe, apply: false })).toMatchObject({ changed: 2, blocked: false });
+  expect(await history()).toHaveLength(0);
+  expect(await batch(db, actor, safe)).toMatchObject({ changed: 2 });
+  expect(await batch(db, actor, safe)).toBeNull();
+  expect(await history()).toHaveLength(2);
+  expect(
+    await client`select sku from offers where tenant=${tenant} and price=110 and not published`
+  ).toHaveLength(2);
 });

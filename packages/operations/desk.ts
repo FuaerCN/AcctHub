@@ -3,6 +3,7 @@ import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
 import { dailyReport } from '../finance/reports.ts';
 import { type Actor, Conflict } from '../store/index.ts';
+import { orderBook } from './desk-analysis.ts';
 
 const page = z.coerce.number().int().min(1).max(100000).default(1);
 const text = (n: number) =>
@@ -221,18 +222,11 @@ export function customerProfile(db: Db, tenant: string, id: string) {
     select p.*,r.order_id is not null as reversed,p.state='claimed' and r.order_id is null as earned
      from purchases p left join order_reversals r on (r.tenant,r.order_id)=(p.tenant,p.id)
      where p.tenant=${tenant} and p.buyer=${id}
-   ), amounts as (
-    select count(*)::int as orders,count(*) filter(where reversed or state='refunded')::int as returns,
-      coalesce(sum(price-promo_cents) filter(where earned),0) as spent,
-      coalesce(sum(price) filter(where earned),0)-coalesce(sum(cost) filter(where state='claimed'),0) as margin
-    from items
-   )
-   select orders,returns,spent::text,
-    (margin-coalesce((select sum(c.cents) from items p join commission_plan c on (c.tenant,c.purchase)=(p.tenant,p.id) where p.earned),0)
-      -coalesce((select sum(c.cents) from items p join credit_plans c on (c.tenant,c.order_id)=(p.tenant,p.id) where p.earned),0)
-      -coalesce((select sum(s.replacement_cost) from items p join support_events s on (s.tenant,s.order_id)=(p.tenant,p.id)),0)
-      -coalesce((select sum(s.cents) from items p join support_credits s on (s.tenant,s.order_id)=(p.tenant,p.id)),0)
-    )::text as contribution from amounts`);
+   ), paid as (select id from items), ${orderBook(tenant)}
+   select count(*)::int as orders,count(*) filter(where p.reversed or p.state='refunded')::int as returns,
+    coalesce(sum(b.sales-p.promo_cents) filter(where p.earned),0)::text as spent,
+    coalesce(sum(b.sales-b.cost-b.commission-b.incentives-b.compensation-b.replacements-ch.net_fee),0)::text as contribution
+   from items p left join book b on b.id=p.id join order_charges ch on ch.tenant=p.tenant and ch.id=p.id`);
     const orders =
       await tx.execute(sql`select p.id,p.title,p.price::text,case when r.order_id is not null then 'revoked' else p.state end as state,
      p.created_at as created,(select action from support_events where tenant=p.tenant and order_id=p.id order by revision desc limit 1) as support
@@ -245,11 +239,13 @@ export function customerProfile(db: Db, tenant: string, id: string) {
 export function orderFunds(db: Db, tenant: string, id: string) {
   return db.transaction(async (tx) => {
     const [order] =
-      await tx.execute(sql`select p.id,p.title,p.buyer,p.price::text,p.cost::text,p.discount::text,p.promo_cents::text as promo,
+      await tx.execute(sql`select p.id,p.title,p.buyer,p.price::text,p.cost::text,p.discount::text,p.promo_cents::text as promo,p.estimated_fee::text as estimate,ch.net_fee::text as fee,
+    (select sum(cents)::text from processing_fees where tenant=p.tenant and channel=x.provider and topup=x.receipt_id) as processing,
     case when r.order_id is not null then 'revoked' else p.state end as state,p.created_at as created,
     coalesce(x.cents,0)::text as external,(p.price-p.promo_cents-coalesce(x.cents,0))::text as wallet,
     x.provider,x.receipt_id as receipt,coalesce(sr.state,cr.state,ur.state,f.destination,case when f.payment is not null then 'waiting' end) as "returnState"
    from purchases p left join order_reversals r on (r.tenant,r.order_id)=(p.tenant,p.id)
+   join order_charges ch on ch.tenant=p.tenant and ch.id=p.id
    left join checkouts h on (h.tenant,h.buyer,h.order_id)=(p.tenant,p.buyer,p.id)
    left join checkout_payments x on (x.tenant,x.buyer,x.checkout_id)=(h.tenant,h.buyer,h.request_id) and x.state='applied'
    left join checkout_refunds f on (f.tenant,f.buyer,f.payment)=(x.tenant,x.buyer,x.request_id)
@@ -262,6 +258,10 @@ export function orderFunds(db: Db, tenant: string, id: string) {
     const entries = await tx.execute(sql`with refs as (
    select name||':'||${id}::text as event from (values ('reserve'),('promo_spend'),('refund'),('promo_refund'),('restock'),
     ('sale'),('cost'),('reversal'),('promo_reverse'),('promo_reward'),('promo_revoke'),('service_credit')) n(name)
+   union all select name||':'||id from partial_refunds cross join (values ('partial_hold'),('partial_release'),('partial_paid'),('partial_wallet'),('partial_channel')) n(name) where tenant=${tenant} and order_id=${id}
+   union all select event from incentive_returns where tenant=${tenant} and order_id=${id}
+   union all select rebate from order_charges where tenant=${tenant} and id=${id}
+   union all select 'processing:'||channel||':'||reference from processing_fees where tenant=${tenant} and channel=${order.provider} and topup=${order.receipt}
    union all select name||':'||payment from checkout_refunds cross join (values ('route_hold'),('route_release')) n(name)
      where tenant=${tenant} and provider=${order.provider} and receipt_id=${order.receipt}
    union all select name||':'||purchase||':'||beneficiary from commission_plan cross join (values ('commission'),('clawback')) n(name)
@@ -279,9 +279,9 @@ export function orderFunds(db: Db, tenant: string, id: string) {
    from refs join ledger_entries using(event) where tenant=${tenant}
   )
   select event,debit,credit,cents::text,posted_at as at,
-   sum(case when credit in ('sales','promo_expense','commission') then cents when debit in
-   ('sales','commission','promo_expense','cost_of_sales','warranty_cost','service_cost') then -cents else 0 end)
-   over()::text as contribution from book order by posted_at desc,event limit 100`);
+   (sum(case when credit in ('sales','promo_expense','commission','cost_of_sales') then cents when debit in
+   ('sales','commission','promo_expense','cost_of_sales','warranty_cost','service_cost','processing_expense') then -cents else 0 end)
+   over()-${order.fee}::numeric)::text as contribution from book order by posted_at desc,event limit 100`);
     return { order, entries };
   }, read);
 }

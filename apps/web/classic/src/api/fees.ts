@@ -11,6 +11,9 @@ const rule = z.object({
   fixed: z.string(),
   bps: z.int(),
   cap: z.string().nullable(),
+  productLimit: z.int().nullable().optional(),
+  staffLimit: z.int().nullable().optional(),
+  allowUpstream: z.boolean().optional(),
   revision: z.int(),
   enabled: z.boolean(),
 });

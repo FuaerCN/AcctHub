@@ -44,6 +44,7 @@ const schema = z.object({
     .object({
       sales: cents,
       tierIncome: cents,
+      feeIncome: cents,
       cost: cents,
       commission: cents,
       profit: cents,
@@ -399,7 +400,7 @@ export function Finance({
         </article>
         {report && (
           <article>
-            {(['sales', 'tierIncome', 'cost', 'commission', 'profit'] as const).map((k) => (
+            {(['sales', 'tierIncome', 'feeIncome', 'cost', 'commission', 'profit'] as const).map((k) => (
               <div className="between" key={k}>
                 {k === 'cost' ? t.expenses : t[k]}
                 <b>{price(report[k])}</b>

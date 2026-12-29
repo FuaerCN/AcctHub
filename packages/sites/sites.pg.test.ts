@@ -70,7 +70,8 @@ it('可信域名选择唯一商店，只有本站管理员能发布，变更同�
   expect((await request('/manage/site', a.admin, brand)).status).toBe(200);
   expect((await request('/manage/site', a.admin, brand)).status).toBe(409);
   expect((await request('/manage/site', a.admin, { ...brand, theme: 'url(...)' })).status).toBe(400);
-  expect(await (await request('/manage/site', a.admin)).json()).toMatchObject(appearance);
+  const current = await (await request('/manage/site', a.admin)).json();
+  expect(current).toMatchObject({ ...appearance, history: [{ snapshot: { version: 1 } }] });
   const visible = {
     type: 'product',
     sku: a.sku,

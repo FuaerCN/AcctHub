@@ -21,15 +21,16 @@ const Trading = lazy(() => import('../../../Trading').then((m) => ({ default: m.
 const Upstream = lazy(() => import('../../../Upstream').then((m) => ({ default: m.Upstream })));
 const Assets = lazy(() => import('../../../Assets'));
 const Notifications = lazy(() => import('../../../Notifications'));
+const Staff = lazy(() => import('../../../Staff'));
 const Desk = lazy(() => import('../../../Desk'));
 const Supply = lazy(() => import('../../../Supply'));
 const groups = {
-  account: ['assets', 'inbox', 'refunds'],
+  account: ['assets', 'inbox', 'refunds', 'team'],
   overview: ['desk'],
   orders: ['operations', 'fulfillment'],
   products: ['supply', 'rules', 'sites'],
   finance: ['reports', 'statements', 'returns', 'refunds'],
-  settings: ['hooks', 'trading'],
+  settings: ['hooks', 'trading', 'team'],
   upstreams: ['upstream'],
 } as const;
 type Tool = (typeof groups)[keyof typeof groups][number];
@@ -56,6 +57,7 @@ export function CommerceTools({
   const common = { session, lang, t: dictionary[lang] };
   const w = journey(lang);
   const panels = {
+    team: <Staff {...common} admin={area === 'settings'} showDesk={area === 'account'} />,
     assets: (
       <Assets
         expanded

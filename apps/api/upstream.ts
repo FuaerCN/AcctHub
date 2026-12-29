@@ -263,10 +263,16 @@ export function installUpstream(app: Hono<{ Variables: { actor: Actor } }>, db: 
   app.post('/api/upstream/route', async (c) => {
     const cmd = request
       .pick({ requestId: true, sku: true, cents: true })
+      .extend({ fallback: z.literal(true).optional() })
       .safeParse(await c.req.json().catch(() => null));
     if (!cmd.success) return c.json({ code: 'INVALID' }, 400);
     try {
-      return c.json(await sourceOne(db, c.get('actor'), cmd.data));
+      const { fallback: retry, ...input } = cmd.data;
+      const actor = c.get('actor');
+      const result = await sourceOne(db, actor, input);
+      return c.json(
+        retry && result.state === 'rejected' ? await fallback(db, actor, input.requestId) : result
+      );
     } catch (error) {
       if (error instanceof BudgetExceeded) return c.json({ code: 'RATE_LIMITED' }, 429);
       throw error;

@@ -10,6 +10,7 @@ import type { BootstrapPayload, Product, UserProfile } from '../../types';
 import { getStorefrontAgentRate } from './agent-pricing';
 
 export interface AppliedCouponSummary {
+  collector: Product['collector'];
   code: string;
   name: string;
   discount_amount: number;

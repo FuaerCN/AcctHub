@@ -34,6 +34,13 @@ it('渠道核对去重、日界线、金额与双向缺失，外部不完整日�
     expect(await compare(db, input, buyer)).toBe(0);
     expect(await compare(db, { ...input, rows: [{ ...input.rows[0], cents: '501' }] }, buyer)).toBe(1);
     expect(await compare(db, { ...input, rows: [{ ...input.rows[0], receipt: 'other' }] }, buyer)).toBe(2);
+    const withFee = { ...input, rows: [{ ...input.rows[0], fee: '3' }] };
+    expect(await compare(db, withFee, buyer)).toBe(0);
+    expect(await compare(db, withFee, buyer)).toBe(0);
+    expect(await compare(db, { ...input, rows: [{ ...input.rows[0], fee: '4' }] }, buyer)).toBe(1);
+    expect(
+      await client`select cents::text from ledger_entries where tenant=${tenant} and debit='processing_expense'`
+    ).toEqual([{ cents: '3' }]);
     for (const channel of ['alipay', 'epay', 'usdt'] as const)
       expect(await compare(db, { ...input, channel, rows: [] }, buyer)).toBe(0);
     vi.stubEnv(
@@ -53,7 +60,7 @@ it('渠道核对去重、日界线、金额与双向缺失，外部不完整日�
     );
     await pullStatements(db, async () => Response.json(input));
     const results = await recentChecks(db, tenant);
-    expect(results).toHaveLength(10);
+    expect(results).toHaveLength(13);
     expect(results[0].issues).toBe(1);
     expect(JSON.stringify(results)).not.toContain(receipt);
     const rows = Array.from({ length: 10000 }, (_, i) => ({ ...input.rows[0], receipt: `external_${i}` }));

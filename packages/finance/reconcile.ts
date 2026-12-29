@@ -175,11 +175,12 @@ export async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     UNION ALL SELECT event,debit,credit,cents FROM collection_ledger WHERE tenant=${tenant}
     UNION ALL SELECT event,debit,credit,cents FROM partnership_ledger WHERE tenant=${tenant}
     UNION ALL SELECT event,debit,credit,cents FROM portable_ledger WHERE tenant=${tenant}
+    UNION ALL SELECT 'processing:'||channel||':'||reference,'processing_expense',channel||'_clearance',cents FROM processing_fees WHERE tenant=${tenant} AND cents>0
     UNION ALL SELECT event,debit,credit,cents FROM partial_ledger WHERE tenant=${tenant}
   ), actual AS (
     SELECT event,debit,credit,cents FROM ledger_entries WHERE tenant=${tenant}
     AND split_part(event,':',1) NOT IN ('reserve','sale','cost','refund','promo_spend','promo_refund')
-    AND (split_part(event,':',1) IN ('route_hold','route_release','service_credit','commission','withdraw','reject','paid','voucher','warranty','topup','reversal','clawback','offset','upstream','restock','stock','alipay','epay','usdt','return_hold','return_paid','return_release','adjust','tier_fee','tier_reward','promo_reward','promo_revoke','promo_reverse','alipay_hold','alipay_paid','alipay_release','epay_hold','epay_paid','epay_release','usdt_hold','usdt_paid','usdt_release')
+    AND (split_part(event,':',1) IN ('processing','route_hold','route_release','service_credit','commission','withdraw','reject','paid','voucher','warranty','topup','reversal','clawback','offset','upstream','restock','stock','alipay','epay','usdt','return_hold','return_paid','return_release','adjust','tier_fee','tier_reward','promo_reward','promo_revoke','promo_reverse','alipay_hold','alipay_paid','alipay_release','epay_hold','epay_paid','epay_release','usdt_hold','usdt_paid','usdt_release')
     OR split_part(event,':',1) IN ('fee_hold','fee_earned','fee_released','fee_reversed','procure','wholesale','wholesale_cost')
     OR split_part(event,':',1) in ('partnership','collection')
     OR split_part(event,':',1) IN ('partial_hold','partial_release','partial_wallet','partial_channel','partial_paid','partial_fee')

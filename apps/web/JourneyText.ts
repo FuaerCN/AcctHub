@@ -5,6 +5,7 @@ const copy = {
   requested: ['退款已发起', '退款已發起', 'Refund initiated', '返金手続き開始', '환불 접수'],
   assets: ['我的资产', '我的資產', 'Assets', '資産', '내 자산'],
   inbox: ['通知与商品提醒', '通知與商品提醒', 'Alerts', '通知', '알림'],
+  team: ['员工与岗位', '員工與職務', 'Team and roles', 'スタッフと役割', '직원 및 직무'],
   desk: ['经营与异常', '經營與異常', 'Operations', '運営', '운영'],
   operations: ['订单处理', '訂單處理', 'Orders', '注文', '주문'],
   fulfillment: ['发货审核', '出貨審核', 'Fulfillment', '審査', '배송 검토'],

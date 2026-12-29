@@ -92,6 +92,7 @@ export function ProductCheckoutForm({
   });
   const productRequiresLogin = !user && (Boolean(product.require_login) || c.groupBuyMode !== 'regular');
   const guestRequiresLogin = productRequiresLogin;
+  const collector = c.appliedCoupon ? c.appliedCoupon.collector : product.collector;
   const guestText = guestMessages(locale);
 
   const applyCouponRef = useRef(c.handleApplyCoupon);
@@ -326,7 +327,7 @@ export function ProductCheckoutForm({
           quantity={c.quantity}
           appliedBulkTier={appliedBulkTier}
           nextBulkTier={c.unitEval.nextBulkTier}
-          user={product.collector ? null : user}
+          user={collector ? null : user}
           usePromoBalance={c.usePromoBalance}
           promoUsedPreview={c.promoUsedPreview}
           onSelectQty={handleSelectBulkQty}
@@ -468,16 +469,16 @@ export function ProductCheckoutForm({
           </>
         )}
         <section
-          data-collector={product.collector?.id ?? 'self'}
+          data-collector={collector?.id ?? 'self'}
           className="rounded-xl p-3 space-y-1 text-xs break-words bg-[var(--bg-subtle)]"
         >
           <p>
             {parties.seller} · <strong>{seller}</strong>
           </p>
           <p>
-            {parties.collector} · <strong>{product.collector?.name || seller}</strong>
+            {parties.collector} · <strong>{collector?.name || seller}</strong>
           </p>
-          {product.collector && <p className="text-[var(--ink-muted)]">{parties.channel}</p>}
+          {collector && <p className="text-[var(--ink-muted)]">{parties.channel}</p>}
         </section>
         <ProductPaymentSection
           availablePayments={c.availablePayments}

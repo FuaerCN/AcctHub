@@ -187,8 +187,8 @@ export async function supplyReport(
     async (tx) => {
       const products = await tx.execute(sql`
       with items as materialized (
-        select sku,title,price,cost,version,available,kind,published,member_bps,restricted,reorder_at,instant,warranty_days
-        from offers where tenant=${tenant} order by (available<=reorder_at) desc,available,sku limit 51 offset ${page * 50}
+        select sku,title,price,cost,version,case when published and not restricted then saleable_stock(tenant,sku) else available end as available,kind,published,member_bps,restricted,reorder_at,instant,warranty_days
+        from offers where tenant=${tenant} order by ((case when published and not restricted then saleable_stock(tenant,sku) else available end)<=reorder_at) desc,available,sku limit 51 offset ${page * 50}
       ), sold as (
         select sku,count(*)::integer as volume from purchases p join items using(sku)
         where p.tenant=${tenant} and state='claimed' and finished_at>=now()-interval '168 hours'

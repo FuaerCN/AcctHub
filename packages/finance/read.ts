@@ -3,6 +3,7 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { balance } from '../ledger/index.ts';
 import { withdrawable } from './index.ts';
 import { inspect } from './reconcile.ts';
+import { overview } from './reports.ts';
 import { outstanding } from './reversals.ts';
 
 type Db = PostgresJsDatabase;
@@ -32,25 +33,13 @@ export function finance(db: Db, actor: { tenant: string; buyer: string; role?: s
       LEFT JOIN agent_relations r USING(tenant,buyer)
       LEFT JOIN accounts p ON p.tenant=a.tenant AND p.buyer=r.parent
       WHERE a.tenant=${tenant} ORDER BY a.email`);
-      const tierIncome = await balance(tx, tenant, 'tier_income');
-      const sales = await balance(tx, tenant, 'sales');
-      const cost =
-        -(await balance(tx, tenant, 'cost_of_sales')) -
-        (await balance(tx, tenant, 'voucher_expense')) -
-        (await balance(tx, tenant, 'warranty_cost')) -
-        (await balance(tx, tenant, 'service_cost')) -
-        (await balance(tx, tenant, 'promo_expense'));
-      const commission = -(await balance(tx, tenant, 'commission'));
+      const report = await overview(tx, tenant);
       const issues = (await inspect(tx, tenant)).count;
       return {
         ...data,
         accounts,
         report: {
-          sales: sales.toString(),
-          tierIncome: tierIncome.toString(),
-          cost: cost.toString(),
-          commission: commission.toString(),
-          profit: (sales + tierIncome - cost - commission).toString(),
+          ...report,
           issues,
         },
       };

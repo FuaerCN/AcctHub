@@ -127,7 +127,50 @@ const branding: Record<string, string[]> = {
   ja: ['テーマ', 'ページタイトル', 'ページの説明', '藍色', '翡翠色', '梅紫', '赤銅色'],
   ko: ['테마', '페이지 제목', '페이지 설명', '남색', '옥색', '자두색', '구리색'],
 };
+const historyLabels: Record<string, string[]> = {
+  'zh-CN': ['历史版本', '恢复此版本', '确认恢复品牌、主题、公告及搜索信息？'],
+  'zh-TW': ['歷史版本', '還原此版本', '確認還原品牌、主題、公告及搜尋資訊？'],
+  en: ['Version history', 'Restore version', 'Restore branding, theme, notices and search metadata?'],
+  ja: ['変更履歴', 'この版に戻す', 'ブランド、テーマ、お知らせ、検索情報を復元しますか？'],
+  ko: ['변경 이력', '이 버전 복원', '브랜드, 테마, 공지 및 검색 정보를 복원할까요?'],
+};
+const priceLabels: Record<string, string> = {
+  'zh-CN': '统一售价（分）',
+  'zh-TW': '統一售價（分）',
+  en: 'Set price (minor units)',
+  ja: '一括価格（最小通貨単位）',
+  ko: '일괄 가격 (최소 화폐 단위)',
+};
+const scheduleLabels: Record<string, string[]> = {
+  'zh-CN': ['定时执行（本地时间，留空立即执行）', '待执行', '已执行', '需重新预览', '已取消'],
+  'zh-TW': ['定時執行（本地時間，留空立即執行）', '待執行', '已執行', '需重新預覽', '已取消'],
+  en: ['Schedule locally or leave blank to apply now', 'Scheduled', 'Applied', 'Preview again', 'Cancelled'],
+  ja: ['現地時刻を指定（空欄で今すぐ実行）', '予約済み', '適用済み', '再確認が必要', 'キャンセル済み'],
+  ko: ['현지 시각 예약 (비우면 즉시 실행)', '예약됨', '적용됨', '재확인 필요', '취소됨'],
+};
 const schema = z.object({
+  schedules: z.array(
+    z.object({
+      id: z.uuid(),
+      at: z.string(),
+      published: z.boolean(),
+      quantity: z.int(),
+      state: z.enum(['pending', 'applied', 'stale', 'cancelled']),
+    })
+  ),
+  history: z.array(
+    z.object({
+      changed: z.string(),
+      snapshot: z.object({
+        version: z.number(),
+        brand: z.string(),
+        theme: z.string(),
+        announcement: z.string(),
+        seoTitle: z.string(),
+        seoDescription: z.string(),
+      }),
+    })
+  ),
   slug: z.string(),
   brand: z.string(),
   theme: z.enum(['indigo', 'jade', 'plum', 'copper']).default('indigo'),
@@ -175,6 +218,7 @@ export function Sites({ session, t, lang }: Info) {
       ),
   });
   const data = site.data;
+  const [history, restore, confirmRestore] = historyLabels[lang] ?? historyLabels.en;
   return (
     <article>
       <div className="between">
@@ -189,6 +233,41 @@ export function Sites({ session, t, lang }: Info) {
           <small>
             {w.domain} · {data.domains.join(', ') || '—'}
           </small>
+          {data.history.length > 0 && (
+            <details>
+              <summary>
+                {history} · {data.history.length}
+              </summary>
+              {data.history.map(({ snapshot: s, changed }) => (
+                <article key={s.version} className="space-y-2 break-words">
+                  <strong>
+                    #{s.version} · {s.brand || data.slug}
+                  </strong>
+                  <small>
+                    {new Date(changed).toLocaleString(lang)} · {theme} ·{' '}
+                    {colors[['indigo', 'jade', 'plum', 'copper'].indexOf(s.theme)]}
+                  </small>
+                  <p className="whitespace-pre-wrap">{s.announcement || '—'}</p>
+                  <p>
+                    {title} · {s.seoTitle || '—'}
+                  </p>
+                  <p>
+                    {description} · {s.seoDescription || '—'}
+                  </p>
+                  <button
+                    type="button"
+                    disabled={update.isPending}
+                    onClick={async () => {
+                      if (await askDecision(confirmRestore))
+                        update.mutate({ ...s, type: 'brand', version: data.version });
+                    }}
+                  >
+                    {restore}
+                  </button>
+                </article>
+              ))}
+            </details>
+          )}
           <form
             key={data.version}
             onSubmit={(e) => {
@@ -240,7 +319,7 @@ export function Sites({ session, t, lang }: Info) {
               {t.save}
             </button>
           </form>
-          <Batch session={session} t={t} lang={lang} offers={data.offers} />
+          <Batch schedules={data.schedules} session={session} t={t} lang={lang} offers={data.offers} />
           <datalist id="display-families">
             {[...new Set(data.offers.map((o) => o.family).filter(Boolean))].map((name) => (
               <option key={name} value={name} />
@@ -455,6 +534,7 @@ const report = z.object({
     z.object({
       sku: z.uuid(),
       available: z.number(),
+      price: z.string(),
       changed: z.boolean(),
       restricted: z.boolean(),
       groupOpen: z.boolean(),
@@ -464,19 +544,42 @@ const report = z.object({
     })
   ),
 });
-type BatchInput = { published: boolean; apply: boolean; items: { sku: string; version: number }[] };
-function Batch({ session, t, lang, offers }: Info & { offers: z.infer<typeof schema>['offers'] }) {
+type BatchInput = {
+  schedule?: { at: string; id: string };
+  published?: boolean;
+  price?: string;
+  apply: boolean;
+  items: { sku: string; version: number }[];
+};
+function Batch({
+  session,
+  t,
+  lang,
+  offers,
+  schedules,
+}: Info & { schedules: z.infer<typeof schema>['schedules']; offers: z.infer<typeof schema>['offers'] }) {
   const [title, select, clear, show, hide, check, total, same, anomaly, group, help, confirm] =
     bulkLabels[lang] ?? bulkLabels.en;
   const w = words[lang] ?? words.en;
   const client = useQueryClient();
   const [filter, setFilter] = useState('');
-  const [published, setPublished] = useState(false);
+  const [when, setWhen] = useState('');
+  const [schedule, pending, applied, staleLabel, cancelled] = scheduleLabels[lang] ?? scheduleLabels.en;
+  const cancel = useMutation({
+    mutationFn: (id: string) =>
+      api(z.object({ ok: z.literal(true) }), session, `${path}/batch/${id}`, { method: 'DELETE' }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['manage', 'site'] }),
+  });
+  const [mode, setMode] = useState('false');
+  const [price, setPrice] = useState('');
+  const pricing = mode === 'price';
+  const priceLabel = priceLabels[lang] ?? priceLabels.en;
   const [selected, setSelected] = useState<string[]>([]);
   const run = useMutation({
     mutationFn: (input: BatchInput) => api(report, session, `${path}/batch`, post(input)),
     onSuccess: async (_, input) => {
       if (!input.apply) return;
+      setWhen('');
       setSelected([]);
       await Promise.all(
         ['manage', 'public', 'store', 'groups', 'pricing', 'bundles'].map((key) =>
@@ -497,7 +600,7 @@ function Batch({ session, t, lang, offers }: Info & { offers: z.infer<typeof sch
   }
   const preview = run.variables?.apply ? undefined : run.data;
   const stale = run.variables?.items.some((row) => bySku.get(row.sku)?.version !== row.version);
-  const action = published ? show : hide;
+  const action = pricing ? priceLabel : mode === 'true' ? show : hide;
   return (
     <details>
       <summary>{title}</summary>
@@ -539,25 +642,72 @@ function Batch({ session, t, lang, offers }: Info & { offers: z.infer<typeof sch
           </label>
         ))}
       </div>
+      {pricing ? (
+        <label>
+          {priceLabel}
+          <input
+            inputMode="numeric"
+            value={price}
+            disabled={run.isPending}
+            onChange={(e) => {
+              setPrice(e.target.value);
+              run.reset();
+            }}
+          />
+        </label>
+      ) : (
+        <label>
+          {schedule}
+          <input
+            type="datetime-local"
+            value={when}
+            disabled={run.isPending}
+            onChange={(e) => {
+              setWhen(e.target.value);
+              run.reset();
+            }}
+          />
+        </label>
+      )}
+      <Notice t={t} result={cancel} />
+      {schedules.map((s) => (
+        <p key={s.id}>
+          {new Date(s.at).toLocaleString(lang)} · {s.published ? show : hide} × {s.quantity} ·{' '}
+          {{ pending, applied, stale: staleLabel, cancelled }[s.state]}{' '}
+          {s.state === 'pending' && (
+            <button type="button" disabled={cancel.isPending} onClick={() => cancel.mutate(s.id)}>
+              {t.cancel}
+            </button>
+          )}
+        </p>
+      ))}
       <div className="inline">
         <select
           aria-label={title}
-          value={String(published)}
+          value={mode}
           disabled={run.isPending}
           onChange={(e) => {
             run.reset();
-            setPublished(e.target.value === 'true');
+            setMode(e.target.value);
+            setWhen('');
           }}
         >
           <option value="false">{hide}</option>
           <option value="true">{show}</option>
+          <option value="price">{priceLabel}</option>
         </select>
         <button
           type="button"
-          disabled={run.isPending || !selected.length}
+          disabled={
+            run.isPending ||
+            !selected.length ||
+            (pricing && !/^[1-9]\d{0,7}$/.test(price)) ||
+            (!!when && !(Date.parse(when) > Date.now()))
+          }
           onClick={() =>
             run.mutate({
-              published,
+              ...(pricing ? { price } : { published: mode === 'true' }),
+              schedule: when ? { at: new Date(when).toISOString(), id: crypto.randomUUID() } : undefined,
               apply: false,
               items: selected.map((sku) => ({ sku, version: bySku.get(sku)?.version ?? 0 })),
             })
@@ -582,7 +732,13 @@ function Batch({ session, t, lang, offers }: Info & { offers: z.infer<typeof sch
             {preview.items.map((r) => (
               <p key={r.sku}>
                 {bySku.get(r.sku)?.title} · {r.sku.slice(0, 8)} · {r.changed ? action : same} · {t.stock}{' '}
-                {r.available}
+                {r.available}{' '}
+                {pricing && (
+                  <strong>
+                    {' '}
+                    · {r.price} → {price}
+                  </strong>
+                )}
                 {!r.available && ` · ${t.SOLD_OUT}`}
                 {r.restricted && ` · ${t.pricingTitle}`}
                 {r.groupOpen && ` · ${group}`}
@@ -597,7 +753,7 @@ function Batch({ session, t, lang, offers }: Info & { offers: z.infer<typeof sch
             type="button"
             disabled={run.isPending || stale || preview.blocked || preview.changed === 0}
             onClick={async () => {
-              if (run.variables && (await askDecision(`${confirm} · ${action} × ${preview.changed}`)))
+              if (run.variables && (await askDecision(`${confirm} · ${action} × ${preview.changed} ${when}`)))
                 run.mutate({ ...run.variables, apply: true });
             }}
           >

@@ -643,7 +643,26 @@ it('服务费优先级与实付快照覆盖预留、重复取消、交付和跨�
     await expect(saveFee(db, db, admin, defaults)).rejects.toThrow('STALE');
     await verifyFee(1n);
     await assignPlan(db, admin, { branch: tenant, plan: '基础' });
-    await saveFee(db, db, admin, { ...defaults, plan: '基础', fixed: '100', cap: '50' });
+    await saveFee(db, db, admin, {
+      ...defaults,
+      plan: '基础',
+      fixed: '100',
+      cap: '50',
+      staffLimit: 0,
+      productLimit: 1,
+      allowUpstream: false,
+    });
+    await client`insert into listing_policies(tenant,branch,mode,actor,version) values(${parent},${tenant},'auto',${admin.buyer},1)`;
+    await client`insert into upstream_permissions(tenant,branch,actor,enabled,revision) values(${parent},${tenant},${admin.buyer},true,1)`;
+    expect(await client`select tenant from upstream_blocked where tenant=${tenant}`).toHaveLength(1);
+    await expect(
+      client`insert into offers(tenant,sku,title,price,cost,available,published) values(${tenant},${randomUUID()},'第二件',500,100,1,true)`
+    ).rejects.toMatchObject({ constraint_name: 'plan_limit' });
+    const operator = randomUUID();
+    await client`insert into accounts(tenant,buyer,email,password_hash) values(${tenant},${operator},'staff@example.org','-')`;
+    await expect(
+      client`insert into staff_assignments(tenant,buyer,issuer,duty) values(${tenant},${operator},${buyer},'audit')`
+    ).rejects.toMatchObject({ constraint_name: 'plan_limit' });
     await verifyFee(50n);
     await saveFee(db, db, admin, { ...defaults, branch: tenant, fixed: '20', bps: 100 });
     await verifyFee(105n);
@@ -771,6 +790,28 @@ it.each([false, true])('代收按成交商户锁定，切回本店不影响既�
     expect(await inspect(db, tenant)).toMatchObject({ count: 0 });
   } finally {
     await runtime.end();
+    await client.end();
+  }
+});
+
+it('渠道费用按分向上取整，保本边界放行且重放保留费率快照', async () => {
+  const { client, db, actor, input, tenant } = await fixture();
+  try {
+    await openCheckout(db, actor, input);
+    const payment = { provider: 'alipay' as const, cents: '400' };
+    vi.stubEnv('CHECKOUT_FEE_BPS_ALIPAY', '5001');
+    await expect(preparePayment(db, actor, input.requestId, payment)).rejects.toThrow('PRICE_CHANGED');
+    vi.stubEnv('CHECKOUT_FEE_BPS_ALIPAY', '5000');
+    const held = await preparePayment(db, actor, input.requestId, payment);
+    vi.stubEnv('CHECKOUT_FEE_BPS_ALIPAY', '10000');
+    expect(await preparePayment(db, actor, input.requestId, payment)).toMatchObject({
+      requestId: held.requestId,
+    });
+    expect(
+      await client`select estimated_fee::text as fee from checkout_payments where tenant=${tenant}`
+    ).toEqual([{ fee: '200' }]);
+  } finally {
+    vi.unstubAllEnvs();
     await client.end();
   }
 });

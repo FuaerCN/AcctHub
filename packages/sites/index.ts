@@ -48,7 +48,7 @@ export async function storefront(db: Db, slug: string) {
   const [row] = await db.execute(sql`
  SELECT coalesce((SELECT presentation FROM storefront_preferences WHERE tenant=t.tenant),'{}'::jsonb) AS presentation,(select sections from shop_navigation where tenant=t.tenant) as sections,slug,brand,announcement,theme,seo_title AS "seoTitle",seo_description AS "seoDescription",paused,
  COALESCE((SELECT jsonb_agg(jsonb_build_object('sku',sku,'kind',kind,'title',title,'price',price::text,
- 'collector',collection_target(o.tenant,o.sku),'instant',o.instant,'available',saleable_stock(o.tenant,o.sku),'category',category,'tags',tags,'description',description,'translations',o.translations,
+ 'collector',collection_target(o.tenant,o.sku,o.price),'instant',o.instant,'available',saleable_stock(o.tenant,o.sku),'category',category,'tags',tags,'description',description,'translations',o.translations,
  'family',family,'variant',variant,'priority',priority,'featured',featured,'serviceDays',service_days) ORDER BY featured DESC,priority,title,sku)
  FROM offers o WHERE o.tenant=t.tenant AND o.published AND o.price>=o.cost AND NOT o.restricted),'[]'::jsonb) AS offers
  FROM tenants t WHERE slug=${slug}`);
@@ -69,12 +69,19 @@ export async function settings(db: Db, tenant: string) {
   const offers =
     await db.execute(sql`SELECT sku,version,title,description,category,tags,member_bps as "memberBps",family,variant,priority,featured,published FROM offers
  WHERE tenant=${tenant} ORDER BY featured DESC,priority,title,sku`);
+  const history = await db.execute(
+    sql`select before_change as snapshot, changed_at as changed from site_changes where tenant=${tenant} and sku is null order by changed_at desc limit 20`
+  );
   const entries = hosts();
   const [navigation] = await db.execute(
     sql`select revision,sections from shop_navigation where tenant=${tenant}`
   );
   return {
     ...row,
+    schedules: await db.execute(
+      sql`select id,run_at as at,state,(command->>'published')::boolean as published,jsonb_array_length(command->'items') as quantity from listing_schedules where tenant=${tenant} order by (state='pending') desc,run_at desc limit 30`
+    ),
+    history,
     navigation: navigation ?? { revision: 0, sections: [] },
     domains: Object.keys(entries).filter((host) => entries[host] === row.slug),
     offers,

@@ -93,7 +93,7 @@ export async function markRead(db: Db, actor: Actor, ids: string[]) {
   return { count: rows.length };
 }
 export async function watches(db: Db, { tenant, buyer }: Actor, { page, q }: z.infer<typeof watchQuery>) {
-  const rows = await db.execute(sql`select o.sku,o.title,o.available,
+  const rows = await db.execute(sql`select o.sku,o.title,saleable_stock(o.tenant,o.sku) as available,
  retail_price(o.tenant,${buyer},o.price,o.cost,o.member_bps)::text as price,
  p.target::text,p.mail,r.sku is not null as restock
  from offers o
@@ -135,7 +135,7 @@ export async function dispatchPrices(db: Db) {
     }>(sql`
      select p.tenant,p.buyer,p.sku,p.lang,p.mail,o.title,${price}::text as price
      from price_alerts p join offers o using(tenant,sku) join accounts a using(tenant,buyer) join tenants t using(tenant)
-     where not t.paused and not a.suspended and o.published and not o.restricted and o.available>0
+     where not t.paused and not a.suspended and o.published and not o.restricted and saleable_stock(o.tenant,o.sku)>0
       and o.price>=o.cost and ${price}<=p.target
      order by p.created_at,p.tenant,p.buyer,p.sku limit 8
      for update of p skip locked for share of o skip locked`);

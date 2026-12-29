@@ -139,6 +139,8 @@ export function createApp(
             : 409
       );
     const cause = err.cause;
+    if (cause instanceof Error && 'constraint_name' in cause && cause.constraint_name === 'plan_limit')
+      return c.json({ code: 'CONFLICT' }, 409);
     if (cause instanceof Error && 'constraint_name' in cause && cause.constraint_name === 'negative_margin')
       return c.json({ code: 'BELOW_COST' }, 409);
     if (

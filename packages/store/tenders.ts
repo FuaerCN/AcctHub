@@ -44,11 +44,22 @@ export function preparePayment(db: Db, { tenant, buyer }: Actor, id: string, inp
     if (BigInt(cents) !== due && BigInt(cents) !== due - (await balance(tx, tenant, `wallet:${buyer}`)))
       throw new Conflict('PRICE_CHANGED');
     if (prior) return prior;
+    const bps = z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(10000)
+      .parse(process.env[`CHECKOUT_FEE_BPS_${provider.toUpperCase()}`] ?? 0);
+    const estimate = (BigInt(cents) * BigInt(bps) + 9999n) / 10000n;
+    const [budget] = await tx.execute(
+      sql`select 1 from payment_margins where tenant=${tenant} and buyer=${buyer} and request_id=${id} and margin>=${String(estimate)}`
+    );
+    if (!budget) throw new Conflict('PRICE_CHANGED');
     const [payment] = await tx.execute<{
       requestId: string;
       cents: string;
-    }>(sql`insert into checkout_payments(tenant,buyer,checkout_id,provider,method,cents)
-      values(${tenant},${buyer},${id},${provider},${method},${cents}) returning request_id as "requestId",cents::text`);
+    }>(sql`insert into checkout_payments(tenant,buyer,checkout_id,provider,method,cents,estimated_fee)
+      values(${tenant},${buyer},${id},${provider},${method},${cents},${String(estimate)}) returning request_id as "requestId",cents::text`);
     return payment;
   });
 }
@@ -93,7 +104,7 @@ export async function receive(
         tx,
         { tenant, buyer },
         {
-          confirmedTender: true,
+          confirmedTender: row.request_id,
           requestId: link.checkout_id,
           sku: held.sku,
           instant: held.instant,

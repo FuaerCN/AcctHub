@@ -183,6 +183,15 @@ export const ProductDetailContent = memo(function ProductDetailContent({
           </div>
         </div>
 
+        <details className="mt-4 rounded-xl border border-[var(--border-color)] px-4 py-3 text-sm leading-relaxed">
+          <summary className="cursor-pointer font-medium">{instructions[locale][0]}</summary>
+          <ol className="mt-3 list-decimal space-y-2 pl-5 text-[var(--ink-muted)]">
+            <li>{instructions[locale][1]}</li>
+            <li>{instructions[locale][product.delivery_type === 'manual' ? 3 : 2]}</li>
+            <li>{instructions[locale][4]}</li>
+          </ol>
+        </details>
+
         {/* 组合套餐子商品清单 */}
         {hasBundleItems && (
           <Suspense fallback={null}>
@@ -343,3 +352,41 @@ export const ProductDetailContent = memo(function ProductDetailContent({
     </article>
   );
 });
+
+const instructions = {
+  'zh-CN': [
+    '如何领取与使用',
+    '核对规格和收款方，付款后保留订单号和查单凭证。',
+    '在查单页查看交付内容，例如授权码或下载入口。按商品说明使用，切勿公开凭证。',
+    '在查单页跟踪处理进度。等待商家交付期间无需再次付款。',
+    '领取前请核对退款条件。遇到问题可从原订单发起售后。',
+  ],
+  'zh-TW': [
+    '領取與使用',
+    '核對規格和收款方，付款後保留訂單號和查詢憑證。',
+    '到查單頁查看交付內容，例如授權碼或下載入口。按商品說明使用，請勿公開憑證。',
+    '在查單頁追蹤處理進度。等待商家交付時無須重複付款。',
+    '領取前請核對退款條件。遇到問題可從原訂單申請售後。',
+  ],
+  en: [
+    'How to receive and use your purchase',
+    'Check the option and payee. Keep your order number and lookup details.',
+    'Open your order to find the delivery, such as a license code or download link. Follow the product instructions and keep codes private.',
+    'Track the order while the seller prepares delivery. Do not pay again.',
+    'Review refund terms before claiming. Contact support from the original order if needed.',
+  ],
+  ja: [
+    '受け取り・利用方法',
+    '仕様と支払先を確認し、注文番号と照会情報を保存してください。',
+    '注文照会からライセンスコードやダウンロード先などを確認します。説明に従い、コードは公開しないでください。',
+    '注文画面で販売者の対応をお待ちください。再決済は不要です。',
+    '受け取り前に返金条件を確認し、問題があれば注文からお問い合わせください。',
+  ],
+  ko: [
+    '수령 및 사용 방법',
+    '옵션과 수취인을 확인하고 주문 번호와 조회 정보를 보관하세요.',
+    '주문 조회에서 라이선스 코드 또는 다운로드 링크 등을 확인하세요. 상품 안내에 따라 사용하고 코드를 공유하지 마세요.',
+    '주문 조회에서 판매자의 처리 과정을 확인하세요. 다시 결제할 필요가 없습니다.',
+    '수령 전 환불 조건을 확인하세요. 문제 발생 시 주문에서 지원을 요청하세요.',
+  ],
+};

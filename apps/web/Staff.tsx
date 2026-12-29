@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { lazy, Suspense } from 'react';
 import type { z } from 'zod';
 import { assignments, duty, type staffChange } from '../../packages/contracts/staff.ts';
 import { ok } from './auth';
@@ -20,7 +21,7 @@ const words = {
     '撤销岗位并退出登录',
     '已生效',
     '邀请有效期至',
-    '每人一个岗位。换岗前请先撤销原岗位，撤销会结束该员工所有会话。',
+    '每次登录仅使用一个岗位。撤销岗位会结束该员工所有会话。',
   ],
   'zh-TW': [
     '員工與職務',
@@ -35,7 +36,7 @@ const words = {
     '撤銷職務並登出',
     '已生效',
     '邀請有效期至',
-    '每人一個職務。調職前請先撤銷原職務，撤銷會結束該員工所有工作階段。',
+    '每次登入僅使用一個職務。撤銷職務會結束所有工作階段。',
   ],
   en: [
     'Staff and duties',
@@ -50,7 +51,7 @@ const words = {
     'Revoke and sign out',
     'Active',
     'Invitation expires',
-    'One duty per person. Revoking a duty ends all sessions. Revoke before changing duties.',
+    'One role per session. Revoking a role ends all sessions.',
   ],
   ja: [
     'スタッフと担当',
@@ -65,7 +66,7 @@ const words = {
     '解除してログアウト',
     '有効',
     '招待期限',
-    '担当は一人一つです。変更前に解除してください。解除すると全セッションが終了します。',
+    'セッションごとに一つの役割を選べます。解除すると全セッションが終了します。',
   ],
   ko: [
     '직원 및 직무',
@@ -80,11 +81,25 @@ const words = {
     '직무 해제 및 로그아웃',
     '활성',
     '초대 만료',
-    '한 명당 한 직무입니다. 변경 전에 해제하세요. 해제 시 모든 세션이 종료됩니다.',
+    '세션마다 직무 하나를 선택하세요. 해제 시 모든 세션이 종료됩니다.',
   ],
 };
-export default function Staff({ session, t, lang, admin }: Props & { lang: string; admin: boolean }) {
+const Desk = lazy(() => import('./Desk'));
+export default function Staff({
+  session,
+  t,
+  lang,
+  admin,
+  showDesk,
+}: Props & { lang: string; admin: boolean; showDesk?: boolean }) {
   const text = words[lang as keyof typeof words] ?? words.en;
+  const switches: Record<string, string> = {
+    'zh-CN': '切换到此岗位',
+    'zh-TW': '切換至此職務',
+    en: 'Switch to this role',
+    ja: 'この役割に切り替える',
+    ko: '이 직무로 전환',
+  };
   const [heading, , , , , , , invite, accept, revoke, active, until, hint] = text;
   const client = useQueryClient();
   const list = useQuery({
@@ -98,9 +113,11 @@ export default function Staff({ session, t, lang, admin }: Props & { lang: strin
       await client.invalidateQueries({ queryKey: ['me'] });
     },
   });
-  if (!admin && !list.data?.length && !list.error) return null;
+  const selected = list.data?.find((row) => row.active && row.selected)?.duty;
+  if (!admin && !list.data?.length && !list.error)
+    return showDesk ? <p>{list.isPending ? t.busy : t.empty}</p> : null;
   return (
-    <details id="staff">
+    <details id="staff" open={showDesk || admin || undefined}>
       <summary>{heading}</summary>
       {list.error && <p role="alert">{t[issue(list.error)]}</p>}
       {admin && (
@@ -152,6 +169,16 @@ export default function Staff({ session, t, lang, admin }: Props & { lang: strin
             >
               {revoke}
             </button>
+          ) : row.active && !row.selected ? (
+            <button
+              type="button"
+              disabled={apply.isPending}
+              onClick={() =>
+                apply.mutate({ action: 'select', id: row.id }, { onSuccess: () => window.location.reload() })
+              }
+            >
+              {switches[lang] ?? switches.en}
+            </button>
           ) : (
             !row.active && (
               <button
@@ -165,6 +192,11 @@ export default function Staff({ session, t, lang, admin }: Props & { lang: strin
           )}
         </article>
       ))}
+      {showDesk && (selected === 'operations' || selected === 'finance' || selected === 'audit') && (
+        <Suspense fallback={t.busy}>
+          <Desk session={session} t={t} lang={lang} duty={selected} />
+        </Suspense>
+      )}
     </details>
   );
 }

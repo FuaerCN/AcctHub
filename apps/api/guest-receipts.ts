@@ -60,7 +60,7 @@ export function installPublicReceipts(app: App, db: Db) {
     if (!tenant || (mappedSlug(c.req.url) ?? slug) !== slug || !(await guestAllowed(db, tenant, sku)))
       return c.json(denied, 403);
     const sale = await previewSale(db, { tenant, buyer: crypto.randomUUID() }, sku, data.data.coupon);
-    return c.json({ price: sale.price, pricing: { discount: sale.discount } });
+    return c.json({ price: sale.price, collector: sale.collector, pricing: { discount: sale.discount } });
   });
   app.post('/api/guest/start', async (c) => {
     const data = start.safeParse(await c.req.json().catch(() => null));

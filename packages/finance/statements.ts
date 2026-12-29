@@ -7,6 +7,10 @@ import { MAX_CENTS } from '../money/index.ts';
 const channel = z.enum(['stripe', 'epay', 'alipay', 'usdt']);
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 const line = z.strictObject({
+  fee: z
+    .string()
+    .regex(/^(0|[1-9]\d{0,17})$/)
+    .optional(),
   merchant: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
   kind: z.enum(['payment', 'refund']),
   receipt: z.string().regex(/^[a-zA-Z0-9_.:-]{1,160}$/),
@@ -27,24 +31,45 @@ export const statement = z
   })
   .refine((v) => new Set(v.rows.map(ref)).size === v.rows.length);
 export const sources = {
-  stripe: sql`select tenant,merchant,'payment' as kind,payment_id as receipt,cents,paid_at as at from topups where state='paid'
- union all select r.tenant,t.merchant,'refund',r.refund_id,r.cents,r.resolved_at from stripe_returns r join topups t on r.tenant=t.tenant and r.topup=t.id where r.state='succeeded'`,
-  usdt: sql`select tenant,network as merchant,'payment' as kind,hash||':'||event_index as receipt,cents,reviewed_at as at from usdt_topups where state='paid'
- union all select tenant,network,'refund',hash||':'||event_index,cents,resolved_at from usdt_returns where state='paid'`,
-  alipay: sql`select tenant,merchant,'payment' as kind,trade_no as receipt,cents,paid_at as at from alipay_topups where state='paid'
- union all select tenant,merchant,'refund',refund_id,cents,resolved_at from channel_returns where provider='alipay' and state='succeeded'`,
-  epay: sql`select tenant,merchant,'payment' as kind,trade_no as receipt,cents,paid_at as at from epay_topups where state='paid'
- union all select tenant,merchant,'refund',refund_id,cents,resolved_at from channel_returns where provider='epay' and state='succeeded'`,
+  stripe: sql`select tenant,merchant,'payment' as kind,payment_id as receipt,cents,paid_at as at,id as topup from topups where state='paid'
+ union all select r.tenant,t.merchant,'refund',r.refund_id,r.cents,r.resolved_at,r.topup from stripe_returns r join topups t on r.tenant=t.tenant and r.topup=t.id where r.state='succeeded' 
+ union all select r.tenant,t.merchant,'refund',r.receipt,r.channel,r.resolved_at,t.id
+ from partial_refunds r join checkout_payments p on p.tenant=r.tenant and p.request_id=r.payment and p.provider='stripe'
+ join topups t on t.tenant=p.tenant and t.id=p.receipt_id
+ where r.state='succeeded' and r.channel>0`,
+  usdt: sql`select tenant,network as merchant,'payment' as kind,hash||':'||event_index as receipt,cents,reviewed_at as at,id as topup from usdt_topups where state='paid'
+ union all select tenant,network,'refund',hash||':'||event_index,cents,resolved_at,topup from usdt_returns where state='paid'`,
+  alipay: sql`select tenant,merchant,'payment' as kind,trade_no as receipt,cents,paid_at as at,id as topup from alipay_topups where state='paid'
+ union all select tenant,merchant,'refund',refund_id,cents,resolved_at,topup from channel_returns where provider='alipay' and state='succeeded' 
+ union all select r.tenant,t.merchant,'refund',r.receipt,r.channel,r.resolved_at,t.id
+ from partial_refunds r join checkout_payments p on p.tenant=r.tenant and p.request_id=r.payment and p.provider='alipay'
+ join alipay_topups t on t.tenant=p.tenant and t.id=p.receipt_id
+ where r.state='succeeded' and r.channel>0`,
+  epay: sql`select tenant,merchant,'payment' as kind,trade_no as receipt,cents,paid_at as at,id as topup from epay_topups where state='paid'
+ union all select tenant,merchant,'refund',refund_id,cents,resolved_at,topup from channel_returns where provider='epay' and state='succeeded' 
+ union all select r.tenant,t.merchant,'refund',r.receipt,r.channel,r.resolved_at,t.id
+ from partial_refunds r join checkout_payments p on p.tenant=r.tenant and p.request_id=r.payment and p.provider='epay'
+ join epay_topups t on t.tenant=p.tenant and t.id=p.receipt_id
+ where r.state='succeeded' and r.channel>0`,
 };
 export async function localRows(tx: Db, tenant: string, day: string, channel: keyof typeof sources) {
-  const local =
-    await tx.execute<Line>(sql`select merchant,kind,receipt,cents::text from (${sources[channel]}) t where tenant=${tenant}
+  const local = await tx.execute<
+    Line & { topup: string }
+  >(sql`select merchant,kind,receipt,cents::text,topup from (${sources[channel]}) t where tenant=${tenant}
  and at>=${day}::date::timestamp at time zone 'UTC' and at<(${day}::date+1)::timestamp at time zone 'UTC' limit 10001`);
-  return local;
+  const saved = await tx.execute<{ reference: string; cents: string }>(
+    sql`select reference,cents::text from processing_fees where tenant=${tenant} and channel=${channel} and reference in(select jsonb_array_elements_text(${JSON.stringify(local.map((r) => digest(ref(r))))}::jsonb))`
+  );
+  const byRef = new Map(saved.map((r) => [r.reference, r.cents]));
+  return local.map((r) => ({ ...r, fee: byRef.get(digest(ref(r))) }));
 }
 export function statementDigest(local: Line[], rows: Line[]) {
   const canonical = (items: Line[]) =>
-    items.map((r) => JSON.stringify([r.merchant, r.kind, r.receipt, r.cents])).sort();
+    items
+      .map((r) =>
+        JSON.stringify([r.merchant, r.kind, r.receipt, r.cents, ...(r.fee === undefined ? [] : [r.fee])])
+      )
+      .sort();
   // 分侧排序、逐行写入，保留既有摘要的 JSON 字节序。
   const hash = createHash('sha256');
   function append(items: Line[]) {
@@ -71,7 +96,12 @@ export async function compare(db: Db, input: z.infer<typeof statement>, actor: s
     const local = await localRows(tx, tenant, day, channel);
     if (local.length > 10000) throw new RangeError('单日超过核对上限');
     // 渠道补单、撤回修订和本地迟到入账均需重算。顺序变化不影响对账。
-    const hash = statementDigest(local, rows);
+    const reported = new Map(rows.map((r) => [ref(r), r.fee]));
+    const booked = new Map(local.map((r) => [ref(r), r]));
+    const hash = statementDigest(
+      local.map((r) => ({ ...r, fee: r.fee ?? reported.get(ref(r)) })),
+      rows.map((r) => ({ ...r, fee: r.fee ?? booked.get(ref(r))?.fee }))
+    );
     if (!actor) {
       const [prior] = await tx.execute(
         sql`select digest,actor from statement_checks where tenant=${tenant} and day=${day} and channel=${channel} and checked_at>now()-interval '12 hours' order by checked_at desc limit 1`
@@ -93,6 +123,26 @@ export async function compare(db: Db, input: z.infer<typeof statement>, actor: s
       external.delete(key);
     }
     for (const key of external.keys()) issue('external', key);
+    if (!count) {
+      const fees = rows
+        .filter((r) => r.fee !== undefined)
+        .map((r) => ({
+          reference: digest(ref(r)),
+          topup: booked.get(ref(r))?.topup,
+          kind: r.kind,
+          cents: r.fee,
+        }));
+      if (fees.length) {
+        const values = sql`select * from jsonb_to_recordset(${JSON.stringify(fees)}::jsonb) as f(reference text,topup uuid,kind text,cents bigint)`;
+        await tx.execute(
+          sql`insert into processing_fees(tenant,channel,reference,topup,kind,cents) select ${tenant},${channel},reference,topup,kind,cents from (${values}) x order by reference on conflict do nothing`
+        );
+        const mismatches = await tx.execute<{ reference: string }>(
+          sql`select p.reference from processing_fees p join (${values}) x using(reference) where p.tenant=${tenant} and p.channel=${channel} and p.cents<>x.cents`
+        );
+        for (const row of mismatches) issue('fee', row.reference);
+      }
+    }
     await tx.execute(
       sql`insert into statement_checks(tenant,actor,day,channel,digest,local_count,remote_count,issues,samples) values(${tenant},${actor},${day},${channel},${hash},${local.length},${rows.length},${count},${JSON.stringify(issues)}::jsonb)`
     );
