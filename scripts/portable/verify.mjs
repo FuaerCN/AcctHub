@@ -18,7 +18,8 @@ import {
 } from '../../packages/identity/receipt.ts';
 import { post } from '../../packages/ledger/index.ts';
 import { addCards, reveal } from '../../packages/store/cards.ts';
-import { openCheckout } from '../../packages/store/checkout.ts';
+import { reserveCart } from '../../packages/store/cart.ts';
+import { cancelCheckout, openCheckout } from '../../packages/store/checkout.ts';
 import { orderAnswers, setForm } from '../../packages/store/forms.ts';
 import { buy, finish } from '../../packages/store/index.ts';
 import { temporaryDatabase } from '../temporary-postgres.ts';
@@ -126,6 +127,16 @@ try {
     guestLicense = (await buy(db, receipt, purchase)).id;
     await finish(db, receipt, guestLicense, 'claimed');
     await deliver(db, receipt, guestLicense, randomUUID(), digest);
+    const items = [101, 102].map((price) => ({
+      sku: randomUUID(),
+      instant: true,
+      requestId: randomUUID(),
+      expectedCents: String(price),
+    }));
+    for (const i of items)
+      await client`insert into offers(tenant,sku,title,price,cost,available,instant) values(${tenant},${i.sku},'组合商品',${i.expectedCents},10,1,true)`;
+    await reserveCart(db, actor, { items });
+    await cancelCheckout(db, actor, items[1].requestId);
     await setForm(db, ownerActor, sku, {
       revision: 0,
       days: 3,
@@ -213,6 +224,12 @@ try {
         await client`select 1 from sessions union all select 1 from integration_settings union all select 1 from branches`
       ).length,
       0
+    );
+    assert.equal(
+      (
+        await client`select cart_head from checkouts where cart_head is not null and state='cancelled' group by cart_head having count(*)=2`
+      ).length,
+      1
     );
     const [owner] = await client`select password_hash from accounts where role='admin'`;
     assert.ok(await verify(password, owner.password_hash));

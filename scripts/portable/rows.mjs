@@ -75,6 +75,9 @@ async function restoreTable(tx, name, iterator, config) {
           await tx.execute(sql`select setval(pg_get_serial_sequence(${name},${c.attname}),max(${sql.identifier(c.attname)})::bigint)
          from ${target} having count(*)>0`);
         }
+      // 同一购物车的首行可能在后续批次。全表写入后先完成自引用检查，再恢复触发器。
+      if (name === 'checkouts')
+        await tx.execute(sql`set constraints checkouts_tenant_buyer_cart_head_fkey immediate`);
       await tx.execute(sql`alter table ${target} enable trigger user`);
       return { count, next: JSON.parse(next.value) };
     }
