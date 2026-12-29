@@ -237,23 +237,100 @@ export function directory(
   }));
   return { items, bootstrap, offers, tree };
 }
+// 同一会话内只合并在途的游客请求。完成、失败或身份切换后重新读取。
+let pendingGuest: { scope: string; request: ReturnType<typeof readGuestDirectory> } | undefined;
 export async function loadDirectory() {
   const scope = getAuthScope();
+  const session = getAuthToken();
   const assertCurrent = () => {
-    if (scope !== getAuthScope()) throw new DOMException('会话已变更', 'AbortError');
+    if (scope !== getAuthScope() || session !== getAuthToken())
+      throw new DOMException('会话已变更', 'AbortError');
   };
-  const result = await readDirectory(assertCurrent);
+
+  if (!session) {
+    if (pendingGuest?.scope === scope) return pendingGuest.request;
+    const request = readGuestDirectory(assertCurrent);
+    pendingGuest = { scope, request };
+    try {
+      return await request;
+    } finally {
+      if (pendingGuest?.request === request) pendingGuest = undefined;
+    }
+  }
+  const store = await api(catalog, session, '/store');
+  const { pickRules } = await import('./selection');
   assertCurrent();
-  if (getAuthToken()) return result;
-  const policy = await api(
+  const pick = await pickRules(session);
+  assertCurrent();
+  const { slug } = await api(person, session, '/auth/me');
+  const info = await api(
     z.object({
-      enabled: z.boolean(),
-      overrides: z.record(z.string(), z.boolean()),
-      methods: z.array(z.string()),
+      brand: z.string(),
+      announcement: z.string(),
+      sections: navigation.nullish(),
+      presentation: z.record(z.string(), z.string()).optional(),
     }),
     '',
-    `/guest/policy?slug=${encodeURIComponent(result.bootstrap.tenant.slug ?? (await shop()))}`
+    `/shops/${slug}`
   );
+  const result = directory(
+    [
+      ...store.offers,
+      ...pick.map((row) => ({
+        sku: row.sku,
+        kind: 'card' as const,
+        title: row.title,
+        price: row.price,
+        available: row.choices?.length ?? 0,
+        selection: true,
+      })),
+    ],
+    info.brand || 'AcctHub',
+    info.announcement,
+    info.sections ?? [],
+    info.presentation
+  );
+  result.bootstrap.tenant.slug = slug;
+  assertCurrent();
+  if (!host.checkout)
+    result.bootstrap.payment_methods.push(...(await directMethods(session).catch(() => [])));
+  assertCurrent();
+  return result;
+}
+async function readGuestDirectory(assertCurrent: () => void) {
+  const slug = await shop();
+  const [data, policy] = await Promise.all([
+    api(
+      z.object({
+        offers: catalog.shape.offers,
+        brand: z.string(),
+        announcement: z.string(),
+        paused: z.boolean(),
+        sections: navigation.nullish(),
+        presentation: z.record(z.string(), z.string()).optional(),
+      }),
+      '',
+      `/shops/${slug}`
+    ),
+    api(
+      z.object({
+        enabled: z.boolean(),
+        overrides: z.record(z.string(), z.boolean()),
+        methods: z.array(z.string()),
+      }),
+      '',
+      `/guest/policy?slug=${encodeURIComponent(slug)}`
+    ),
+  ]);
+  assertCurrent();
+  const result = directory(
+    data.paused ? [] : data.offers,
+    data.brand,
+    data.announcement,
+    data.sections ?? [],
+    data.presentation
+  );
+  result.bootstrap.tenant.slug = slug;
   for (const item of result.items)
     item.require_login = !!item.require_login || !(policy.overrides[item.slug] ?? policy.enabled);
   if (!host.checkout)
@@ -266,71 +343,6 @@ export async function loadDirectory() {
           description: '',
         });
   assertCurrent();
-  return result;
-}
-async function readDirectory(assertCurrent: () => void) {
-  const session = getAuthToken();
-  if (session) {
-    const store = await api(catalog, session, '/store');
-    const { pickRules } = await import('./selection');
-    assertCurrent();
-    const pick = await pickRules(session);
-    assertCurrent();
-    const { slug } = await api(person, session, '/auth/me');
-    const info = await api(
-      z.object({
-        brand: z.string(),
-        announcement: z.string(),
-        sections: navigation.nullish(),
-        presentation: z.record(z.string(), z.string()).optional(),
-      }),
-      '',
-      `/shops/${slug}`
-    );
-    const result = directory(
-      [
-        ...store.offers,
-        ...pick.map((row) => ({
-          sku: row.sku,
-          kind: 'card' as const,
-          title: row.title,
-          price: row.price,
-          available: row.choices?.length ?? 0,
-          selection: true,
-        })),
-      ],
-      info.brand || 'AcctHub',
-      info.announcement,
-      info.sections ?? [],
-      info.presentation
-    );
-    result.bootstrap.tenant.slug = slug;
-    assertCurrent();
-    if (!host.checkout)
-      result.bootstrap.payment_methods.push(...(await directMethods(session).catch(() => [])));
-    return result;
-  }
-  const slug = await shop();
-  const data = await api(
-    z.object({
-      offers: catalog.shape.offers,
-      brand: z.string(),
-      announcement: z.string(),
-      paused: z.boolean(),
-      sections: navigation.nullish(),
-      presentation: z.record(z.string(), z.string()).optional(),
-    }),
-    '',
-    `/shops/${slug}`
-  );
-  const result = directory(
-    data.paused ? [] : data.offers,
-    data.brand,
-    data.announcement,
-    data.sections ?? [],
-    data.presentation
-  );
-  result.bootstrap.tenant.slug = slug;
   return result;
 }
 export function icon(title: string) {

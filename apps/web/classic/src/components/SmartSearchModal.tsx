@@ -44,8 +44,7 @@ export function SmartSearchModal({ open, onClose }: SmartSearchModalProps) {
     if (!dialog) return;
     if (open && !dialog.open) {
       openDialogModal(dialog);
-      const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 40);
-      return () => window.clearTimeout(focusTimer);
+      inputRef.current?.focus({ preventScroll: true });
     }
     if (!open && dialog.open) {
       void closeDialogSmoothly(dialog);
@@ -136,7 +135,7 @@ export function SmartSearchModal({ open, onClose }: SmartSearchModalProps) {
               onChange={(e) => setPrompt(e.target.value)}
               aria-label={m.srchPlaceholder}
               placeholder={m.srchPlaceholder}
-              className="acct-input flex-1"
+              className="acct-input min-w-0 flex-1"
             />
             <button
               type="submit"
@@ -193,7 +192,7 @@ export function SmartSearchModal({ open, onClose }: SmartSearchModalProps) {
                   handleClose();
                   navigate(`/item/${item.slug}`);
                 }}
-                className="w-full flex items-center justify-between gap-3 p-3 rounded-xl border text-left cursor-pointer transition-colors"
+                className="w-full flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 p-3 rounded-xl border text-left cursor-pointer transition-colors"
                 style={{
                   borderColor: 'var(--border-color)',
                   backgroundColor: 'var(--bg-canvas)',
@@ -207,7 +206,7 @@ export function SmartSearchModal({ open, onClose }: SmartSearchModalProps) {
                     size="sm"
                   />
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold truncate">{item.title}</div>
+                    <div className="text-sm font-semibold whitespace-normal wrap-anywhere">{item.title}</div>
                     <div className="text-xs truncate" style={{ color: 'var(--ink-muted)' }}>
                       {item.subtitle}
                     </div>

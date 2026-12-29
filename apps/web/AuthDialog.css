@@ -56,7 +56,10 @@
   cursor: pointer;
   color: var(--accent);
 }
-#access {
+/* 登录后会立即切换店铺或语言。保留淡入，关闭时立即退出顶层，避免旧按钮参与下一次命中测试。 */
+#access.acct-dialog {
+  transition-property: opacity;
+  transform: none;
   max-height: 92dvh;
   overflow: auto;
 }

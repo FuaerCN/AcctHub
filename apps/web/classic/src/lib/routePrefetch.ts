@@ -123,7 +123,6 @@ export function scheduleStorefrontIdlePrefetch(): () => void {
   };
   const runWarmup = () => {
     prefetchProductDetailRoute();
-    prefetchOrdersRoute();
   };
   if (typeof win.requestIdleCallback === 'function') {
     const idleId = win.requestIdleCallback(runWarmup, { timeout: 2500 });

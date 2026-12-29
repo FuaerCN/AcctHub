@@ -79,6 +79,7 @@ export function AuthDialog({
       id="access"
       className="classic acct-dialog"
       aria-labelledby="auth-dialog-title"
+      aria-describedby="auth-dialog-description"
       onCancel={(e) => {
         if (busy) e.preventDefault();
       }}
@@ -89,7 +90,11 @@ export function AuthDialog({
             <h2 id="auth-dialog-title" className="font-editorial text-2xl font-semibold">
               {register ? m.authRegisterTitle : m.authLoginTitle}
             </h2>
-            <p className="text-xs mt-1" style={{ color: 'var(--ink-secondary)' }}>
+            <p
+              id="auth-dialog-description"
+              className="text-xs mt-1"
+              style={{ color: 'var(--ink-secondary)' }}
+            >
               {register ? m.authRegisterSub : m.authLoginSub}
             </p>
           </div>
@@ -97,7 +102,8 @@ export function AuthDialog({
             type="button"
             onClick={() => modal.current?.close()}
             disabled={busy}
-            className="w-8 h-8 rounded-full inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
+            data-close-access=""
+            className="w-8 h-8 shrink-0 rounded-full inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
             style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--ink-secondary)' }}
             aria-label={m.authCloseAria}
           >

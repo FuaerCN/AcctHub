@@ -64,10 +64,10 @@ async function languagesAt(page: Page, stage: 'login' | 'buy') {
   const closeAccess = async () => {
     const dialog = page.locator('#access:modal');
     await expect(dialog).toHaveCSS('opacity', '1');
-    await expect
-      .poll(() => dialog.evaluate((el) => el.getAnimations().filter((a) => a.playState === 'running').length))
-      .toBe(0);
-    await dialog.locator('button[aria-label]').first().click();
+    await expect(dialog).toHaveCSS('transform', 'none');
+    await expect(dialog).toHaveAccessibleName(/\S/);
+    await expect(dialog).toHaveAccessibleDescription(/\S/);
+    await dialog.locator('[data-close-access]').click();
     await expect(page.locator('#access')).toBeHidden();
   };
   if (stage === 'login') await closeAccess();
@@ -162,6 +162,18 @@ try {
       await page.goto(`http://127.0.0.1:${addr.port}/`);
       await page.click('.sign');
       await page.fill('[name=slug]', slug);
+      if (project === 'webkit') {
+        // 不等待上一轮动画消退，交替检查键盘关闭和指针关闭。
+        for (let cycle = 0; cycle < 6; cycle++) {
+          const access = page.locator('#access:modal');
+          await expect(access).toBeVisible();
+          if (cycle % 2 === 0) await page.keyboard.press('Escape');
+          else await access.locator('[data-close-access]').click();
+          await expect(page.locator('#access')).toHaveCSS('display', 'none');
+          await page.locator('.sign').focus();
+          await page.keyboard.press('Enter');
+        }
+      }
       await languagesAt(page, 'login');
       await page.click('.sign');
       await page.fill('[name=email]', email);

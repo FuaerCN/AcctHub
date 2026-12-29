@@ -85,7 +85,7 @@ export function CatalogPage({
     setVisibleCount(CATALOG_RENDER_BATCH);
   }, [activeCategory, appliedQuery, activeTag]);
 
-  // 目录首屏数据就绪后，利用浏览器空闲帧预热商品详情与查单路由
+  // 目录首屏数据就绪后，利用浏览器空闲帧仅预热商品详情，查单按需加载
   useEffect(() => {
     if (loading) return;
     return scheduleStorefrontIdlePrefetch();

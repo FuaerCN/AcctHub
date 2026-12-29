@@ -4,7 +4,7 @@ import { CommerceTools } from '../../components/CommerceTools';
  */
 
 import { Loader2, Menu } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { fmt } from '../../i18n';
 import { useAdminCoreI18n } from '../../i18n/namespaces/admin-core';
@@ -20,7 +20,7 @@ import type { UserProfile } from '../../types';
 import type { EditableProduct } from '../admin-catalog/product-editor/product-editor.types';
 import type { NoticeSubTab } from '../admin-notice/AdminNoticeCenter';
 import type { AdminAgentsSubTab } from './AdminAgentsTab';
-import type { AdminSidebar as AdminSidebarType } from './AdminSidebar';
+import { AdminSidebar } from './AdminSidebar';
 import {
   type AdminOverview,
   type AdminTab,
@@ -33,9 +33,6 @@ import { buildAdminNavGroups } from './admin-nav';
 const LazyAdminOverviewDashboard = lazy(() =>
   import('../../components/AdminOverviewDashboard').then((m) => ({ default: m.AdminOverviewDashboard }))
 );
-const LazyAdminSidebar = lazy(() =>
-  import('./AdminSidebar').then((m) => ({ default: m.AdminSidebar }))
-) as unknown as typeof AdminSidebarType;
 const LazyNotFoundView = lazy(() =>
   import('../../components/NotFoundView').then((m) => ({ default: m.NotFoundView }))
 );
@@ -95,7 +92,7 @@ export function AdminPage({
   const [noticeInitialSubTab, setNoticeInitialSubTab] = useState<NoticeSubTab>('ticker');
   const [settingsInitialSubTab, setSettingsInitialSubTab] = useState<'brand' | 'risk'>('brand');
   const [ordersInitialStatus, setOrdersInitialStatus] = useState<string>('all');
-  const [isTabPending, startTabTransition] = useTransition();
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
@@ -120,16 +117,14 @@ export function AdminPage({
   const loading = isSuperAdmin && (overviewQuery.isPending || (overviewQuery.isFetching && !data));
 
   const switchTab = useCallback((nextTab: AdminTab) => {
-    startTabTransition(() => {
-      if (nextTab === 'help') {
-        setNoticeInitialSubTab('help');
-        setTab('announcements');
-      } else {
-        if (nextTab === 'agents') setAgentsInitialSubTab('list');
-        if (nextTab === 'announcements') setNoticeInitialSubTab('ticker');
-        setTab(nextTab);
-      }
-    });
+    if (nextTab === 'help') {
+      setNoticeInitialSubTab('help');
+      setTab('announcements');
+    } else {
+      if (nextTab === 'agents') setAgentsInitialSubTab('list');
+      if (nextTab === 'announcements') setNoticeInitialSubTab('ticker');
+      setTab(nextTab);
+    }
     if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'instant' });
   }, []);
 
@@ -247,17 +242,15 @@ export function AdminPage({
   return (
     <div className="max-w-[1480px] mx-auto px-4 sm:px-6 pt-4 pb-6">
       <div className="flex flex-col lg:flex-row gap-6 items-start">
-        <Suspense fallback={null}>
-          <LazyAdminSidebar
-            navGroups={navGroups}
-            activeTab={tab}
-            collapsed={sidebarCollapsed}
-            mobileOpen={mobileNavOpen}
-            onToggleCollapse={toggleSidebarCollapse}
-            onCloseMobile={closeMobileNav}
-            onSelectTab={switchTab}
-          />
-        </Suspense>
+        <AdminSidebar
+          navGroups={navGroups}
+          activeTab={tab}
+          collapsed={sidebarCollapsed}
+          mobileOpen={mobileNavOpen}
+          onToggleCollapse={toggleSidebarCollapse}
+          onCloseMobile={closeMobileNav}
+          onSelectTab={switchTab}
+        />
 
         <main className="flex-1 min-w-0 w-full min-h-[calc(100dvh-7rem)] space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -275,10 +268,13 @@ export function AdminPage({
               </button>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <h1 className="font-editorial text-2xl font-semibold truncate">{currentNav.label}</h1>
-                  {isTabPending && (
-                    <Loader2 className="w-4 h-4 animate-spin shrink-0" style={{ color: 'var(--accent)' }} />
-                  )}
+                  <h1
+                    aria-live="polite"
+                    aria-atomic="true"
+                    className="font-editorial text-2xl font-semibold truncate"
+                  >
+                    {currentNav.label}
+                  </h1>
                 </div>
                 <p className="text-xs mt-0.5 truncate" style={{ color: 'var(--ink-muted)' }}>
                   {currentNav.desc}
@@ -290,6 +286,7 @@ export function AdminPage({
           <Suspense
             fallback={
               <div
+                role="status"
                 className="paper-card rounded-2xl p-12 min-h-[60vh] flex items-center justify-center gap-2 text-xs"
                 style={{ color: 'var(--ink-muted)' }}
               >
@@ -319,19 +316,19 @@ export function AdminPage({
                 onNavigate={(nextTab) => {
                   if (nextTab === 'agents:withdrawals') {
                     setAgentsInitialSubTab('withdrawals');
-                    startTabTransition(() => setTab('agents'));
+                    setTab('agents');
                     if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'instant' });
                     return;
                   }
                   if (nextTab === 'settings:risk') {
                     setSettingsInitialSubTab('risk');
-                    startTabTransition(() => setTab('settings'));
+                    setTab('settings');
                     if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'instant' });
                     return;
                   }
                   if (nextTab === 'orders:risk_review') {
                     setOrdersInitialStatus('risk_review');
-                    startTabTransition(() => setTab('orders'));
+                    setTab('orders');
                     if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'instant' });
                     return;
                   }
