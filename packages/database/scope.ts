@@ -2,10 +2,11 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 
-const visits = new AsyncLocalStorage<string>();
-export function withVisit<T>(id: string, work: () => T) {
+const visits = new AsyncLocalStorage<{ id: string; source: string }>();
+export function withVisit<T>(id: string, work: () => T, channel = 'direct') {
   validate(id);
-  return visits.run(id, work);
+  const source = ['search', 'social', 'campaign', 'referral'].includes(channel) ? channel : 'direct';
+  return visits.run({ id, source }, work);
 }
 const context = new AsyncLocalStorage<string>();
 
@@ -23,7 +24,7 @@ function bind(tx: Transaction, tenant: string) {
   const visit = visits.getStore();
   return tx.execute(
     visit
-      ? sql`select set_config('accthub.tenant',${tenant},true),set_config('accthub.visit',${visit},true)`
+      ? sql`select set_config('accthub.tenant',${tenant},true),set_config('accthub.visit',${visit.id},true),set_config('accthub.visit_source',${visit.source},true)`
       : sql`select set_config('accthub.tenant',${tenant},true)`
   );
 }

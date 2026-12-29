@@ -58,7 +58,7 @@ export function installPublicReceipts(app: App, db: Db) {
     if ((mappedSlug(c.req.url) ?? slug) !== slug) return c.json(denied, 403);
     const tenant = await shopTenant(db, slug);
     if (tenant && (await allowance(db, `product-view:${tenant}:${clientAddress(c.req.raw) ?? 'local'}`, 120)))
-      await recordView(db, tenant, sku, c.req.header('X-Visit-Source') ?? 'direct');
+      await recordView(db, tenant, sku);
     return c.json({ ok: true });
   });
   app.post('/api/guest/quote', async (c) => {

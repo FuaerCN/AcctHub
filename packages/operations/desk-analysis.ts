@@ -108,11 +108,11 @@ export function orderBook(tenant: string) {
  )`;
 }
 
-export async function recordView(db: Db, tenant: string, sku: string, source: string) {
+export async function recordView(db: Db, tenant: string, sku: string) {
   await db.execute(sql`with counted as (insert into product_views(tenant,sku,day,hits)
  select tenant,sku,(now() at time zone 'UTC')::date,1 from offers join tenants using(tenant)
  where tenant=${tenant} and sku=${sku} and published and not restricted and not paused and archived_at is null
- on conflict(tenant,day,sku) do update set hits=product_views.hits+1 returning tenant,sku) insert into product_visits(tenant,sku,visit,source) select tenant,sku,nullif(current_setting('accthub.visit',true),'')::uuid,${['search', 'social', 'campaign', 'referral'].includes(source) ? source : 'direct'} from counted where nullif(current_setting('accthub.visit',true),'') is not null on conflict do nothing`);
+ on conflict(tenant,day,sku) do update set hits=product_views.hits+1 returning tenant,sku) insert into product_visits(tenant,sku,visit,source) select tenant,sku,nullif(current_setting('accthub.visit',true),'')::uuid,current_setting('accthub.visit_source',true) from counted where nullif(current_setting('accthub.visit',true),'') is not null on conflict do nothing`);
 }
 
 export async function expireVisits(db: Db) {

@@ -488,3 +488,25 @@ it('标价资金不足但券后刚好覆盖，按最终价保留本店收款', a
     await close();
   }
 });
+
+it('成本突破协议价由供应方处理，恢复保本后双方待办同步清除', async () => {
+  const { client, scoped, a, b, root, source, sign, close } = await setup();
+  try {
+    const { id } = await sign(a, b, source, '5000', '6500');
+    const task = async (shop: typeof a) =>
+      withTenant(shop.tenant, async () =>
+        (await incidents(scoped, shop.tenant, { page: 1, kind: 'supply' })).items.find(
+          (r) => r.ref === `terms:${id}`
+        )
+      );
+    await client`update offers set cost=5500 where tenant=${a.tenant} and sku=${source}`;
+    expect(await task(a)).toMatchObject({ routing: { type: 'terms', actionable: true } });
+    expect(await task(b)).toMatchObject({ routing: { type: 'terms', actionable: false } });
+    expect(await task(root)).toBeUndefined();
+    await client`update offers set cost=5000 where tenant=${a.tenant} and sku=${source}`;
+    expect(await task(a)).toBeUndefined();
+    expect(await task(b)).toBeUndefined();
+  } finally {
+    await close();
+  }
+});

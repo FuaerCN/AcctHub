@@ -329,3 +329,30 @@ it('同店多岗位按会话切换，另一会话不叠加权限', async () => {
   expect((await asUser(other)(`customers/${buyer}`, note)).status).toBe(403);
   expect((await asUser(token)(`customers/${buyer}`, note)).status).toBe(200);
 });
+
+it('下单先于浏览上报，迟到浏览和重试不覆盖来源，取消订单只计发起', async () => {
+  const { tenant, buyer, sku, admin } = await setup();
+  const requestId = randomUUID(),
+    visit = randomUUID();
+  const start = () =>
+    withVisit(
+      visit,
+      () =>
+        withTenant(tenant, () =>
+          openCheckout(tenantDatabase(db), { tenant, buyer }, { requestId, sku, expectedCents: '500' })
+        ),
+      'social'
+    );
+  await start();
+  await start();
+  await cancelCheckout(db, { tenant, buyer }, requestId);
+  const journey = [{ source: 'social', visitors: 1, started: 1, paid: 0, claimed: 0, refunded: 0 }];
+  expect((await (await admin('analysis')).json()).journey).toEqual(journey);
+  const response = await app.request('/api/guest/view', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'X-Visit': visit, 'X-Visit-Source': 'campaign' },
+    body: JSON.stringify({ slug: tenant, sku }),
+  });
+  expect(response.status).toBe(200);
+  expect(await (await admin('analysis')).json()).toMatchObject({ journey, total: { views: 1 } });
+});
