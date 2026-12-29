@@ -64,6 +64,14 @@ export const storefrontApi = {
   ): Promise<{ product: Product; access_locked?: boolean; open_group_buys?: PublicGroupBuySessionDto[] }> => {
     const product = (await loadDirectory()).items.find((p) => p.slug === slug);
     if (!product) throw new Error('NOT_FOUND');
+    void shop()
+      .then((slug) =>
+        api(z.object({ ok: z.literal(true) }), '', '/guest/view', {
+          method: 'POST',
+          body: JSON.stringify({ slug, sku: skuFor(product.id) }),
+        })
+      )
+      .catch(() => undefined);
     const token = getAuthToken();
     if (!token || product.collector) return { product };
     const { items } = await api(

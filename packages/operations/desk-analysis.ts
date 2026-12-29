@@ -27,24 +27,22 @@ export async function deskAnalysis(
   where p.tenant=${tenant} and p.created_at>=period.since ${sku ? sql`and p.sku=${sku}` : sql``}
    and not exists(select 1 from checkouts c where c.tenant=p.tenant and c.order_id=p.id)
  ), paid as (
-  select p.id,p.sku,p.state,p.kind from starts s join purchases p on p.id=s.id and p.sku=s.sku where p.tenant=${tenant}
+  select p.id,p.sku,p.state,p.kind,p.created_at from starts s join purchases p on p.id=s.id and p.sku=s.sku where p.tenant=${tenant}
  ), ${orderBook(tenant)}, facts as (
   select s.sku,s.direct,p.id,p.state,r.order_id as revoked,b.sales,coalesce(b.cost,0)+coalesce(ch.net_fee,0) as cost,b.refunds,b.commission,b.incentives,b.compensation,b.replacements,
-  ${batch ? sql`card.batch_id` : sql`null::uuid`} as batch
+  ${batch ? sql`card.batch_id` : sql`null::uuid`} as batch, case when p.state='claimed' and r.order_id is null and batch.acquired_at<=p.created_at then extract(epoch from p.created_at-batch.acquired_at)/86400 end as age
   from starts s left join paid p on p.id=s.id
   left join order_charges ch on ch.tenant=${tenant} and ch.id=p.id
   left join book b on b.id=p.id
   left join order_reversals r on r.tenant=${tenant} and r.order_id=p.id
-  ${
-    batch
-      ? sql`left join stock_cards card on card.tenant=${tenant} and card.sku=p.sku and p.kind='card' and card.id=coalesce(
+  left join stock_cards card on card.tenant=${tenant} and card.sku=p.sku and p.kind='card' and card.id=coalesce(
     (select e.old_card from support_events e where e.tenant=${tenant} and e.order_id=p.id and e.action='replace' order by e.revision limit 1),
     (select c.id from stock_cards c where c.tenant=${tenant} and c.order_id=p.id)
-  )`
-      : sql``
-  }
+  )
+  left join inventory_batches batch on batch.tenant=card.tenant and batch.sku=card.sku and batch.id=card.batch_id
+
  ), sums as (
-  select sku,batch,count(*) filter(where direct)::int as direct,count(*)::int as started,count(id)::int as paid,
+  select sku,batch,round(avg(age),2)::float as age,count(*) filter(where direct)::int as direct,count(*)::int as started,count(id)::int as paid,
    count(*) filter(where state='claimed')::int as claimed,
    count(*) filter(where state='claimed' and revoked is null)::int as retained,
    coalesce(sum(sales),0) as sales,coalesce(sum(cost),0) as cost,coalesce(sum(refunds),0) as refunds,
@@ -56,7 +54,7 @@ export async function deskAnalysis(
   union all
   (select * from sums where sku is not null order by sales desc,sku,batch nulls last limit 21 offset ${(page - 1) * 20})
  )
- select s.sku,s.batch,o.title,s.direct,s.started,s.paid,s.claimed,s.retained,s.sales::text,s.cost::text,s.refunds::text,
+ select s.sku,s.batch,s.age,case when s.sku is null or ${!batch} then (select coalesce(sum(v.hits),0)::float from product_views v,period where v.tenant=${tenant} and v.day>=(period.since at time zone 'UTC')::date and (s.sku is null or v.sku=s.sku) ${sku ? sql`and v.sku=${sku}` : sql``}) end as views,o.title,s.direct,s.started,s.paid,s.claimed,s.retained,s.sales::text,s.cost::text,s.refunds::text,
  s.commission::text,s.incentives::text,s.compensation::text,s.replacements::text,
  (s.sales-s.cost-s.commission-s.incentives-s.compensation-s.replacements)::text as profit
  from shown s left join offers o on o.tenant=${tenant} and o.sku=s.sku
@@ -96,4 +94,11 @@ export function orderBook(tenant: string) {
    sum(case when debit='warranty_cost' then cents else 0 end) as replacements
   from refs join ledger_entries using(event) where tenant=${tenant} group by id
  )`;
+}
+
+export async function recordView(db: Db, tenant: string, sku: string) {
+  await db.execute(sql`insert into product_views(tenant,sku,day,hits)
+ select tenant,sku,(now() at time zone 'UTC')::date,1 from offers join tenants using(tenant)
+ where tenant=${tenant} and sku=${sku} and published and not restricted and not paused and archived_at is null
+ on conflict(tenant,day,sku) do update set hits=product_views.hits+1`);
 }

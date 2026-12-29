@@ -17,6 +17,14 @@ function words(lang: string) {
     none: w('无可归属批次', '無可歸屬批次', 'Unassigned batch', 'ロット不明', '로트 미지정'),
     direct: w('直接购买', '直接購買', 'Direct orders', '直接購入', '직접 구매'),
     conversion: w('预留转支付', '預留轉支付', 'Paid reservations', '確保から決済', '예약 후 결제'),
+    views: w('详情浏览次数', '詳情瀏覽次數', 'Detail views', '詳細表示回数', '상세 조회 수'),
+    age: w(
+      '首发卡平均在库天数',
+      '首發卡平均在庫天數',
+      'Average days in stock before first sale',
+      '初回販売までの平均在庫日数',
+      '첫 판매 전 평균 재고 일수'
+    ),
     started: w('发起', '發起', 'Started', '開始', '시작'),
     paid: w('已支付', '已支付', 'Paid', '支払済み', '결제 완료'),
     claimed: w('已领取', '已領取', 'Claimed', '受取済み', '수령 완료'),
@@ -44,6 +52,8 @@ function words(lang: string) {
 
 const cents = z.string().regex(/^-?\d+$/);
 const metrics = z.object({
+  views: z.number().nullable(),
+  age: z.number().nullable(),
   direct: z.number(),
   started: z.number(),
   paid: z.number(),
@@ -111,11 +121,27 @@ export default function DeskAnalysis({ session, lang, t }: Props & { lang: strin
       </div>
     );
   }
-  function split(row: { started: number; direct: number; paid: number }) {
+  function split(row: {
+    views: number | null;
+    age: number | null;
+    started: number;
+    direct: number;
+    paid: number;
+  }) {
     const held = row.started - row.direct,
       paid = row.paid - row.direct;
     return (
       <p>
+        {row.views !== null && (
+          <>
+            {labels.views} {row.views} ·{' '}
+          </>
+        )}
+        {row.age !== null && (
+          <>
+            {labels.age} {row.age} ·{' '}
+          </>
+        )}{' '}
         {labels.direct} {row.direct} · {labels.conversion}{' '}
         {held
           ? `${paid}/${held} (${(paid / held).toLocaleString(lang, { style: 'percent', maximumFractionDigits: 1 })})`

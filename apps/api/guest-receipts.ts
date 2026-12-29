@@ -12,6 +12,7 @@ import {
   shopTenant,
 } from '../../packages/identity/receipt.ts';
 import { enabled } from '../../packages/mail/index.ts';
+import { recordView } from '../../packages/operations/desk-analysis.ts';
 import { mappedSlug } from '../../packages/sites/index.ts';
 import { getForm } from '../../packages/store/forms.ts';
 import { guestOrders, guestTender } from '../../packages/store/guest-orders.ts';
@@ -49,6 +50,16 @@ export function installPublicReceipts(app: App, db: Db) {
     const tenant = await shopTenant(db, slug);
     if (!tenant || (mappedSlug(c.req.url) ?? slug) !== slug) return c.json(denied, 403);
     return c.json(await getForm(db, tenant, sku));
+  });
+  app.post('/api/guest/view', async (c) => {
+    const data = purchase.strict().safeParse(await c.req.json().catch(() => null));
+    if (!data.success) return c.json(invalid, 400);
+    const { slug, sku } = data.data;
+    if ((mappedSlug(c.req.url) ?? slug) !== slug) return c.json(denied, 403);
+    const tenant = await shopTenant(db, slug);
+    if (tenant && (await allowance(db, `product-view:${tenant}:${clientAddress(c.req.raw) ?? 'local'}`, 120)))
+      await recordView(db, tenant, sku);
+    return c.json({ ok: true });
   });
   app.post('/api/guest/quote', async (c) => {
     const data = purchase

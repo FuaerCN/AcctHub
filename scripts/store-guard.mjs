@@ -174,6 +174,7 @@ const writers = {
   notifications: ['packages/operations', 'packages/content'],
   notification_reads: ['packages/operations'],
   price_alerts: ['packages/operations'],
+  product_views: ['packages/operations'],
   staff_assignments: ['packages/identity'],
   asset_rules: ['packages/assets'],
   asset_favorites: ['packages/assets'],
@@ -280,7 +281,13 @@ const extraReaders = {
   asset_renewals: ['packages/returns'],
   support_credits: ['packages/store', 'packages/returns', 'packages/finance', 'packages/operations'],
   checkout_refunds: ['packages/operations', 'packages/returns'],
-  inventory_batches: ['packages/upstream', 'packages/support', 'packages/pricing', 'packages/sites'],
+  inventory_batches: [
+    'packages/operations',
+    'packages/upstream',
+    'packages/support',
+    'packages/pricing',
+    'packages/sites',
+  ],
   sellable_cards: [
     'packages/upstream',
     'packages/store',
