@@ -43,12 +43,12 @@ it('独立巡检记录异常并在恢复后保留历史，不改动资金事实'
   await db.execute(sql`INSERT INTO tenants VALUES(${tenant},${tenant})`);
   await db.execute(sql`INSERT INTO ledger_balances VALUES (${tenant},'demo',1)`);
   const dates = period.parse({ from: '2028-03-01', to: '2028-03-02' });
-  await runSentinel(db);
+  await runSentinel(db, tenant);
   const alert = await reports(db, tenant, dates);
   expect(alert.status).toMatchObject({ issues: 1, stale: false });
   expect(alert.alerts[0]).toMatchObject({ issues: 1, samples: { wallets: ['demo'] } });
   await db.execute(sql`DELETE FROM ledger_balances WHERE tenant=${tenant} AND account='demo'`);
-  await runSentinel(db);
+  await runSentinel(db, tenant);
   const fixed = await reports(db, tenant, dates);
   expect(fixed.status).toMatchObject({ issues: 0 });
   expect(fixed.alerts).toHaveLength(1);
@@ -63,7 +63,7 @@ it('巡检水位并发更新导致快照冲突时，以新事务核对且只记�
     await client.begin(async (tx) => {
       const [{ pid }] = await tx`select pg_backend_pid() as pid`;
       await tx`insert into finance_status values (${tenant},now(),0)`;
-      pending = runSentinel(db);
+      pending = runSentinel(db, tenant);
       const deadline = Date.now() + 10000;
       while (Date.now() < deadline) {
         const [row] =

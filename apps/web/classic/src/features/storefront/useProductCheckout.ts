@@ -428,12 +428,20 @@ export function useProductCheckout({
         toast.error(sf.checkoutNotFound, { alertRole: false });
       }
     } catch (err) {
-      if (err instanceof ApiRequestError && err.status >= 400 && err.status < 500) {
+      if (
+        (err instanceof ApiRequestError && err.status >= 400 && err.status < 500) ||
+        (err instanceof Error && err.message === 'BELOW_COST')
+      ) {
         if (latestScopeRef.current === reqScope) resetCheckoutProof();
         else saveCheckoutProof(reqScope, null);
       }
       if (latestScopeRef.current !== reqScope || checkoutSeqRef.current !== reqSeq) return;
-      const msg = err instanceof Error ? err.message : sf.errOrderFailed;
+      const msg =
+        err instanceof Error
+          ? err.message === 'BELOW_COST'
+            ? guestText.unavailablePrice
+            : err.message
+          : sf.errOrderFailed;
       setSubmitError(msg);
       toast.error(msg, { alertRole: false });
     } finally {
@@ -577,7 +585,10 @@ export function useProductCheckout({
       acceptCheckout(res);
       return 'settled';
     } catch (err) {
-      if (err instanceof ApiRequestError && err.status >= 400 && err.status < 500) {
+      if (
+        (err instanceof ApiRequestError && err.status >= 400 && err.status < 500) ||
+        (err instanceof Error && err.message === 'BELOW_COST')
+      ) {
         if (latestScopeRef.current === reqScope) resetCheckoutProof();
         else saveCheckoutProof(reqScope, null);
       }
@@ -586,21 +597,26 @@ export function useProductCheckout({
         line &&
         ((!user && !guestReceipts().some((r) => r.requestId === requestId)) ||
           (err instanceof Error &&
-            ['INVALID', 'FORBIDDEN', 'STORAGE', 'OUT_OF_STOCK', 'INSUFFICIENT'].includes(err.message)))
+            ['INVALID', 'FORBIDDEN', 'STORAGE', 'OUT_OF_STOCK', 'INSUFFICIENT', 'BELOW_COST'].includes(
+              err.message
+            )))
       )
         updateCart(cart, product.slug, 'release', requestId);
-      const msg = user
-        ? err instanceof Error
-          ? err.message
-          : sf.errOrderFailed
-        : err instanceof Error && err.message === 'STORAGE'
-          ? guestText.storage
-          : guestReceipts().some(
-                (row) =>
-                  row.requestId === proof.idempotency_key.replace(/^ord_/, '') && row.sku === product.slug
-              )
-            ? guestText.pending
-            : guestText.invalid;
+      const msg =
+        err instanceof Error && err.message === 'BELOW_COST'
+          ? guestText.unavailablePrice
+          : user
+            ? err instanceof Error
+              ? err.message
+              : sf.errOrderFailed
+            : err instanceof Error && err.message === 'STORAGE'
+              ? guestText.storage
+              : guestReceipts().some(
+                    (row) =>
+                      row.requestId === proof.idempotency_key.replace(/^ord_/, '') && row.sku === product.slug
+                  )
+                ? guestText.pending
+                : guestText.invalid;
       setSubmitError(msg);
       toast.error(msg, { alertRole: false });
       return 'settled';

@@ -3,8 +3,10 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { inspect } from './reconcile.ts';
 
 /** 各租户采用独立快照及互斥锁。失败不推进水位，也不影响其余租户。 */
-export async function runSentinel(db: PostgresJsDatabase) {
-  const tenants = await db.execute<{ tenant: string }>(sql`SELECT tenant FROM tenants ORDER BY tenant`);
+export async function runSentinel(db: PostgresJsDatabase, shop?: string) {
+  const tenants = await db.execute<{ tenant: string }>(
+    sql`SELECT tenant FROM tenants WHERE ${shop ?? null}::uuid IS NULL OR tenant=${shop ?? null}::uuid ORDER BY tenant`
+  );
   let checked = 0;
   let alerts = 0;
   let failures = 0;
