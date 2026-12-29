@@ -43,7 +43,8 @@ export async function reserveSupply(
   sku: string,
   cost: string,
   instant: boolean,
-  fromCollection: boolean
+  fromCollection: boolean,
+  collector?: string | null
 ) {
   const [s] = await tx.execute<{
     parent: string;
@@ -64,7 +65,7 @@ export async function reserveSupply(
     const [agent] = await db.execute(
       sql`select 1 from accounts a left join branch_policy p using(tenant) left join branch_controls c using(tenant,buyer)
 where a.tenant=${s.parent} and a.buyer=${s.agent} and a.role='agent' and not a.suspended
-and coalesce((p.rules->>'saas_allow_own_payment_global')::boolean,true) and coalesce(c.allow_payment,true) for share of a`
+and (${collector === s.parent} or (coalesce((p.rules->>'saas_allow_own_payment_global')::boolean,true) and coalesce(c.allow_payment,true))) for share of a`
     );
     if (!agent) throw new Conflict('STALE');
     const order = await buy(

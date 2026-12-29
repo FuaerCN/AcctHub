@@ -41,29 +41,23 @@ export async function partnershipList(db: Db, a: Actor) {
     async (tx) => {
       const { slug: shop, balance } = await merchant(tx, a);
       const products =
-        await tx.execute(sql`select o.sku,o.title,o.category,o.price::text,o.cost::text,o.warranty_days as warranty,o.available
+        await tx.execute(sql`select o.sku,o.title,o.category,o.price::text,o.cost::text,o.warranty_days as warranty,saleable_stock(o.tenant,o.sku) as available
    from offers o where o.tenant=${a.tenant} and o.kind='license' and o.instant and o.published and not o.restricted
    and not exists(select from consignment_offers c where c.tenant=o.tenant and c.sku=o.sku)
    and not exists(select from asset_rules r where r.tenant=o.tenant and r.sku=o.sku)
    order by o.title,o.sku`);
-      const contracts = await tx.execute(sql`with recursive history as (
-     select * from supply_agreements where supplier=${a.tenant} or retailer=${a.tenant}
-   ), chain(id,shop,product,remaining,hop) as (
-     select id,supplier,source,case when state='ended' or expires<=now() then 0 else units-used end,0 from history
-     union all
-     select c.id,r.supplier,r.source,case when r.state='active' and r.expires>now() and o.published then least(c.remaining,o.available,r.units-r.used) else 0 end,c.hop+1
-     from chain c join supply_agreements r on r.retailer=c.shop and r.sku=c.product
-     join offers o on o.tenant=c.shop and o.sku=c.product where c.hop<8
-   ), stock as (
-     select c.id,min(case when o.published and not t.paused then least(c.remaining,o.available) else 0 end)::int as units
-     from chain c join offers o on o.tenant=c.shop and o.sku=c.product join tenants t on t.tenant=o.tenant group by c.id
-   )
-   select r.id,r.version,s.slug as supplier,t.slug as retailer,r.source,o.title,o.category,r.sku,r.cents::text,
-   r.units,r.used,r.depth,r.warranty,r.expires,r.state,r.terms,r.retailer=${a.tenant} as incoming,k.units as stock,
+      const contracts =
+        await tx.execute(sql`select r.id,r.version,s.slug as supplier,t.slug as retailer,r.source,o.title,o.category,r.sku,r.cents::text,
+   r.units,r.used,r.depth,r.warranty,r.expires,r.state,r.terms,r.retailer=${a.tenant} as incoming,case when s.paused or r.state='ended' or r.expires<=now() or o.cost>r.cents or o.variant<>r.variant or o.warranty_days<r.warranty then 0
+   else least(r.units-r.used,saleable_stock(r.supplier,r.source)) end as stock,
+   case when not s.paused and d.sku is not null and d.archived_at is null and r.state='active' and r.expires>now() and o.published and not o.restricted then
+    jsonb_build_object('local',jsonb_build_object('title',d.title,'category',d.category,'description',d.description,'revision',d.version),
+     'source',jsonb_build_object('title',o.title,'category',o.category,'description',o.description,'revision',o.version)) end as preview,
    case when d.published then 'published' else d.listing_state end as "listingState"
-   from history r join tenants s on s.tenant=r.supplier join tenants t on t.tenant=r.retailer
-   join offers o on o.tenant=r.supplier and o.sku=r.source join stock k on k.id=r.id
+   from supply_agreements r join tenants s on s.tenant=r.supplier join tenants t on t.tenant=r.retailer
+   join offers o on o.tenant=r.supplier and o.sku=r.source
    left join offers d on d.tenant=r.retailer and d.sku=r.sku and d.tenant=${a.tenant}
+   where r.supplier=${a.tenant} or r.retailer=${a.tenant}
    order by r.proposed_at desc,r.id`);
       const orders = await tx.execute(sql`select s.id, a.version, o.title, t.slug as partner, s.cents::text,
         s.retailer=${a.tenant} as incoming, s.requested_at is not null as requested, s.returned
@@ -122,7 +116,7 @@ async function sourceItem(tx: Db, supplier: string, source: string, cents: strin
   }>(sql`
    select warranty_days as warranty,variant,family,description,category from offers o
    where tenant=${supplier} and sku=${source} and kind='license' and instant and published and not restricted
-   and cost<=${cents} and available>=${units}
+   and cost<=${cents} and saleable_stock(o.tenant,o.sku)>=${units}
    and not exists(select from consignment_offers c where c.tenant=o.tenant and c.sku=o.sku)
    and not exists(select from asset_rules r where r.tenant=o.tenant and r.sku=o.sku)
    and not exists(select from tenants t where t.tenant=o.tenant and t.paused)
@@ -293,6 +287,37 @@ export function settleBooks(db: Db, a: Actor, input: z.infer<typeof settlementIn
  where debtor=${debtor} and creditor=${creditor} and not blocked and cents=${a.tenant === debtor ? cents : `-${cents}`}
  on conflict do nothing returning id`);
     if (!entry) throw new Conflict('STALE');
+    return { ok: true };
+  });
+}
+
+export const syncInput = decision.extend({
+  field: z.enum(['title', 'category', 'description']),
+  source: z.int().positive(),
+  local: z.int().positive(),
+});
+
+// 只取确认时预览的字段，任一方已更新则重新预览。保留店铺自己的售价和交付配置。
+export function syncListing(db: Db, a: Actor, id: string, input: z.infer<typeof syncInput>) {
+  return db.transaction(async (tx) => {
+    if ((await merchant(tx, a, true)).paused) throw new Conflict('FORBIDDEN');
+    const [contract] = await tx.execute<{ sku: string; supplier: string; source: string }>(sql`
+    select sku,supplier,source from supply_agreements where id=${id} and retailer=${a.tenant}
+    and version=${input.version} and state='active' and expires>clock_timestamp() for share`);
+    if (!contract) throw new Conflict('NOT_FOUND');
+    const [source] = await tx.execute<{ title: string; category: string; description: string }>(sql`
+    select o.title,o.category,o.description from offers o join tenants t using(tenant)
+    where o.tenant=${contract.supplier} and o.sku=${contract.source} and o.version=${input.source}
+    and o.published and not o.restricted and not t.paused for share of o,t`);
+    if (!source) throw new Conflict('STALE');
+    const field = input.field;
+    const [saved] = await tx.execute(sql`update offers set
+    title=case when ${field === 'title'} then ${source.title} else title end,
+    category=case when ${field === 'category'} then ${source.category} else category end,
+    description=case when ${field === 'description'} then ${source.description} else description end,
+    version=version+1
+    where tenant=${a.tenant} and sku=${contract.sku} and version=${input.local} and archived_at is null returning sku`);
+    if (!saved) throw new Conflict('STALE');
     return { ok: true };
   });
 }

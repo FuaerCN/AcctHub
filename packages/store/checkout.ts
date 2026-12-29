@@ -165,7 +165,8 @@ export async function openCheckout(db: Db, actor: Actor, input: BuyCommand, addr
       input.sku,
       item.cost,
       item.instant,
-      input.acceptStandby === true
+      input.acceptStandby === true,
+      input.collector
     );
     await tx.execute(sql`insert into checkouts(withheld,collector,supply_order,source_address,instant,list_price,tenant,buyer,request_id,sku,title,kind,price,cost,discount,coupon,promo_cents,warranty_days)
       values(${input.acceptStandby ?? false},${input.collector ?? null},${supply},${address ?? null},${item.instant},${item.retail},${tenant},${buyer},${input.requestId},${input.sku},${item.title},${item.kind},${price},${item.cost},${discount},${input.coupon ?? null},${input.promoCents ?? '0'},${item.warranty_days})`);

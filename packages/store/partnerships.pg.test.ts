@@ -5,6 +5,7 @@ import { expect, it } from 'vitest';
 import { platformDatabase, tenantDatabase, withTenant } from '../database/scope.ts';
 import { inspect } from '../finance/reconcile.ts';
 import { balance, post } from '../ledger/index.ts';
+import { storefront } from '../sites/index.ts';
 import { cancelCheckout, openCheckout } from './checkout.ts';
 import { buy } from './index.ts';
 import {
@@ -14,8 +15,10 @@ import {
   propose,
   settleBooks,
   supplyReturn,
+  syncListing,
   terminate,
 } from './partnerships.ts';
+import { snapshot } from './read.ts';
 import { preparePayment, receive } from './tenders.ts';
 
 async function setup() {
@@ -235,6 +238,80 @@ values(${id},${tenant},${buyer},${p.requestId},'reserve-delegated','202688883800
     expect(await balance(db, root.tenant, 'bank')).toBe(6300n);
     expect(await wallet()).toBe(0n);
     for (const shop of [root, a, b]) expect(await inspect(db, shop.tenant)).toMatchObject({ count: 0 });
+  } finally {
+    await close();
+  }
+});
+
+it('游客、会员及转供方看到相同的可售上限，配额不计入自有存货', async () => {
+  const { client, db, scoped, close, root, a, b, customer, source, sign } = await setup();
+  try {
+    const first = await sign(a, b, source, '5000', '6500', 1);
+    const second = await sign(b, root, first.sku, '6500', '9000');
+    const check = async (available: number) => {
+      expect((await storefront(db, root.tenant)).offers).toMatchObject([{ sku: second.sku, available }]);
+      expect((await withTenant(root.tenant, () => snapshot(scoped, customer))).offers).toMatchObject([
+        { sku: second.sku, available },
+      ]);
+      expect((await partnershipList(db, b)).products).toMatchObject([{ sku: first.sku, available }]);
+    };
+    await check(1);
+    await client.begin(async (tx) => {
+      await tx`select set_config('accthub.tenant', 'system', true)`;
+      expect(
+        await tx`select owned_stock(${a.tenant})::text as owned,owned_stock(${b.tenant})::text as quota`
+      ).toMatchObject([{ owned: '6000', quota: '0' }]);
+      await tx`select set_config('accthub.tenant', ${b.tenant}, true)`;
+      expect(await tx`select saleable_stock(${a.tenant},${source}) as other`).toMatchObject([{ other: 0 }]);
+    });
+    await client`update offers set available=0 where tenant=${a.tenant} and sku=${source}`;
+    await check(0);
+    await client`update offers set available=5,cost=5500 where tenant=${a.tenant} and sku=${source}`;
+    await check(0);
+    await client`update offers set cost=3000 where tenant=${a.tenant} and sku=${source}`;
+    await check(1);
+    await client`update tenants set paused=true where tenant=${a.tenant}`;
+    await check(0);
+  } finally {
+    await close();
+  }
+});
+
+it('同步选品资料须双方版本一致，保留独立售价并重新执行重要变更审核', async () => {
+  const { client, db, close, a, b, source, sign } = await setup();
+  try {
+    const { id, sku } = await sign(a, b, source, '5000', '6500');
+    await client`update listing_policies set mode='material',version=version+1 where branch=${b.tenant}`;
+    const preview = async () => {
+      const [r] = (await partnershipList(db, b)).contracts;
+      const v = r.preview as { local: { revision: number }; source: { revision: number } };
+      return {
+        version: 1,
+        local: v.local.revision,
+        source: v.source.revision,
+        field: 'description' as const,
+      };
+    };
+    expect((await partnershipList(db, a)).contracts[0].preview).toBeNull();
+    const original = await preview();
+    await client`update offers set description='更新说明',version=version+1 where tenant=${a.tenant} and sku=${source}`;
+    await expect(syncListing(db, b, id, original)).rejects.toThrow('STALE');
+    const current = await preview();
+    await expect(syncListing(db, a, id, current)).rejects.toThrow('NOT_FOUND');
+    await syncListing(db, b, id, current);
+    await expect(syncListing(db, b, id, current)).rejects.toThrow('STALE');
+    expect(
+      await client`select title,description,price::text,available,published,listing_state from offers where tenant=${b.tenant} and sku=${sku}`
+    ).toMatchObject([
+      {
+        title: '销售',
+        description: '更新说明',
+        price: '6500',
+        available: 1,
+        published: false,
+        listing_state: 'pending',
+      },
+    ]);
   } finally {
     await close();
   }

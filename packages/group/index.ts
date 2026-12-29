@@ -9,7 +9,7 @@ export function listGroups(db: Db, { tenant, buyer }: Actor) {
  select ${offerForm} as form,g.id,g.sku,o.title,o.kind,g.goal,g.deadline,g.price::text,g.state,
    (select count(*)::int from purchases where tenant=g.tenant and group_id=g.id) as joined,
    exists(select 1 from purchases where tenant=g.tenant and group_id=g.id and buyer=${buyer}) as mine,
-   (g.state='open' and g.deadline>statement_timestamp() and g.price<o.price and g.price>=o.cost and o.available>0) as available
+   (g.state='open' and g.deadline>statement_timestamp() and g.price<o.price and g.price>=o.cost and saleable_stock(o.tenant,o.sku)>0) as available
  from group_sales g join offers o using(tenant,sku)
  where g.tenant=${tenant} and g.state='open' and o.published and not o.restricted
  order by mine desc,g.deadline,g.id`);

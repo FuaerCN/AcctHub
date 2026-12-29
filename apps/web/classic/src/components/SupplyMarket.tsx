@@ -7,6 +7,7 @@ import {
   type Invitation,
   type Market,
   partnerships,
+  type SyncField,
   type TransferCommand,
 } from '../api/partnerships';
 import { invalidateOuterStorefrontQueries } from '../app/query-client';
@@ -24,6 +25,7 @@ const views = ['incoming', 'outgoing', 'propose'] as const;
 type View = (typeof views)[number];
 type Item = { row: Contract; title: string; price: string };
 type Action =
+  | { sync: Contract; field: SyncField; summary: string }
   | { transfer: TransferCommand; summary: string }
   | { order: Market['orders'][number]; refund: 'request' | 'approve' | 'reject' }
   | { invite: Invitation; preview: string }
@@ -79,37 +81,43 @@ function MarketPanel({ branch }: { branch: boolean }) {
     let changed = 0;
     try {
       const title =
-        'transfer' in action
-          ? t[action.transfer.action]
-          : 'order' in action
-            ? t[action.refund]
-            : 'invite' in action
-              ? t.propose
-              : 'end' in action
-                ? t.end
-                : t.accept;
+        'sync' in action
+          ? t.sync
+          : 'transfer' in action
+            ? t[action.transfer.action]
+            : 'order' in action
+              ? t[action.refund]
+              : 'invite' in action
+                ? t.propose
+                : 'end' in action
+                  ? t.end
+                  : t.accept;
       const description =
-        'transfer' in action
+        'sync' in action
           ? action.summary
-          : 'order' in action
-            ? `@${action.order.partner} · ${action.order.title} · ¥${decimal(action.order.cents)} · ${action.order.id}`
-            : 'invite' in action
-              ? action.preview
-              : 'end' in action
-                ? `${action.end.supplier} → ${action.end.retailer} · ${action.end.title} · v${action.end.version}`
-                : action.items.length === 1
-                  ? `${action.items[0].row.supplier} · ${action.items[0].title} · ¥${decimal(action.items[0].row.cents)} → ¥${decimal(action.items[0].price)}`
-                  : `${t.accept} × ${action.items.length}`;
+          : 'transfer' in action
+            ? action.summary
+            : 'order' in action
+              ? `@${action.order.partner} · ${action.order.title} · ¥${decimal(action.order.cents)} · ${action.order.id}`
+              : 'invite' in action
+                ? action.preview
+                : 'end' in action
+                  ? `${action.end.supplier} → ${action.end.retailer} · ${action.end.title} · v${action.end.version}`
+                  : action.items.length === 1
+                    ? `${action.items[0].row.supplier} · ${action.items[0].title} · ¥${decimal(action.items[0].row.cents)} → ¥${decimal(action.items[0].price)}`
+                    : `${t.accept} × ${action.items.length}`;
       const detail =
-        'transfer' in action
-          ? t.settleHint
-          : 'order' in action
-            ? t.returnHint
-            : 'invite' in action
-              ? action.invite.terms
-              : 'end' in action
-                ? t.endHint
-                : t.acceptHint;
+        'sync' in action
+          ? t.syncHint
+          : 'transfer' in action
+            ? t.settleHint
+            : 'order' in action
+              ? t.returnHint
+              : 'invite' in action
+                ? action.invite.terms
+                : 'end' in action
+                  ? t.endHint
+                  : t.acceptHint;
       if (
         !(await openConfirm({
           title,
@@ -121,7 +129,10 @@ function MarketPanel({ branch }: { branch: boolean }) {
         !same()
       )
         return;
-      if ('transfer' in action) {
+      if ('sync' in action) {
+        await api.sync(action.sync, action.field);
+        changed++;
+      } else if ('transfer' in action) {
         await api.settle(action.transfer);
         changed++;
       } else if ('order' in action) {
@@ -643,6 +654,46 @@ function Offers({ data, incoming, submit }: Props & { incoming: boolean }) {
                         : t.reviewHint}
               </p>
             )}
+            {state === 'active' &&
+              r.preview &&
+              (['title', 'category', 'description'] as const).map((field) => {
+                const preview = r.preview;
+                if (!preview || preview.local[field] === preview.source[field]) return null;
+                const before = preview.local[field] || '—',
+                  after = preview.source[field] || '—';
+                return (
+                  <details key={field} className="min-w-0 rounded-xl border border-[var(--border-color)] p-3">
+                    <summary className="cursor-pointer font-semibold">
+                      {t.sync} · {t[field]}
+                    </summary>
+                    <div className="mt-3 grid gap-3 leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] sm:grid-cols-2">
+                      <p style={dim}>
+                        @{r.retailer}
+                        <br />
+                        {before}
+                      </p>
+                      <p>
+                        @{r.supplier}
+                        <br />
+                        {after}
+                      </p>
+                    </div>
+                    <button
+                      className="acct-btn-secondary mt-3"
+                      type="button"
+                      onClick={() =>
+                        void submit({
+                          sync: r,
+                          field,
+                          summary: `${r.title} · ${t[field]} · @${r.supplier} → @${r.retailer}`,
+                        })
+                      }
+                    >
+                      {t.sync}
+                    </button>
+                  </details>
+                );
+              })}
             {r.terms && (
               <p className="whitespace-pre-wrap">
                 {t.terms} · {r.terms}

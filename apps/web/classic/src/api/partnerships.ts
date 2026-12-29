@@ -20,6 +20,13 @@ const pair = {
 export type TransferCommand =
   | { action: 'record'; debtor: string; creditor: string; cents: string; reference: string }
   | { action: 'confirm' | 'decline'; id: string };
+const copy = z.object({
+  title: z.string(),
+  category: z.string(),
+  description: z.string(),
+  revision: z.int(),
+});
+export type SyncField = 'title' | 'category' | 'description';
 const view = z.object({
   shop: z.string(),
   dues: z.array(z.object({ ...pair, blocked: z.boolean() })),
@@ -71,6 +78,7 @@ const view = z.object({
       expires: z.string(),
       terms: z.string(),
       state: z.enum(['pending', 'active', 'ended']),
+      preview: z.object({ local: copy, source: copy }).nullable(),
       listingState: z.enum(['published', 'approved', 'rejected', 'blocked', 'pending', 'draft']).nullable(),
       incoming: z.boolean(),
     })
@@ -90,6 +98,18 @@ export type Invitation = {
 export function partnerships(branch: boolean) {
   const token = branch ? branchSession : session;
   return {
+    sync: (r: Contract, field: SyncField) =>
+      api(
+        ok,
+        token(),
+        `${path}/${r.id}/sync`,
+        post({
+          version: r.version,
+          field,
+          source: r.preview?.source.revision,
+          local: r.preview?.local.revision,
+        })
+      ),
     settle: (cmd: TransferCommand) => api(ok, token(), `${path}/settle`, post(cmd)),
     read: (signal: AbortSignal) => api(view, token(), path, { signal }),
     refund: (id: string, action: 'request' | 'approve' | 'reject') =>

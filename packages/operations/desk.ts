@@ -49,7 +49,7 @@ export function overview(db: Db, tenant: string) {
     const [store] = await tx.execute(sql`
    select brand<>'' as branded, paused,
     exists(select 1 from offers where tenant=t.tenant) as catalog,
-    exists(select 1 from offers where tenant=t.tenant and published and available>0 and price>=cost and not restricted) as stocked,
+    exists(select 1 from offers where tenant=t.tenant and published and saleable_stock(tenant,sku)>0 and price>=cost and not restricted) as stocked,
     (exists(select 1 from stripe_merchants where tenant=t.tenant)
       or exists(select 1 from gateway_merchants where tenant=t.tenant)
       or exists(select 1 from usdt_topups where tenant=t.tenant and state='paid')) as merchant,
@@ -57,7 +57,7 @@ export function overview(db: Db, tenant: string) {
     (select count(*)::int from purchases where tenant=t.tenant and created_at>=${calendar.today}::date::timestamp at time zone 'UTC') as orders,
     (select coalesce(sum(cents),0)::text from ledger_balances where tenant=t.tenant::text and account like 'wallet:%') as wallets,
     (select coalesce(sum(cents),0)::text from ledger_balances where tenant=t.tenant::text and account='unearned') as unearned,
-    (select coalesce(sum(available::numeric*cost),0)::text from offers where tenant=t.tenant) as stock,
+    owned_stock(t.tenant)::text as stock,
     (select checked_at from finance_status where tenant=t.tenant) as checked
    from tenants t where tenant=${tenant}`);
     return { store, week, days };

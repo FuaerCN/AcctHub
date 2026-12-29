@@ -436,6 +436,7 @@ it.each([
     await expect(openCheckout(db, actor, input)).rejects.toThrow();
     expect(await currentCheckout(db, actor)).toBeNull();
     if (mode === '备用代收') {
+      await client`insert into branch_policy(tenant,actor,rules,revision) values(${parent},${agent},'{"saas_allow_own_payment_global":false}',1)`;
       await client`insert into collection_rules(tenant,branch,actor,merchant,revision,standby) values(${parent},${tenant},${agent},'branch-resale',1,true)`;
       await client`insert into shop_fee_rules(tenant,actor,fixed,bps,revision,enabled) values(${parent},${agent},50,0,1,true)`;
       const cmd = { ...input, collector: parent, acceptStandby: true as const };

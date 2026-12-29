@@ -54,7 +54,7 @@ export function createBundle(db: Db, actor: Actor, input: { title: string; price
 export function listBundles(db: Db, tenant: string) {
   return db.execute(sql`
   select b.sku,b.title,b.price::text,json_agg(json_build_object('sku',o.sku,'title',o.title,'form',${offerForm}) order by o.sku) as parts,
-    bool_and(o.available>0) as available
+    bool_and(saleable_stock(o.tenant,o.sku)>0) as available
   from bundles b join bundle_items i on i.tenant=b.tenant and i.bundle_sku=b.sku
   join offers o on o.tenant=i.tenant and o.sku=i.sku
   where b.tenant=${tenant} group by b.tenant,b.sku
