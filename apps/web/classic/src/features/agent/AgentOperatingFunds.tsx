@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { getAuthScope } from '../../api/http';
-import { operatingFunds } from '../../api/operating-funds';
+import { allocate, operatingFunds } from '../../api/operating-funds';
+import { openConfirm } from '../../components/ConfirmDialog';
 import { useAgentI18n } from '../../i18n/namespaces/agent';
-import { decimal } from '../../lib/market-pricing';
+import { decimal, minorUnits } from '../../lib/market-pricing';
 import { queryKeys } from '../../queries/query-keys';
 
 const breakdown = ['procurement', 'fees', 'adjustments'] as const;
@@ -11,6 +13,8 @@ const muted = { color: 'var(--ink-muted)' };
 
 export function AgentOperatingFunds({ agentId }: { agentId: number }) {
   const t = useAgentI18n();
+  const [editing, setEditing] = useState(false),
+    [failed, setFailed] = useState(false);
   const client = useQueryClient();
   const labels = {
     available: t.fundsAvailable,
@@ -73,13 +77,72 @@ export function AgentOperatingFunds({ agentId }: { agentId: number }) {
                   {t.fundsDetails} · {data.shops.length}
                 </summary>
                 <div className="max-h-80 overflow-y-auto divide-y divide-[var(--border-color)] mt-2">
+                  {failed && <p role="alert">{t.fundsChanged}</p>}
                   {data.shops.map((shop) => (
                     <div
                       key={shop.branch}
                       data-funds-shop={shop.slug}
                       className="py-3 grid gap-2 md:grid-cols-4"
                     >
-                      <strong className="min-w-0 break-all">@{shop.slug}</strong>
+                      <strong className="min-w-0 break-all">
+                        @{shop.slug} · ¥{decimal(shop.available)}
+                      </strong>
+                      {data.shops.length > 1 && (
+                        <form
+                          key={shop.revision}
+                          className="md:col-span-4 flex flex-wrap gap-3 items-end"
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (editing) return;
+                            const cents = minorUnits(String(new FormData(e.currentTarget).get('amount')));
+                            if (
+                              cents === undefined ||
+                              cents > BigInt(shop.available) + BigInt(data.available)
+                            ) {
+                              setFailed(true);
+                              return;
+                            }
+                            setEditing(true);
+                            setFailed(false);
+                            const scope = getAuthScope();
+                            try {
+                              if (
+                                (await openConfirm({
+                                  title: t.fundsSet,
+                                  description: shop.slug,
+                                  detail: `¥${decimal(shop.available)} → ¥${decimal(cents)}`,
+                                  confirmLabel: t.fundsSet,
+                                })) &&
+                                scope === getAuthScope()
+                              ) {
+                                await allocate(shop.branch, shop.revision, String(cents));
+                                await refetch();
+                              }
+                            } catch {
+                              setFailed(true);
+                            } finally {
+                              setEditing(false);
+                            }
+                          }}
+                        >
+                          <label>
+                            {t.fundsAvailable} (¥)
+                            <input
+                              name="amount"
+                              inputMode="decimal"
+                              className="block min-w-0 w-full p-2 rounded-xl bg-[var(--bg-subtle)]"
+                              defaultValue={decimal(shop.available)}
+                            />
+                          </label>
+                          <button
+                            disabled={editing || isFetching}
+                            className="acct-btn-secondary"
+                            type="submit"
+                          >
+                            {t.fundsSet}
+                          </button>
+                        </form>
+                      )}
                       {breakdown.map((k) => (
                         <div className="min-w-0 flex justify-between gap-2 md:block" key={k}>
                           <span style={muted}>{labels[k]}</span>

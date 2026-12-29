@@ -77,8 +77,9 @@ export const agentJa: AgentDict = {
   ovWalletBalanceLabel: '出金可能な報酬',
   ovWalletBalanceHint: '確定報酬のみ。残高と未払額に応じて制限されます',
   fundsTitle: '代理店の運営資金・全店舗',
-  fundsScope:
-    'この代理店の全店舗で運営資金を共有します。会員残高は店舗別です。店舗を切り替えても集計範囲は変わりません。',
+  fundsScope: '1店舗では全残高を利用できます。複数店舗では上部に未配分額を表示します。0で配分を解除します。',
+  fundsSet: '利用可能額を設定',
+  fundsChanged: '残高不足または変更があります。更新してください。',
   fundsAvailable: '利用可能残高',
   fundsProcurement: '仕入れ保留額',
   fundsFees: '手数料保留額',

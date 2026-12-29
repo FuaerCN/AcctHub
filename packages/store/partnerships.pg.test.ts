@@ -160,10 +160,12 @@ it('同级签约与主站反向采购，50、65、90 逐层核算，撤权后继
     }
     const [step] =
       await client`select id from supply_steps where tenant=${root.tenant} and retailer=${b.tenant} and state='earned'`;
-    const request = () => supplyReturn(db, b, step.id, { action: 'request' });
-    const approve = () => supplyReturn(db, a, step.id, { action: 'approve' });
+    const request = () => supplyReturn(db, b, step.id, { revision: 1, cents: '2100', action: 'request' });
+    const approve = () => supplyReturn(db, a, step.id, { revision: 1, cents: '2100', action: 'approve' });
     await expect(approve()).rejects.toThrow('STALE');
-    await expect(supplyReturn(db, root, step.id, { action: 'request' })).rejects.toThrow('FORBIDDEN');
+    await expect(
+      supplyReturn(db, root, step.id, { revision: 1, cents: '5000', action: 'request' })
+    ).rejects.toThrow('FORBIDDEN');
     await client`update supply_steps set earned_at=now()-interval '6 days' where id=${step.id}`;
     await expect(request()).rejects.toThrow('STALE');
     await client`update supply_steps set earned_at=now()-interval '4 days' where id=${step.id}`;
@@ -178,10 +180,26 @@ it('同级签约与主站反向采购，50、65、90 逐层核算，撤权后继
     expect(await routed(a)).toMatchObject({ routing: { type: 'procurement', actionable: true } });
     expect(await routed(b)).toMatchObject({ routing: { type: 'procurement', actionable: false } });
     expect(await routed(root)).toBeUndefined();
-    await expect(supplyReturn(db, b, step.id, { action: 'approve' })).rejects.toThrow('FORBIDDEN');
+    await expect(
+      supplyReturn(db, b, step.id, { revision: 1, cents: '5000', action: 'approve' })
+    ).rejects.toThrow('FORBIDDEN');
     await Promise.all([approve(), approve()]);
     expect(await routed(a)).toBeUndefined();
-    await expect(supplyReturn(db, a, step.id, { action: 'reject' })).rejects.toThrow('STALE');
+    expect(await balance(db, root.tenant, `wallet:${b.agent}`)).toBe(2100n);
+    const secondPart = { revision: 2, cents: '2900' };
+    await expect(
+      supplyReturn(db, b, step.id, { ...secondPart, action: 'request', cents: '2901' })
+    ).rejects.toThrow('STALE');
+    await supplyReturn(db, b, step.id, { ...secondPart, action: 'request' });
+    await approve();
+    expect((await partnershipList(db, a)).orders.find((o) => o.id === step.id)).toMatchObject({
+      remaining: '2900',
+      requested: true,
+    });
+    await supplyReturn(db, a, step.id, { ...secondPart, action: 'approve' });
+    await expect(
+      supplyReturn(db, a, step.id, { revision: 1, cents: '5000', action: 'reject' })
+    ).rejects.toThrow('STALE');
     expect(await balance(db, root.tenant, `wallet:${b.agent}`)).toBe(5000n);
     expect(await balance(db, root.tenant, `wallet:${root.buyer}`)).toBe(0n);
     expect(await client`select state from purchases where id=${one.id}`).toMatchObject([
@@ -246,8 +264,8 @@ values(${id},${tenant},${buyer},${p.requestId},'reserve-delegated','202688883800
     expect(await payable()).toBe(1300n);
     expect(await balance(db, tenant, `due_from:${root.tenant}`)).toBe(-1300n);
     const [step] = await client`select id from supply_steps where tenant=${tenant} and state='earned'`;
-    await supplyReturn(db, b, step.id, { action: 'request' });
-    await supplyReturn(db, a, step.id, { action: 'approve' });
+    await supplyReturn(db, b, step.id, { revision: 1, cents: '5000', action: 'request' });
+    await supplyReturn(db, a, step.id, { revision: 1, cents: '5000', action: 'approve' });
     expect(await payable()).toBe(6300n);
     const record = {
       action: 'record' as const,

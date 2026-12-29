@@ -26,11 +26,12 @@ export function preparePayment(db: Db, { tenant, buyer }: Actor, id: string, inp
     const [checkout] = await tx.execute<{
       due: string;
       collector: string | null;
-    }>(sql`select collector,(price-promo_cents)::text as due from checkouts
+      providers: string[];
+    }>(sql`select collector,collection_providers as providers,(price-promo_cents)::text as due from checkouts
       where tenant=${tenant} and buyer=${buyer} and request_id=${id} and state='pending' and expires_at>clock_timestamp() for update`);
     if (!checkout) throw new Conflict('ORDER_FINAL');
     const { provider, cents } = input;
-    if (checkout.collector && (provider !== 'alipay' || cents !== checkout.due))
+    if (checkout.collector && (!checkout.providers.includes(provider) || cents !== checkout.due))
       throw new Conflict('INVALID');
     const method = input.method ?? '';
     const [prior] = await tx.execute<{
@@ -156,9 +157,14 @@ export async function receive(
   }
 }
 
-export async function paymentCollector(db: Db, { tenant, buyer }: Actor, id: string) {
+export async function paymentCollector(
+  db: Db,
+  { tenant, buyer }: Actor,
+  id: string,
+  provider: 'alipay' | 'epay'
+) {
   const [route] = await db.execute<{ collector: string | null; merchant: string | null }>(
-    sql`select h.collector,h.collection_merchant as merchant from checkout_payments p join checkouts h on h.tenant=p.tenant and h.buyer=p.buyer and h.request_id=p.checkout_id where p.tenant=${tenant} and p.buyer=${buyer} and p.request_id=${id} and p.provider='alipay'`
+    sql`select h.collector,h.collection_merchant as merchant from checkout_payments p join checkouts h on h.tenant=p.tenant and h.buyer=p.buyer and h.request_id=p.checkout_id where p.tenant=${tenant} and p.buyer=${buyer} and p.request_id=${id} and p.provider=${provider}`
   );
   return route;
 }

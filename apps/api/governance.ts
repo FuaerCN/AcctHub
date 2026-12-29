@@ -49,7 +49,7 @@ export function installGovernanceGate(app: App, platform: Db, _db: Db) {
 function installed(tenant: string) {
   return {
     stripe: stripe().some((g) => g.tenant === tenant),
-    epay: epay().some((g) => g.tenant === tenant && g.active),
+    epay: epay().some((g) => g.tenant === tenant && g.active && !g.platform),
     alipay_f2f: merchants().some((g) => g.tenant === tenant && g.active && !g.platform),
     usdt_trc20: !!networks().length,
   };
@@ -69,9 +69,22 @@ export function installGovernance(
   lookup = resolveTxt,
   registrations?: Registration[]
 ) {
-  const registry =
-    registrations ??
-    merchants().map(({ tenant, merchant, platform, active }) => ({ tenant, merchant, platform, active }));
+  const registry = registrations ?? [
+    ...merchants().map(({ tenant, merchant, platform, active }) => ({
+      tenant,
+      merchant,
+      platform,
+      active,
+      provider: 'alipay' as const,
+    })),
+    ...epay().map(({ tenant, merchant, platform, active }) => ({
+      tenant,
+      merchant,
+      platform,
+      active,
+      provider: 'epay' as const,
+    })),
+  ];
   app.get('/api/branches/collection', async (c) =>
     c.json(await collectionSettings(db, platform, c.get('actor'), registry))
   );

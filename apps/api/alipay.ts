@@ -64,7 +64,7 @@ export function installAlipay(app: App, db: Db, all: Merchant[] = merchants()) {
     if (!data.success) return c.json({ code: 'INVALID' }, 400);
     if (!(await allowance(db, `alipay:${actor.tenant}:${actor.buyer}`, 12)))
       return c.json({ code: 'RATE_LIMITED' }, 429);
-    const route = await paymentCollector(db, actor, data.data.requestId);
+    const route = await paymentCollector(db, actor, data.data.requestId, 'alipay');
     const g = all.find(
       (entry) =>
         entry.tenant === actor.tenant &&

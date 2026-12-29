@@ -27,13 +27,14 @@ type Item = { row: Contract; title: string; price: string; extraDays: number };
 type Action =
   | { sync: Contract; follow?: boolean; field: SyncField; summary: string }
   | { transfer: TransferCommand; summary: string }
-  | { order: Market['orders'][number]; refund: 'request' | 'approve' | 'reject' }
+  | { order: Market['orders'][number]; cents: string; refund: 'request' | 'approve' | 'reject' }
   | { invite: Invitation; preview: string }
   | { end: Contract }
   | { items: Item[] };
 
 export function SupplyMarket({ branch = false }: { branch?: boolean }) {
   const t = useMarketText();
+
   const [open, setOpen] = useState(false);
   return (
     <details
@@ -50,6 +51,7 @@ export function SupplyMarket({ branch = false }: { branch?: boolean }) {
 function MarketPanel({ branch }: { branch: boolean }) {
   const t = useMarketText(),
     client = useQueryClient();
+  const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [tab, setTab] = useState<View>('incoming');
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
@@ -102,7 +104,7 @@ function MarketPanel({ branch }: { branch: boolean }) {
           : 'transfer' in action
             ? action.summary
             : 'order' in action
-              ? `@${action.order.partner} · ${action.order.title} · ¥${decimal(action.order.cents)} · ${action.order.id}`
+              ? `@${action.order.partner} · ${action.order.title} · ¥${decimal(action.cents)} · ${action.order.id}`
               : 'invite' in action
                 ? action.preview
                 : 'end' in action
@@ -142,7 +144,12 @@ function MarketPanel({ branch }: { branch: boolean }) {
         await api.settle(action.transfer);
         changed++;
       } else if ('order' in action) {
-        await api.refund(action.order.id, action.refund);
+        await api.refund(
+          action.order.id,
+          action.refund,
+          action.order.revision + (action.refund === 'request' ? 1 : 0),
+          action.cents
+        );
         changed++;
       } else if ('invite' in action) {
         await api.invite(action.invite);
@@ -234,45 +241,70 @@ function MarketPanel({ branch }: { branch: boolean }) {
                 {t.returns} · {data.orders.length}
               </summary>
               <p style={dim}>{t.returnHint}</p>
-              {data.orders.map((order) => (
-                <div
-                  key={order.id}
-                  className="flex flex-wrap gap-3 justify-between items-center border-t border-[var(--border-color)] pt-3"
-                >
-                  <div className="min-w-0 break-all">
-                    <strong>
-                      {order.incoming ? t.incoming : t.outgoing} · @{order.partner} · {order.title} · ¥
-                      {decimal(order.cents)}
-                    </strong>
-                    <p className="mt-1" style={dim}>
-                      v{order.version} · {order.id}
-                    </p>
-                  </div>
-                  {order.returned !== null ? (
-                    <span>{order.returned ? t.returned : t.declined}</span>
-                  ) : (
-                    <div className={buttons}>
-                      {order.requested && <span>{order.overdue ? t.overdue : t.awaiting}</span>}
-                      {!order.requested && !order.eligible && <span>{t.returnClosed}</span>}
-                      {(order.requested && !order.incoming
-                        ? (['approve', 'reject'] as const)
-                        : !order.requested && order.eligible && order.incoming
-                          ? (['request'] as const)
-                          : []
-                      ).map((refund) => (
-                        <button
-                          key={refund}
-                          className="acct-btn-secondary"
-                          type="button"
-                          onClick={() => void submit({ order, refund })}
-                        >
-                          {t[refund]}
-                        </button>
-                      ))}
+              {data.orders.map((order) => {
+                const key = `${order.id}:${order.revision}`;
+                const value = amounts[key] ?? decimal(order.remaining);
+                const cents = order.requested ? order.amount : minorUnits(value);
+                return (
+                  <div
+                    key={order.id}
+                    className="flex flex-wrap gap-3 justify-between items-center border-t border-[var(--border-color)] pt-3"
+                  >
+                    <div className="min-w-0 break-all">
+                      <strong>
+                        {order.incoming ? t.incoming : t.outgoing} · @{order.partner} · {order.title} · ¥
+                        {decimal(order.cents)}
+                      </strong>
+                      <p className="mt-1" style={dim}>
+                        v{order.version} · {order.id}
+                      </p>
                     </div>
-                  )}
-                </div>
-              ))}
+                    {order.remaining === '0' ? (
+                      <span>{order.returned ? t.returned : t.declined}</span>
+                    ) : (
+                      <div className={buttons}>
+                        {order.returned === false && <span>{t.declined}</span>}
+                        <span>
+                          {t.refundable} ¥{decimal(order.remaining)}
+                        </span>
+                        {order.requested && order.amount && (
+                          <span>
+                            {order.overdue ? t.overdue : t.awaiting} ¥{decimal(order.amount)}
+                          </span>
+                        )}
+                        {!order.requested && order.eligible && order.incoming && (
+                          <label className="min-w-0">
+                            {t.request} (¥)
+                            <input
+                              className={input}
+                              value={value}
+                              onChange={(e) => setAmounts({ ...amounts, [key]: e.target.value })}
+                              inputMode="decimal"
+                            />
+                          </label>
+                        )}
+                        {!order.requested && !order.eligible && <span>{t.returnClosed}</span>}
+                        {(order.requested && !order.incoming
+                          ? (['approve', 'reject'] as const)
+                          : !order.requested && order.eligible && order.incoming
+                            ? (['request'] as const)
+                            : []
+                        ).map((refund) => (
+                          <button
+                            key={refund}
+                            className="acct-btn-secondary"
+                            type="button"
+                            disabled={!cents || BigInt(cents) > BigInt(order.remaining)}
+                            onClick={() => void submit({ order, refund, cents: String(cents) })}
+                          >
+                            {t[refund]}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </details>
           )}
           {tab === 'propose' ? (

@@ -91,8 +91,8 @@ export async function linkReceipts(db: Db, actor: SignedIn, lang: string, code?:
     return true;
   });
 }
-export async function linkedReceipts(db: Db, { tenant, buyer }: SignedIn) {
+export async function linkedReceipts(db: Db, { tenant, buyer }: SignedIn, before?: string) {
   return db.execute<{ buyer: string; email: string; sku: string; requestId: string }>(
-    sql`select buyer,email,sku,request_id as "requestId" from guest_receipts where tenant=${tenant} and member=${buyer} order by created_at desc limit 100`
+    sql`select buyer,email,sku,request_id as "requestId" from guest_receipts where tenant=${tenant} and member=${buyer} and request_id is not null ${before ? sql`and (created_at,buyer)<(select created_at,buyer from guest_receipts where tenant=${tenant} and member=${buyer} and buyer=${before})` : sql``} order by created_at desc,buyer desc limit 51`
   );
 }

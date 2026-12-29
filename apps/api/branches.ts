@@ -19,7 +19,7 @@ import { apply, priceInput, styleInput } from '../../packages/branches/prices.ts
 import { allowance } from '../../packages/identity/index.ts';
 import { hosts, mappedSlug } from '../../packages/sites/index.ts';
 import { agreement, authorizeSupply, deliverSupply } from '../../packages/store/consignment.ts';
-import { operatingFunds } from '../../packages/store/funds.ts';
+import { allocateFunds, allocation, operatingFunds } from '../../packages/store/funds.ts';
 import type { Actor } from '../../packages/store/index.ts';
 import { installGovernance } from './governance.ts';
 import { installPrepurchase } from './prepurchase.ts';
@@ -46,6 +46,11 @@ export function installBranches(
 ) {
   installGovernance(app, db, scoped, undefined, registrations);
   installPrepurchase(app, db);
+  app.post('/api/branches/funds', async (c) => {
+    const data = allocation.safeParse(await c.req.json().catch(() => null));
+    if (!data.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await allocateFunds(db, c.get('actor'), data.data));
+  });
   app.get('/api/branches/funds', async (c) => c.json(await operatingFunds(db, c.get('actor'))));
   app.post('/api/branches/consignments', async (c) => {
     const actor = c.get('actor');

@@ -21,6 +21,7 @@ type Row = Owner & {
 };
 export type Gateway = {
   partialRefunds?: boolean;
+  platform?: string;
   tenant: string;
   merchant: string;
   active: boolean;
@@ -52,6 +53,7 @@ const https = z
   .refine((value) => URL.canParse(value) && value.startsWith('https://') && new URL(value).origin === value);
 const settings = z.strictObject({
   partialRefunds: z.boolean().optional(),
+  platform: z.uuid().toLowerCase().optional(),
   tenant: z.uuid().toLowerCase(),
   merchant: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/),
   active: z.boolean().default(true),
@@ -70,11 +72,15 @@ export function gateways(env: NodeJS.ProcessEnv = process.env): Gateway[] {
       accounts = new Set<string>();
     return entries.map((entry) => {
       const account = `${entry.origin}/${entry.pid}`;
-      if (ids.has(entry.merchant) || accounts.has(account) || (entry.active && tenants.has(entry.tenant)))
+      if (
+        ids.has(entry.merchant) ||
+        accounts.has(account) ||
+        (entry.active && tenants.has(JSON.stringify([entry.tenant, entry.platform])))
+      )
         throw new Error();
       ids.add(entry.merchant);
       accounts.add(account);
-      if (entry.active) tenants.add(entry.tenant);
+      if (entry.active) tenants.add(JSON.stringify([entry.tenant, entry.platform]));
       return build(entry);
     });
   } catch {
@@ -82,6 +88,7 @@ export function gateways(env: NodeJS.ProcessEnv = process.env): Gateway[] {
   }
 }
 function build({
+  platform,
   partialRefunds,
   tenant,
   merchant,
@@ -101,6 +108,7 @@ function build({
   )
     throw new Error('易支付需要有效的商户私钥和平台公钥');
   return {
+    platform,
     tenant,
     merchant,
     active,

@@ -13,7 +13,7 @@ export function createCheckoutMethods() {
   );
   const epay = new Set(
     epayGateways()
-      .filter((g) => g.active)
+      .filter((g) => g.active && !g.platform)
       .map((g) => g.tenant)
   );
   const chains = networks().map((n) => `usdt_${n.network.toLowerCase()}`);

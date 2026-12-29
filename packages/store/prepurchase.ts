@@ -152,7 +152,7 @@ export function prepurchase(db: Db, a: Actor, input: Input) {
     if (item.available < quantity) throw new Conflict('SOLD_OUT');
     const id = randomUUID();
     const amount = BigInt(quantity) * BigInt(cents);
-    await post(tx, tenant, `wholesale:${id}`, `wallet:${buyer}`, 'sales', amount);
+
     if (BigInt(item.cost) > 0n)
       await post(
         tx,
@@ -172,6 +172,7 @@ export function prepurchase(db: Db, a: Actor, input: Input) {
     );
     await tx.execute(sql`insert into prepurchase_receipts(tenant,agent,request_id,branch,sku,source,id,quantity,unit_cost,source_cost)
       values(${tenant},${buyer},${requestId},${branch},${sku},${source},${id},${quantity},${cents},${item.cost})`);
+    await post(tx, tenant, `wholesale:${id}`, `wallet:${buyer}`, 'sales', amount);
     return { id };
   });
 }

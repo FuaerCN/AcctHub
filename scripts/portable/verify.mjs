@@ -10,8 +10,15 @@ import { deliver } from '../../packages/assets/files.ts';
 import { configure } from '../../packages/assets/index.ts';
 import { inspect } from '../../packages/finance/reconcile.ts';
 import { issueSession, verify } from '../../packages/identity/index.ts';
+import {
+  createReceipt,
+  linkedReceipts,
+  linkReceipts,
+  receiptActor,
+} from '../../packages/identity/receipt.ts';
 import { post } from '../../packages/ledger/index.ts';
 import { addCards, reveal } from '../../packages/store/cards.ts';
+import { openCheckout } from '../../packages/store/checkout.ts';
 import { orderAnswers, setForm } from '../../packages/store/forms.ts';
 import { buy, finish } from '../../packages/store/index.ts';
 import { temporaryDatabase } from '../temporary-postgres.ts';
@@ -34,7 +41,10 @@ const bytes = randomBytes(2048),
 const sourceKey = randomBytes(32).toString('hex');
 const targetKey = randomBytes(32).toString('hex');
 const passwordFile = join(root, 'password');
-let claimed, license, ledger, sealed;
+let claimed, license, ledger, sealed, guestId, guestLicense;
+const guestToken = randomUUID(),
+  guestEmail = 'client@example.org',
+  guestRequest = randomUUID();
 for (const name of Object.keys(process.env)) {
   if (/^(STORE_|DATABASE_URL|PORTABLE_|ASSET_FILES_DIR)/i.test(name)) delete process.env[name];
 }
@@ -107,6 +117,15 @@ try {
     license = (await buy(db, actor, { sku: asset, requestId: randomUUID(), expectedCents: '100' })).id;
     await finish(db, actor, license, 'claimed');
     await deliver(db, actor, license, randomUUID(), digest);
+    await createReceipt(db, tenant, { sku: asset, email: guestEmail, secret: guestToken });
+    const receipt = await receiptActor(db, guestToken);
+    guestId = receipt.buyer;
+    const purchase = { sku: asset, requestId: guestRequest, expectedCents: '100' };
+    await openCheckout(db, receipt, purchase);
+    await post(db, tenant, 'guest-funds', 'cash', `wallet:${guestId}`, 100n);
+    guestLicense = (await buy(db, receipt, purchase)).id;
+    await finish(db, receipt, guestLicense, 'claimed');
+    await deliver(db, receipt, guestLicense, randomUUID(), digest);
     await setForm(db, ownerActor, sku, {
       revision: 0,
       days: 3,
@@ -151,6 +170,7 @@ try {
         'foreign@example.org',
         session,
         channelSecret,
+        guestToken,
         sourceKey,
         code,
         answer,
@@ -214,6 +234,23 @@ try {
     runCli('export', join(root, 'again.bin'));
     assert.deepEqual(Buffer.from((await deliver(db, actor, license, randomUUID(), digest)).bytes), bytes);
     await assert.rejects(deliver(db, actor, license, randomUUID(), digest), /UNAVAILABLE/);
+    // 迁出前的游客凭证废止。离线模拟目标站发出的邮件验证码，验证后只恢复原订单的剩余下载额度。
+    assert.equal(await receiptActor(db, guestToken), undefined);
+    const member = { tenant, buyer, email: guestEmail, slug: 'solo', role: 'member' };
+    assert.equal(await receiptActor(db, guestId, member), undefined);
+    const mailCode = randomBytes(12).toString('hex');
+    await client`insert into guest_links(tenant,member,email,digest) values(${tenant},${buyer},${guestEmail},${createHash('sha256').update(mailCode).digest('hex')})`;
+    assert.equal(await linkReceipts(db, member, 'zh-CN', randomUUID()), false);
+    assert.equal(await linkReceipts(db, member, 'zh-CN', mailCode), true);
+    assert.equal(await linkReceipts(db, member, 'zh-CN', mailCode), false);
+    assert.equal((await linkedReceipts(db, member))[0].requestId, guestRequest);
+    const recovered = await receiptActor(db, guestId, member);
+    assert.equal(recovered.buyer, guestId);
+    assert.deepEqual(
+      Buffer.from((await deliver(db, recovered, guestLicense, randomUUID(), digest)).bytes),
+      bytes
+    );
+    await assert.rejects(deliver(db, recovered, guestLicense, randomUUID(), digest), /UNAVAILABLE/);
     await post(db, tenant, 'fresh', 'cash', `wallet:${buyer}`, 1n);
     assert.equal((await inspect(db, tenant)).count, 0);
   });

@@ -46,3 +46,12 @@ async function inspect(member: boolean, slug: string, row: CartItem, id: string,
   if (sale.state !== 'pending') return { state: 'unknown' } as const;
   return { state: 'pending', sale } as const;
 }
+
+export function payWalletCart(
+  items: { sku: string; requestId: string; expectedCents: string; instant: boolean }[]
+) {
+  return api(z.object({ orders: z.array(z.uuid()), total: z.string() }), session(), '/orders/cart', {
+    method: 'POST',
+    body: JSON.stringify({ id: crypto.randomUUID(), items }),
+  });
+}

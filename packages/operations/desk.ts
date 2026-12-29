@@ -267,7 +267,7 @@ export function orderFunds(db: Db, tenant: string, id: string) {
     ('sale'),('cost'),('reversal'),('promo_reverse'),('promo_reward'),('promo_revoke'),('service_credit')) n(name)
    union all select name||':'||id from partial_refunds cross join (values ('partial_hold'),('partial_release'),('partial_paid'),('partial_wallet'),('partial_channel')) n(name) where tenant=${tenant} and order_id=${id}
    union all select event from incentive_returns where tenant=${tenant} and order_id=${id}
-   union all select rebate from order_charges where tenant=${tenant} and id=${id}
+   union all select rebate from order_rebates where tenant=${tenant} and id=${id}
    union all select 'processing:'||channel||':'||reference from processing_fees where tenant=${tenant} and channel=${order.provider} and topup=${order.receipt}
    union all select name||':'||payment from checkout_refunds cross join (values ('route_hold'),('route_release')) n(name)
      where tenant=${tenant} and provider=${order.provider} and receipt_id=${order.receipt}

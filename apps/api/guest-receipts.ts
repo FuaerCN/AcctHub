@@ -113,7 +113,10 @@ export function installReceipts(app: App, db: Db) {
   });
   app.get('/api/guest/history', async (c) => {
     const actor = c.get('actor') as SignedIn;
-    return c.json({ enabled: enabled(), items: await linkedReceipts(db, actor) });
+    const cursor = z.uuid().optional().safeParse(c.req.query('before'));
+    if (!cursor.success) return c.json(invalid, 400);
+    const items = await linkedReceipts(db, actor, cursor.data);
+    return c.json({ enabled: enabled(), items: items.slice(0, 50), more: items.length > 50 });
   });
   app.post('/api/guest/link', async (c) => {
     const data = link.safeParse(await c.req.json().catch(() => null));

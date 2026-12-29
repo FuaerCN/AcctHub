@@ -38,7 +38,8 @@ function method(name: string): Method {
 }
 export async function startCheckout(token: string, command: BuyCommand, name: string) {
   const selected = channel.parse(host.checkout?.channel(name) ?? name);
-  if (command.collector && selected !== 'alipay') throw new Error('FORBIDDEN');
+  if (command.collector && !['alipay', 'epay_alipay', 'epay_wxpay'].includes(selected))
+    throw new Error('FORBIDDEN');
   if (selected === 'stripe' && BigInt(command.expectedCents) < 500n) throw new Error('INVALID');
   const held = await api(checkout, token, '/checkout', post(command));
   if (
@@ -57,7 +58,8 @@ async function payHeld(
   selected: z.infer<typeof channel>,
   methodName?: string
 ) {
-  if (held.collector && selected !== 'alipay') throw new Error('CONFLICT');
+  if (held.collector && !['alipay', 'epay_alipay', 'epay_wxpay'].includes(selected))
+    throw new Error('CONFLICT');
   const [type, variant] = selected.split('_');
   const provider = source.parse(type);
   const network = method(selected);

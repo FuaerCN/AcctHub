@@ -71,7 +71,13 @@ and (${collector === s.parent} or (coalesce((p.rules->>'saas_allow_own_payment_g
     const order = await buy(
       db,
       { tenant: s.parent, buyer: s.agent },
-      { requestId: randomUUID(), sku: s.source, expectedCents: s.cents, fromCollection },
+      {
+        requestId: randomUUID(),
+        sku: s.source,
+        expectedCents: s.cents,
+        procurementBranch: tenant,
+        fromCollection,
+      },
       'reseller'
     );
     if (order.kind !== 'license' || order.state !== 'reserved') throw new Conflict('STALE');

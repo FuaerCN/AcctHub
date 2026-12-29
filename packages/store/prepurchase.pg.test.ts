@@ -6,6 +6,7 @@ import { platformDatabase } from '../database/scope.ts';
 import { inspect } from '../finance/reconcile.ts';
 import { balance, post } from '../ledger/index.ts';
 import { addCards, reveal } from './cards.ts';
+import { allocateFunds, operatingFunds } from './funds.ts';
 import { buy, finish } from './index.ts';
 import { decideListing } from './listings.ts';
 import { changePrepurchase, prepurchase, prepurchaseOptions } from './prepurchase.ts';
@@ -102,6 +103,7 @@ it('分店隔离、余额不足及抢购最后一张时，失败者不扣款、�
       prepurchase(db, agent, input),
       prepurchase(db, agent, { ...input, requestId: randomUUID() }),
     ]);
+    if (results[0].status === 'rejected' && results[1].status === 'rejected') throw results[0].reason;
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(await balance(db, tenant, `wallet:${agent.buyer}`)).toBe(1000n);
     expect(await client`select id from prepurchase_receipts where branch=${branch}`).toHaveLength(1);
@@ -127,6 +129,45 @@ it('混合到期日预购按原期限分批，重试不延期也不重复入库'
       { quantity: 1, perpetual: false, same: true },
       { quantity: 2, perpetual: true },
     ]);
+  } finally {
+    await close();
+  }
+});
+
+it('两店争用经营额时仅一笔成功，另一店无法透支，专款不可被父钱包重复消费', async () => {
+  const { db, client, tenant, branch, owner, agent, input, source, close } = await setup(1);
+  try {
+    const other = randomUUID(),
+      admin = randomUUID();
+    await client`insert into tenants(tenant,slug) values(${other},${other})`;
+    await client`insert into accounts(tenant,buyer,email,password_hash,role) values(${other},${admin},'agent@example.org','-','admin')`;
+    await client`insert into branches(parent,agent,branch,administrator) values(${tenant},${agent.buyer},${other},${admin})`;
+    const wallet = `wallet:${agent.buyer}`;
+    await post(db, tenant, 'fund', 'cash', wallet, 1500n);
+    const set = (b: string, cents: string, revision = 0) =>
+      allocateFunds(db, agent, { branch: b, cents, revision });
+    const results = await Promise.allSettled([set(branch, '1000'), set(other, '1000')]);
+    if (results[0].status === 'rejected' && results[1].status === 'rejected') throw results[0].reason;
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(await operatingFunds(db, agent)).toMatchObject({ available: '500' });
+    await expect(post(db, tenant, 'unrelated', wallet, 'cash', 501n)).rejects.toThrow();
+    if (results[0].status === 'fulfilled') {
+      await set(branch, '0', 1);
+      await set(other, '1000');
+    }
+    await changePrepurchase(db, owner, { sku: source, enabled: true });
+    await expect(prepurchase(db, agent, input)).rejects.toThrow();
+    await set(other, '500', 1);
+    await set(branch, '1000', results[0].status === 'fulfilled' ? 2 : 0);
+    await prepurchase(db, agent, input);
+    expect(await operatingFunds(db, agent)).toMatchObject({
+      available: '0',
+      shops: expect.arrayContaining([
+        expect.objectContaining({ branch, available: '0' }),
+        expect.objectContaining({ branch: other, available: '500' }),
+      ]),
+    });
+    expect(await balance(db, tenant, wallet)).toBe(500n);
   } finally {
     await close();
   }

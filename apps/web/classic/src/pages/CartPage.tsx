@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { resolveLocalizedField } from '../../shared/domain/i18n';
-import { cartStatus, cartToken } from '../api/cart';
+import { cartStatus, cartToken, payWalletCart } from '../api/cart';
 import { cancelPayment, resumeCheckout } from '../api/direct-payment';
 import { getAuthScope, getCurrentHostScope } from '../api/http';
 import { yuan } from '../api/platform';
@@ -49,7 +49,7 @@ export function CartPage({ user, bootstrap, onPaid }: CartProps & { onPaid: () =
   const statuses = useQuery({
     queryKey: ['cart', key, rows.map((row) => row.requestId).filter(Boolean)],
     queryFn: ({ signal }) => cartStatus(!!user, slug ?? '', rows, signal),
-    enabled: !!slug && rows.some((row) => row.requestId),
+    enabled: !busy && !!slug && rows.some((row) => row.requestId),
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: true,
@@ -148,6 +148,8 @@ export function CartPage({ user, bootstrap, onPaid }: CartProps & { onPaid: () =
       title,
       price,
       available,
+      instant: product?.delivery_type === 'auto',
+      simple: !!product && !product.hasForm && !product.custom_fields?.length,
       group: unknown || (!sale && !product) ? 'unknown' : (collector?.id ?? 'self'),
       payee: collector?.name || shop,
     };
@@ -157,6 +159,48 @@ export function CartPage({ user, bootstrap, onPaid }: CartProps & { onPaid: () =
     const group = groups.get(line.group) ?? [];
     group.push(line);
     groups.set(line.group, group);
+  }
+  const combined = groups.get('self') ?? [];
+  const total = combined.reduce((s, r) => s + Math.round((r.price ?? 0) * 100), 0);
+  const canMerge =
+    user &&
+    combined.length >= 2 &&
+    combined.length <= 10 &&
+    combined.every((r) => r.simple && r.available && r.price && !r.row.requestId);
+  async function merge() {
+    if (!canMerge || running.current || loading) return;
+    running.current = true;
+    const items = combined.map(({ row, price, instant }) => ({
+      sku: row.sku,
+      expectedCents: String(Math.round((price ?? 0) * 100)),
+      instant,
+      requestId: crypto.randomUUID(),
+    }));
+    try {
+      if (
+        !(await openConfirm({
+          title: t.merge,
+          description: t.hint,
+          detail: `${combined.map((r) => r.title).join(' · ')} · ${formatMoneyFixed(total / 100)}`,
+          confirmLabel: t.merge,
+        })) ||
+        !same()
+      )
+        return;
+      setBusy(true);
+      setError(false);
+      for (const item of items)
+        if (!updateCart(key, item.sku, 'pending', item.requestId)) throw new Error('STALE');
+      await payWalletCart(items);
+      if (!same()) return;
+      for (const item of items) updateCart(key, item.sku, 'paid', item.requestId);
+      onPaid();
+    } catch {
+      if (same()) setError(true);
+    } finally {
+      running.current = false;
+      if (same()) setBusy(false);
+    }
   }
   const close = () => {
     setCashier(undefined);
@@ -210,6 +254,11 @@ export function CartPage({ user, bootstrap, onPaid }: CartProps & { onPaid: () =
               </p>
             )}
           </div>
+          {group === 'self' && canMerge && (
+            <button type="button" className={primary} disabled={loading} onClick={() => void merge()}>
+              {t.merge} · {formatMoneyFixed(total / 100)}
+            </button>
+          )}
           {items.map(({ row, sale, title, price, available }) => (
             <article
               data-cart-sku={row.sku}

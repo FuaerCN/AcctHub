@@ -318,7 +318,14 @@ export function useCheckoutPricingPreview(params: {
             channel.channel(m.id) === 'alipay'
         );
       }
-      return [{ id: 'alipay', name: 'Alipay', enabled: 1, description: '' }];
+      const providers = product.collector.providers ?? [];
+      return [
+        { id: 'alipay', name: 'Alipay' },
+        { id: 'epay_alipay', name: 'Epay · Alipay' },
+        { id: 'epay_wxpay', name: 'Epay · WeChat Pay' },
+      ]
+        .filter((m) => providers.includes(m.id.split('_')[0]))
+        .map((m) => ({ ...m, enabled: 1, description: '' }));
     }
     if (isPrivateProduct) {
       const own = bootstrap?.tenant_payment_methods ?? [];

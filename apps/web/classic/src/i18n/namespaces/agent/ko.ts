@@ -80,7 +80,9 @@ export const agentKo: AgentDict = {
   ovWalletBalanceHint: '정산된 수수료 중 미수금 차감 후 사용 가능한 금액',
   fundsTitle: '대리점 영업 자금 · 전체 매장',
   fundsScope:
-    '이 대리점의 모든 매장은 영업 자금을 공유합니다. 회원 지갑은 매장별로 분리되며 매장을 전환해도 집계 범위는 바뀌지 않습니다.',
+    '단일 매장은 전체 잔액을 사용합니다. 여러 매장은 상단에 미배정 잔액을 표시합니다. 0을 입력하면 배정을 해제합니다.',
+  fundsSet: '사용 가능 금액 설정',
+  fundsChanged: '잔액이 부족하거나 변경되었습니다. 새로고침하세요.',
   fundsAvailable: '사용 가능 잔액',
   fundsProcurement: '매입 보류액',
   fundsFees: '서비스 수수료 보류액',

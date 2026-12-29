@@ -134,6 +134,14 @@ it('游客按单隔离，支付与查单口令、交付退款及邮箱关联保�
       .object({ items: z.array(z.object({ buyer: z.uuid() })) })
       .parse(await ok('/guest/history', token));
     expect(items).toHaveLength(2);
+    expect(await ok(`/guest/history?before=${items[0].buyer}`, token)).toMatchObject({
+      items: [{ buyer: items[1].buyer }],
+      more: false,
+    });
+    expect(await ok(`/guest/history?before=${randomUUID()}`, token)).toMatchObject({
+      items: [],
+      more: false,
+    });
     expect(await ok('/guest/receipt', `${token}.${items[0].buyer}`)).toMatchObject({ email, sku });
   } finally {
     vi.unstubAllEnvs();

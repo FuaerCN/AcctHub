@@ -24,7 +24,14 @@ async function quote(id: number | undefined, code: string, signal?: AbortSignal)
   const { price, pricing, collector } = await api(
     z.object({
       price: z.string(),
-      collector: z.object({ id: z.uuid(), name: z.string(), standby: z.boolean() }).nullable(),
+      collector: z
+        .object({
+          id: z.uuid(),
+          name: z.string(),
+          providers: z.array(z.enum(['alipay', 'epay'])).optional(),
+          standby: z.boolean(),
+        })
+        .nullable(),
       pricing: z.object({ discount: z.string() }),
     }),
     token || '',

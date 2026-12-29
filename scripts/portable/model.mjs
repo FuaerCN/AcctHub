@@ -13,7 +13,7 @@ restock_alerts price_alerts notifications notification_reads
 coupons bundles bundle_items bundle_sales group_sales pricing_rules pricing_sales
 purchase_forms purchase_answers asset_rules asset_favorites purchases purchase_timeline asset_renewals asset_devices asset_downloads seat_terms
 upstream_orders inventory_batches stock_cards stock_returns stock_access_events purchase_answer_reads
-checkouts checkout_payments checkout_refunds gateway_merchants
+wallet_carts checkouts checkout_payments checkout_refunds gateway_merchants
 stripe_merchants topups alipay_topups epay_topups usdt_topups stripe_returns channel_returns usdt_returns
 fulfillment_limits fulfillment_reviews fulfillment_approvals delivery_holds
 commission_plan partial_refunds order_reversals commission_offsets operator_refunds
@@ -64,7 +64,7 @@ export async function checkShop(tx, tenant) {
     union all select 1 from shop_fees where (tenant=${tenant} or branch=${tenant}) and state='held'
     union all select 1 from ledger_balances where tenant=${tenant} and cents<>0 and split_part(account,':',1) in ('due_to','due_from')
     union all select 1 from shop_settlements where accepted is null and ${tenant}::uuid in (sender,recipient)
-    union all select 1 from supply_steps where (state='held' or (requested_at is not null and returned is null)) and ${tenant}::uuid in (tenant,retailer,supplier,payer)
+    union all select 1 from supply_steps where (state='held' or exists(select from supply_refunds r where r.step=supply_steps.id and r.approved is null)) and ${tenant}::uuid in (tenant,retailer,supplier,payer)
     union all select 1 from topups where tenant=${tenant} and state in ('unknown','pending')
     union all select 1 from alipay_topups where tenant=${tenant} and state in ('unknown','pending')
     union all select 1 from epay_topups where tenant=${tenant} and state='pending'
@@ -89,6 +89,7 @@ export async function* assets(tx, tenant) {
 
 const projections = {
   accounts: sql`to_jsonb(t) || jsonb_build_object('password_hash',case when password_hash in ('guest','receipt') then password_hash else 'reset-required' end,'reseller_addresses','[]'::jsonb)`,
+  purchases: sql`to_jsonb(t)-'procurement_branch'`,
   guest_receipts: sql`to_jsonb(t) || jsonb_build_object('digest',replace(gen_random_uuid()::text,'-','')||replace(gen_random_uuid()::text,'-',''),'passphrase',null)`,
   offers: sql`case when exists(select from consignment_offers where tenant=t.tenant and sku=t.sku)
     or exists(select from supply_agreements where retailer=t.tenant and sku=t.sku)

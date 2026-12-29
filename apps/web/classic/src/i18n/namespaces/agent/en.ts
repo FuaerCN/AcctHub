@@ -79,7 +79,9 @@ export const agentEn: AgentDict = {
   ovWalletBalanceHint: 'Settled commission, capped by available funds after debts',
   fundsTitle: 'Agent funds · all stores',
   fundsScope:
-    'All stores under this agent share operating funds. Member wallets are separate. Switching stores does not change these totals.',
+    'One store uses the full balance. For multiple stores the total shows unallocated funds. Set a store amount to zero to release it.',
+  fundsSet: 'Set available amount',
+  fundsChanged: 'Insufficient funds or changed balance. Refresh and check.',
   fundsAvailable: 'Available funds',
   fundsProcurement: 'Purchase holds',
   fundsFees: 'Fee holds',

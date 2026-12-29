@@ -62,6 +62,9 @@ const view = z.object({
       eligible: z.boolean().nullable(),
       overdue: z.boolean(),
       requested: z.boolean(),
+      remaining: z.string(),
+      revision: z.int(),
+      amount: amount.nullable(),
       returned: z.boolean().nullable(),
     })
   ),
@@ -124,8 +127,8 @@ export function partnerships(branch: boolean) {
       ),
     settle: (cmd: TransferCommand) => api(ok, token(), `${path}/settle`, post(cmd)),
     read: (signal: AbortSignal) => api(view, token(), path, { signal }),
-    refund: (id: string, action: 'request' | 'approve' | 'reject') =>
-      api(ok, token(), `${path}/${id}/return`, post({ action })),
+    refund: (id: string, action: 'request' | 'approve' | 'reject', revision: number, cents: string) =>
+      api(ok, token(), `${path}/${id}/return`, post({ action, revision, cents })),
     invite: (input: Invitation) => api(ok, token(), path, post(input)),
     accept: (r: Contract, title: string, price: string, extraDays: number) =>
       api(ok, token(), `${path}/${r.id}/accept`, post({ version: r.version, title, price, extraDays })),

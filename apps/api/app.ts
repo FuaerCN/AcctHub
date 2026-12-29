@@ -7,6 +7,7 @@ import { unavailable } from '../../packages/database/availability.ts';
 import { platformDatabase, tenantDatabase, withVisit } from '../../packages/database/scope.ts';
 import { grantAgent } from '../../packages/identity/agents.ts';
 import { channelGateways } from '../../packages/returns/channels.ts';
+import { checkoutCart, walletCart } from '../../packages/store/cart.ts';
 import { cancelCheckout, currentCheckout, openCheckout, preflight } from '../../packages/store/checkout.ts';
 import { type Actor, buy, Conflict, finish } from '../../packages/store/index.ts';
 import { orderDetail, paymentIntent, paymentResults } from '../../packages/store/journey.ts';
@@ -231,6 +232,11 @@ export function createApp(
     return (await cancelCheckout(db, c.get('actor'), id.data))
       ? c.json({ ok: true })
       : c.json({ code: 'NOT_FOUND' }, 404);
+  });
+  app.post('/api/orders/cart', async (c) => {
+    const input = walletCart.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await checkoutCart(db, c.get('actor'), input.data));
   });
   app.post('/api/orders', async (c) => {
     const input = command.safeParse(await c.req.json().catch(() => null));

@@ -50,6 +50,7 @@ const receipt = z.object({
   orders: z.array(order),
 });
 const history = z.object({
+  more: z.boolean(),
   enabled: z.boolean(),
   items: z.array(z.object({ buyer: z.uuid(), sku: z.uuid(), email: z.string(), requestId: z.uuid() })),
 });
@@ -75,6 +76,7 @@ export function GuestOrders({ member = false }: { member?: boolean }) {
   const { locale } = useI18n();
   const w = useWords();
   const [entries, setEntries] = useState<GuestReceipt[]>([]);
+  const [more, setMore] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState('');
@@ -91,6 +93,7 @@ export function GuestOrders({ member = false }: { member?: boolean }) {
         const data = await api(history, token, '/guest/history');
         if (!controller.signal.aborted) {
           setEnabled(data.enabled);
+          setMore(data.more);
           setEntries(data.items.map((r) => ({ ...r, slug, token: `${token}.${r.buyer}` })));
         }
       } else if (!controller.signal.aborted) setEntries(guestReceipts().filter((r) => r.slug === slug));
@@ -235,6 +238,34 @@ export function GuestOrders({ member = false }: { member?: boolean }) {
             </option>
           ))}
         </select>
+      )}
+      {member && more && entries.length > 0 && (
+        <button
+          type="button"
+          className="acct-btn-secondary"
+          disabled={busy}
+          onClick={async () => {
+            const token = getAuthToken(),
+              last = entries.at(-1);
+            if (!token || !last?.token.startsWith(`${token}.`)) return;
+            setBusy(true);
+            try {
+              const data = await api(history, token, `/guest/history?before=${last.token.split('.')[1]}`);
+              if (token !== getAuthToken()) return;
+              setEntries((old) => [
+                ...old,
+                ...data.items.map((r) => ({ ...r, slug: last.slug, token: `${token}.${r.buyer}` })),
+              ]);
+              setMore(data.more);
+            } catch {
+              toast.error(w.failed);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {w.more}
+        </button>
       )}
       {current && (
         <Receipt

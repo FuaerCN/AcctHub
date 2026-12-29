@@ -32,10 +32,10 @@ export const acceptance = decision.extend({
 async function merchant(tx: Db, a: Actor, write = false) {
   if (a.role !== 'admin' || a.duty) throw new Conflict('FORBIDDEN');
   const [shop] = await tx.execute<{ slug: string; balance: string; paused: boolean }>(sql`
-   select t.slug,t.paused,coalesce(w.cents,0)::text as balance
+   select t.slug,t.paused,shop_capacity(coalesce(b.parent,t.tenant),coalesce(b.agent,u.buyer),t.tenant)::text as balance
    from tenants t join accounts u using(tenant)
    left join branches b on b.branch=t.tenant
-   left join ledger_balances w on w.tenant=coalesce(b.parent,t.tenant)::text and w.account='wallet:'||coalesce(b.agent,u.buyer)
+
    where t.tenant=${a.tenant} and u.buyer=${a.buyer} and u.role='admin' and not u.suspended
     and (b.branch is null or b.administrator=u.buyer) ${write ? sql`for share of u,t` : sql``}`);
   if (!shop) throw new Conflict('FORBIDDEN');
@@ -67,12 +67,13 @@ export async function partnershipList(db: Db, a: Actor) {
    where r.supplier=${a.tenant} or r.retailer=${a.tenant}
    order by r.proposed_at desc,r.id`);
       const orders = await tx.execute(sql`select s.id, a.version, o.title, t.slug as partner, s.cents::text,
-        s.retailer=${a.tenant} as incoming, s.earned_at+a.refund_days*interval '24 hours'>clock_timestamp() as eligible,coalesce(s.requested_at+a.response_hours*interval '1 hour'<=clock_timestamp(),false) as overdue,s.requested_at is not null as requested, s.returned
-        from supply_steps s join supply_agreements a on s.agreement=a.id
+        s.retailer=${a.tenant} as incoming, s.earned_at+a.refund_days*interval '24 hours'>clock_timestamp() as eligible,coalesce(r.requested_at+a.response_hours*interval '1 hour'<=clock_timestamp(),false) as overdue,r.id is not null and r.approved is null as requested,r.approved as returned,coalesce(r.revision,0) as revision,r.cents::text as amount,
+ (s.cents-(select coalesce(sum(cents),0) from supply_refunds where step=s.id and approved))::text as remaining
+        from supply_steps s left join lateral(select * from supply_refunds where step=s.id order by revision desc limit 1) r on true join supply_agreements a on s.agreement=a.id
         join offers o on (o.tenant,o.sku)=(s.supplier,s.source)
         join tenants t on t.tenant=case when s.retailer=${a.tenant} then s.supplier else s.retailer end
         where s.state='earned' and (s.supplier=${a.tenant} or s.retailer=${a.tenant})
-        order by (s.requested_at is not null and s.returned is null) desc,s.requested_at desc nulls last,s.id`);
+        order by requested desc,r.requested_at desc nulls last,s.id`);
       const dues = await tx.execute(sql`select debtor,creditor,abs(cents)::text as cents,
       (case when cents>0 then debtor else creditor end)=${a.tenant} as outgoing,
       case when debtor=${a.tenant} then creditor_name else debtor_name end as partner,blocked
@@ -228,31 +229,44 @@ export function terminate(db: Db, a: Actor, id: string, input: z.infer<typeof de
   });
 }
 
-export const returnAction = z.strictObject({ action: z.enum(['request', 'approve', 'reject']) });
-export function supplyReturn(db: Db, a: Actor, id: string, { action }: z.infer<typeof returnAction>) {
+export const returnAction = z.strictObject({
+  action: z.enum(['request', 'approve', 'reject']),
+  revision: z.int().positive(),
+  cents: amount,
+});
+export function supplyReturn(
+  db: Db,
+  a: Actor,
+  id: string,
+  { action, revision, cents }: z.infer<typeof returnAction>
+) {
   return db.transaction(async (tx) => {
     await merchant(tx, a, true);
     const request = action === 'request';
-    const [s] = await tx.execute<{
-      eligible: boolean;
-      requested: boolean;
-      returned: boolean | null;
-    }>(sql`select requested_by is not null as requested,returned,coalesce(earned_at+(select refund_days from supply_agreements where id=supply_steps.agreement)*interval '24 hours'>clock_timestamp(),false) as eligible
-    from supply_steps where id=${id} and state='earned' and
-    (case when ${request}::boolean then retailer else supplier end)=${a.tenant} for update`);
-    if (!s) throw new Conflict('FORBIDDEN');
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('supply-return:'||${id},0))`);
+    const [step] = await tx.execute(
+      sql`select cents,earned_at+(select refund_days from supply_agreements where id=supply_steps.agreement)*interval '24 hours'>clock_timestamp() as eligible from supply_steps where id=${id} and state='earned' and (case when ${request}::boolean then retailer else supplier end)=${a.tenant}`
+    );
+    if (!step) throw new Conflict('FORBIDDEN');
+    const [prior] = await tx.execute(
+      sql`select approved,cents::text from supply_refunds where step=${id} and revision=${revision}`
+    );
+    if (prior && prior.cents !== cents) throw new Conflict('STALE');
     if (request) {
-      if (!s.requested && !s.eligible) throw new Conflict('STALE');
-      if (!s.requested)
-        await tx.execute(
-          sql`update supply_steps set requested_by=${a.buyer},requested_at=clock_timestamp() where id=${id} and retailer=${a.tenant}`
-        );
+      if (prior) return { ok: true };
+      const [allowed] = await tx.execute(
+        sql`select 1 from supply_refunds where step=${id} having count(*)+1=${revision} and count(*) filter(where approved is null)=0 and coalesce(sum(cents) filter(where approved),0)+${cents}::bigint<=${step.cents}::bigint`
+      );
+      if (!step.eligible || !allowed) throw new Conflict('STALE');
+      await tx.execute(
+        sql`insert into supply_refunds(step,revision,cents,requested_by) values(${id},${revision},${cents},${a.buyer})`
+      );
     } else {
       const approve = action === 'approve';
-      if (!s.requested || (s.returned !== null && s.returned !== approve)) throw new Conflict('STALE');
-      if (s.returned === null)
+      if (!prior || (prior.approved !== null && prior.approved !== approve)) throw new Conflict('STALE');
+      if (prior.approved === null)
         await tx.execute(
-          sql`update supply_steps set decided_by=${a.buyer},decided_at=clock_timestamp(),returned=${approve} where id=${id} and supplier=${a.tenant}`
+          sql`update supply_refunds set approved=${approve},decided_at=clock_timestamp(),decided_by=${a.buyer} where step=${id} and revision=${revision}`
         );
     }
     return { ok: true };

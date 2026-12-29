@@ -10,7 +10,13 @@ export const collectionInput = z.strictObject({
   merchant: z.string().min(1).max(48).nullable(),
   revision: z.int().min(0).max(2147483646),
 });
-export type Registration = { tenant: string; platform?: string; merchant: string; active: boolean };
+export type Registration = {
+  provider?: 'epay' | 'alipay';
+  tenant: string;
+  platform?: string;
+  merchant: string;
+  active: boolean;
+};
 export async function collectionSettings(db: Db, platform: Db, a: Actor, registry: Registration[]) {
   if (a.role !== 'admin' || a.duty) throw new Conflict('FORBIDDEN');
   const rules = await db.execute(
@@ -58,11 +64,15 @@ export async function setCollector(
     ).length
   )
     throw new Conflict('INVALID');
+  const providers = registry
+    .filter((m) => m.tenant === r.branch && m.platform === a.tenant && m.active && m.merchant === r.merchant)
+    .map((m) => m.provider ?? 'alipay');
+  const channels = providers.length ? providers.join(',') : 'alipay';
   const [saved] =
-    await db.execute(sql`insert into collection_rules(tenant,branch,sku,actor,merchant,revision,inherit,standby)
- select parent,branch,${r.sku}::uuid,${a.buyer}::uuid,${r.merchant}::text,${r.revision + 1}::int,${r.inherit ?? false}::boolean,${r.standby ?? false}::boolean from branches b
+    await db.execute(sql`insert into collection_rules(tenant,branch,sku,actor,merchant,revision,inherit,standby,providers)
+ select parent,branch,${r.sku}::uuid,${a.buyer}::uuid,${r.merchant}::text,${r.revision + 1}::int,${r.inherit ?? false}::boolean,${r.standby ?? false}::boolean,string_to_array(${channels},',') from branches b
  where parent=${a.tenant} and branch=${r.branch} and (${r.revision}::int=0 or exists(select from collection_rules where tenant=${a.tenant} and branch=b.branch and sku is not distinct from ${r.sku} and revision=${r.revision}))
- on conflict(branch,sku) do update set standby=excluded.standby,inherit=excluded.inherit,merchant=excluded.merchant,actor=excluded.actor,revision=excluded.revision
+ on conflict(branch,sku) do update set providers=excluded.providers,standby=excluded.standby,inherit=excluded.inherit,merchant=excluded.merchant,actor=excluded.actor,revision=excluded.revision
  where collection_rules.revision=${r.revision} returning revision`);
   if (!saved) throw new Conflict('STALE');
   return { ok: true };

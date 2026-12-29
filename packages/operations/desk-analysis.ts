@@ -91,7 +91,7 @@ export function orderBook(tenant: string) {
   union all
   select i.order_id,i.event from incentive_returns i join paid p on p.id=i.order_id where i.tenant=${tenant}
   union all
-  select c.id,c.rebate from order_charges c join paid p using(id) where c.tenant=${tenant} and c.rebate is not null
+  select c.id,c.rebate from order_rebates c join paid p using(id) where c.tenant=${tenant} and c.rebate is not null
   union all
   select p.id,'warranty:'||p.id||':'||e.revision from paid p join support_events e
    on e.tenant=${tenant} and e.order_id=p.id and e.action='replace'

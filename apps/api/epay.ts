@@ -14,6 +14,7 @@ import {
 } from '../../packages/epay/index.ts';
 import { allowance } from '../../packages/identity/index.ts';
 import type { Actor } from '../../packages/store/index.ts';
+import { paymentCollector } from '../../packages/store/tenders.ts';
 
 type App = Hono<{ Variables: { actor: Actor } }>;
 type Db = PostgresJsDatabase;
@@ -55,18 +56,27 @@ export function installEpayWebhook(app: App, db: Db, all: Gateway[] = gateways()
 export function installEpay(app: App, db: Db, all: Gateway[] = gateways()) {
   app.get('/api/epay', async (c) =>
     c.json({
-      enabled: all.some((entry) => entry.tenant === c.get('actor').tenant && entry.active),
+      enabled: all.some((entry) => entry.tenant === c.get('actor').tenant && entry.active && !entry.platform),
       items: await list(db, c.get('actor')),
     })
   );
   app.post('/api/epay', async (c) => {
     const actor = c.get('actor');
-    const g = all.find((entry) => entry.tenant === actor.tenant && entry.active);
-    if (!g) return c.notFound();
+
     const data = request.safeParse(await c.req.json().catch(() => null));
     if (!data.success) return c.json({ code: 'INVALID' }, 400);
     if (!(await allowance(db, `epay:${actor.tenant}:${actor.buyer}`, 12)))
       return c.json({ code: 'RATE_LIMITED' }, 429);
+    const route = await paymentCollector(db, actor, data.data.requestId, 'epay');
+    const g = all.find(
+      (entry) =>
+        entry.tenant === actor.tenant &&
+        entry.active &&
+        (route?.collector
+          ? entry.platform === route.collector && entry.merchant === route.merchant
+          : !entry.platform)
+    );
+    if (!g) return c.notFound();
     return attempt(() => create(db, g, actor, data.data));
   });
   app.post('/api/epay/:id/check', async (c) => {
