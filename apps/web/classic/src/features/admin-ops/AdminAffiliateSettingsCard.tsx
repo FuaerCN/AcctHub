@@ -70,6 +70,7 @@ export function AdminAffiliateSettingsCard({
         <div>
           <div className="block text-xs font-semibold mb-1">{ac.setAffRateLabel}</div>
           <input
+            aria-label={ac.setAffRateLabel}
             type="number"
             min="0"
             max="0.5"
@@ -85,6 +86,7 @@ export function AdminAffiliateSettingsCard({
         <div>
           <div className="block text-xs font-semibold mb-1">{ac.setAffMinOrderLabel}</div>
           <input
+            aria-label={ac.setAffMinOrderLabel}
             type="number"
             min="0"
             step="1"
@@ -98,6 +100,7 @@ export function AdminAffiliateSettingsCard({
         <div>
           <div className="block text-xs font-semibold mb-1">{ac.setAffMaxRewardLabel}</div>
           <input
+            aria-label={ac.setAffMaxRewardLabel}
             type="number"
             min="0"
             step="1"

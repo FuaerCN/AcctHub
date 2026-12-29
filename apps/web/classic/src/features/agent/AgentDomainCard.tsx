@@ -144,6 +144,7 @@ export function AgentDomainCard({ agent, domainConfig, onToast, onError }: Agent
         ) : (
           <div className="flex items-center gap-2">
             <input
+              aria-label={ss.domBindInputPlaceholder}
               type="text"
               value={newHostname}
               onChange={(e) => setNewHostname(e.target.value)}

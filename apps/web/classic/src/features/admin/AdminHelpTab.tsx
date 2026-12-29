@@ -147,12 +147,14 @@ export function AdminHelpTab({
                 <>
                   <div className="grid grid-cols-3 gap-2">
                     <input
+                      aria-label={ao.helpCatPh}
                       value={helpDraft.category}
                       onChange={(e) => setHelpDraft({ ...helpDraft, category: e.target.value })}
                       placeholder={ao.helpCatPh}
                       className="acct-input text-xs"
                     />
                     <input
+                      aria-label={ao.helpTitlePh}
                       value={helpDraft.title}
                       onChange={(e) => setHelpDraft({ ...helpDraft, title: e.target.value })}
                       placeholder={ao.helpTitlePh}
@@ -247,6 +249,7 @@ export function AdminHelpTab({
         <h2 className="font-editorial text-xl font-semibold">{ao.helpCreateTitle}</h2>
         <div className="grid grid-cols-3 gap-2">
           <input
+            aria-label={ao.helpNewCatPh}
             required
             placeholder={ao.helpNewCatPh}
             value={newHelp.category}
@@ -254,6 +257,7 @@ export function AdminHelpTab({
             className="acct-input"
           />
           <input
+            aria-label={ao.helpNewTitlePh}
             required
             placeholder={ao.helpNewTitlePh}
             value={newHelp.title}

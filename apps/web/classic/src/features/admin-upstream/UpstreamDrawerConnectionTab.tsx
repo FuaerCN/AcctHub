@@ -30,6 +30,7 @@ export function UpstreamDrawerConnectionTab({
         <div className="sm:col-span-2">
           <div className="block font-semibold mb-1">{d.connNameLabel}</div>
           <input
+            aria-label={d.connNameLabel}
             value={sourceDraft.name}
             onChange={(e) => setSourceDraft({ ...sourceDraft, name: e.target.value })}
             placeholder={d.connNamePh}
@@ -77,6 +78,7 @@ export function UpstreamDrawerConnectionTab({
         <div className="sm:col-span-2">
           <div className="block font-semibold mb-1">{d.connBaseUrlLabel} *</div>
           <input
+            aria-label={d.connBaseUrlLabel}
             value={sourceDraft.base_url}
             onChange={(e) => setSourceDraft({ ...sourceDraft, base_url: e.target.value })}
             placeholder="https://supplier.example.com/api/v1/supplier/products"
@@ -86,6 +88,7 @@ export function UpstreamDrawerConnectionTab({
         <div>
           <div className="block font-semibold mb-1">{d.connAppIdLabel}</div>
           <input
+            aria-label={d.connAppIdLabel}
             value={sourceDraft.app_id || ''}
             onChange={(e) => setSourceDraft({ ...sourceDraft, app_id: e.target.value })}
             placeholder={d.connAppIdPh}
@@ -98,6 +101,7 @@ export function UpstreamDrawerConnectionTab({
             {d.connApiKeyLabel}
           </div>
           <input
+            aria-label={d.connApiKeyLabel}
             type="password"
             value={sourceDraft.api_key || ''}
             onChange={(e) => setSourceDraft({ ...sourceDraft, api_key: e.target.value })}
@@ -112,6 +116,7 @@ export function UpstreamDrawerConnectionTab({
         <div>
           <div className="block font-semibold mb-1">{d.connApiSecretLabel}</div>
           <input
+            aria-label={d.connApiSecretLabel}
             type="password"
             value={sourceDraft.api_secret || ''}
             onChange={(e) => setSourceDraft({ ...sourceDraft, api_secret: e.target.value })}
@@ -127,12 +132,14 @@ export function UpstreamDrawerConnectionTab({
           <div className="block font-semibold mb-1">{d.connHeaderLabel}</div>
           <div className="flex gap-1.5">
             <input
+              aria-label={d.connHeaderLabel}
               value={sourceDraft.auth_header}
               onChange={(e) => setSourceDraft({ ...sourceDraft, auth_header: e.target.value })}
               placeholder="Authorization"
               className="acct-input font-mono-num flex-1"
             />
             <input
+              aria-label={`${d.connHeaderLabel} · Bearer`}
               value={sourceDraft.auth_prefix}
               onChange={(e) => setSourceDraft({ ...sourceDraft, auth_prefix: e.target.value })}
               placeholder="Bearer "
@@ -155,12 +162,14 @@ export function UpstreamDrawerConnectionTab({
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <input
+            aria-label={d.connRelayUrlPh}
             value={sourceDraft.proxy_relay_url || ''}
             onChange={(e) => setSourceDraft({ ...sourceDraft, proxy_relay_url: e.target.value })}
             placeholder={d.connRelayUrlPh}
             className="acct-input font-mono-num"
           />
           <input
+            aria-label={d.connRelayTokenEmptyPh}
             type="password"
             value={sourceDraft.proxy_relay_token || ''}
             onChange={(e) => setSourceDraft({ ...sourceDraft, proxy_relay_token: e.target.value })}

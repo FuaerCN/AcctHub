@@ -69,6 +69,7 @@ export function RouteLoadingFallback() {
   const m = useCommonModalsI18n();
   return (
     <div
+      role="status"
       className="max-w-5xl mx-auto px-4 py-24 flex flex-col items-center justify-center gap-3 text-xs"
       style={{ color: 'var(--ink-muted)' }}
     >

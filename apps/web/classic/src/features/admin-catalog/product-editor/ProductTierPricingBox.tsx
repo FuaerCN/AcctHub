@@ -90,6 +90,7 @@ export function ProductTierPricingBox({ draft, setDraft }: ProductTierPricingBox
                   </span>
                 )}
                 <input
+                  aria-label={ape.peTierMinQtyPrefix}
                   type="number"
                   min={2}
                   max={BUSINESS_LIMITS.MAX_ORDER_QUANTITY}
@@ -111,6 +112,7 @@ export function ProductTierPricingBox({ draft, setDraft }: ProductTierPricingBox
                   {ape.peTierRatePrefix}
                 </span>
                 <input
+                  aria-label={ape.peTierRatePrefix}
                   type="number"
                   min={0.1}
                   max={0.99}

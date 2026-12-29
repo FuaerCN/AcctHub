@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useUiKitI18n } from '../i18n/namespaces/ui-kit';
-import { handleRovingTabKeyDown } from '../lib/uiHelpers';
+import { handleRovingTabKeyDown, scrollBehavior } from '../lib/uiHelpers';
 
 export interface ScrollableTabItem<T extends string> {
   id: T;
@@ -53,7 +53,7 @@ export function ScrollableTabs<T extends string>({
   const scrollStep = (dir: -1 | 1) => {
     const el = scrollerRef.current;
     if (!el) return;
-    el.scrollBy({ left: dir * Math.max(220, Math.round(el.clientWidth * 0.55)), behavior: 'smooth' });
+    el.scrollBy({ left: dir * Math.max(220, Math.round(el.clientWidth * 0.55)), behavior: scrollBehavior() });
   };
 
   const tabIds = tabs.map((t) => t.id);
@@ -111,7 +111,11 @@ export function ScrollableTabs<T extends string>({
               tabIndex={active ? 0 : -1}
               onClick={(e) => {
                 onChange(item.id);
-                e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+                e.currentTarget.scrollIntoView({
+                  behavior: scrollBehavior(),
+                  inline: 'nearest',
+                  block: 'nearest',
+                });
               }}
               onKeyDown={(e) => handleRovingTabKeyDown(e, tabIds, idx, onChange)}
               className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium cursor-pointer border transition-colors"

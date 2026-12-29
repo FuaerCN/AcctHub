@@ -770,3 +770,39 @@ dialog.acct-dialog.acct-drawer[open]:where(:not([data-closing])) {
     min-width: 0;
   }
 }
+
+/* 统一键盘焦点，避开吸顶导航。常态继续使用原有主题变量。 */
+:where(a[href], button, input, textarea, select, summary, [tabindex], [contenteditable="true"]) {
+  scroll-margin-block: 5rem 1rem;
+}
+:is(
+  a[href],
+  button,
+  input,
+  textarea,
+  select,
+  summary,
+  [tabindex],
+  [contenteditable="true"]
+):focus-visible:not([tabindex="-1"]) {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 2px;
+}
+:where(.acct-btn-primary, .acct-btn-secondary) {
+  overflow-wrap: anywhere;
+}
+@media (forced-colors: active) {
+  :is(a, button, input, textarea, select, summary, [tabindex]):focus-visible:not([tabindex="-1"]) {
+    outline-color: Highlight;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:root *,
+  :root:root *::before,
+  :root:root *::after {
+    scroll-behavior: auto;
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+  }
+}

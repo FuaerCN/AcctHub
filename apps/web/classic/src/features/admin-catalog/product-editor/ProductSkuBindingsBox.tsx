@@ -160,12 +160,14 @@ export function ProductSkuBindingsBox({
             ))}
           </select>
           <input
+            aria-label={ape.peBindItemIdPh}
             value={newBindItemId}
             onChange={(e) => setNewBindItemId(e.target.value)}
             placeholder={ape.peBindItemIdPh}
             className="acct-input py-1.5 font-mono-num text-[11px]"
           />
           <input
+            aria-label={ape.peBindSpecIdPh}
             value={newBindUpSpecId}
             onChange={(e) => setNewBindUpSpecId(e.target.value)}
             placeholder={ape.peBindSpecIdPh}
@@ -190,6 +192,7 @@ export function ProductSkuBindingsBox({
             <option value="lowest_cost">{ape.peBindOptLowestCost}</option>
           </select>
           <input
+            aria-label={ape.peBindPriorityPh}
             type="number"
             min={1}
             value={newBindPriority}

@@ -64,6 +64,7 @@ export const ProductFormsFaqSection = memo(function ProductFormsFaqSection({
             style={{ borderColor: 'var(--border-color)', backgroundColor: 'var(--bg-canvas)' }}
           >
             <input
+              aria-label={ape.peFieldLabelPh}
               placeholder={ape.peFieldLabelPh}
               value={cf.label}
               onChange={(e) => {
@@ -78,6 +79,7 @@ export const ProductFormsFaqSection = memo(function ProductFormsFaqSection({
               className="acct-input sm:col-span-5"
             />
             <input
+              aria-label={ape.peFieldPlaceholderPh}
               placeholder={ape.peFieldPlaceholderPh}
               value={cf.placeholder || ''}
               onChange={(e) => {
@@ -151,6 +153,7 @@ export const ProductFormsFaqSection = memo(function ProductFormsFaqSection({
           >
             <div className="flex items-center gap-2">
               <input
+                aria-label={ape.peFaqQPh}
                 placeholder={ape.peFaqQPh}
                 value={f.q}
                 onChange={(e) => {
@@ -178,6 +181,7 @@ export const ProductFormsFaqSection = memo(function ProductFormsFaqSection({
               </button>
             </div>
             <textarea
+              aria-label={ape.peFaqAPh}
               rows={2}
               placeholder={ape.peFaqAPh}
               value={f.a}

@@ -175,6 +175,7 @@ export function NoticeTickerSection({
                 {idx + 1}
               </span>
               <input
+                aria-label={an.tickerItemPlaceholder}
                 type="text"
                 value={line}
                 onChange={(e) => {
@@ -201,6 +202,7 @@ export function NoticeTickerSection({
 
         <div className="flex gap-2 pt-1">
           <input
+            aria-label={an.tickerNewPlaceholder}
             type="text"
             value={newTickerLine}
             onChange={(e) => setNewTickerLine(e.target.value)}

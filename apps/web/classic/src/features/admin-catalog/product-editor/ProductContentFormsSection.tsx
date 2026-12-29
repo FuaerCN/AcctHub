@@ -23,6 +23,7 @@ export const ProductContentSection = memo(function ProductContentSection({
       <div>
         <div className="block text-xs font-semibold mb-1">{ape.peRiskNoticeLabel}</div>
         <textarea
+          aria-label={ape.peRiskNoticeLabel}
           rows={3}
           value={draft.risk_notice}
           onChange={(e) => {
@@ -37,6 +38,7 @@ export const ProductContentSection = memo(function ProductContentSection({
       <div>
         <div className="block text-xs font-semibold mb-1">{ape.peSummaryLabel}</div>
         <textarea
+          aria-label={ape.peSummaryLabel}
           rows={2}
           value={draft.summary_markdown}
           onChange={(e) => {

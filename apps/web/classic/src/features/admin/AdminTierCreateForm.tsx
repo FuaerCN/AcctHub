@@ -103,6 +103,7 @@ export function AdminTierCreateForm({ newTier, setNewTier, showToast }: AdminTie
       style={{ borderColor: 'var(--border-color)' }}
     >
       <input
+        aria-label={aa.tierNamePlaceholder}
         required
         placeholder={aa.tierNamePlaceholder}
         value={newTier.name}
@@ -110,6 +111,7 @@ export function AdminTierCreateForm({ newTier, setNewTier, showToast }: AdminTie
         className="acct-input py-1.5 text-xs"
       />
       <input
+        aria-label={aa.tierCodePlaceholder}
         required
         placeholder={aa.tierCodePlaceholder}
         value={newTier.code}
@@ -117,6 +119,7 @@ export function AdminTierCreateForm({ newTier, setNewTier, showToast }: AdminTie
         className="acct-input py-1.5 text-xs font-mono-num"
       />
       <input
+        aria-label={aa.tierFeePlaceholder}
         type="number"
         min={0}
         placeholder={aa.tierFeePlaceholder}
@@ -139,6 +142,7 @@ export function AdminTierCreateForm({ newTier, setNewTier, showToast }: AdminTie
         className="acct-input py-1.5 text-xs font-mono-num"
       />
       <input
+        aria-label={aa.tierDiscountPlaceholder}
         type="number"
         step="0.01"
         min={0.1}

@@ -100,6 +100,7 @@ export function NoticeListSection({
                 {isEditing ? (
                   <>
                     <input
+                      aria-label={an.listFormTitleLabel}
                       value={draft.title}
                       onChange={(e) => setDraft({ ...draft, title: e.target.value })}
                       className="acct-input text-xs"
@@ -295,6 +296,7 @@ export function NoticeListSection({
         <div>
           <div className="block text-xs font-semibold mb-1">{an.listFormTitleLabel}</div>
           <input
+            aria-label={an.listFormTitleLabel}
             required
             placeholder={an.listFormTitlePlaceholder}
             value={newNotice.title}

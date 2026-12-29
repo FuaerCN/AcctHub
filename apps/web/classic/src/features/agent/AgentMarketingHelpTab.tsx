@@ -181,6 +181,7 @@ export function AgentMarketingHelpTab({
               className="acct-input font-mono-num"
             />
             <input
+              aria-label={ss.cpnMinOrderPlaceholder}
               type="number"
               min="0"
               value={cpnMin}
@@ -189,6 +190,7 @@ export function AgentMarketingHelpTab({
               className="acct-input font-mono-num"
             />
             <input
+              aria-label={ss.cpnMaxUsesPlaceholder}
               type="number"
               min="0"
               value={cpnMax}

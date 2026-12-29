@@ -200,6 +200,7 @@ export function AgentPaymentConfigTab({
                       {f.secret && p.secrets_configured?.[f.key] ? ` ${ss.paySecretConfiguredTag}` : ''}
                     </div>
                     <input
+                      aria-label={f.label}
                       type={f.secret ? 'password' : 'text'}
                       value={draft.config[f.key] || ''}
                       onChange={(e) =>

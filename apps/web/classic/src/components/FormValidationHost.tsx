@@ -1,3 +1,4 @@
+import { scrollBehavior } from '../lib/uiHelpers';
 /**
  * 全局统一品牌风格表单校验气泡宿主
  * 捕获全站任意 <form> 控件的原生 invalid 事件并拦截浏览器默认白底橙标气泡，
@@ -147,7 +148,7 @@ export function FormValidationHost({
       activeFieldRef.current = target;
       attachDescribedBy(target, VALIDATION_BUBBLE_ID);
       try {
-        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        target.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
         target.focus({ preventScroll: true });
       } catch {
         target.focus();

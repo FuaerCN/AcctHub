@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { platformDatabase, tenantDatabase, withTenant } from './scope.ts';
+import { atSupplier, platformDatabase, tenantDatabase, withTenant } from './scope.ts';
 
 const url = process.env.ACCT_TEST_URL;
 if (!url || !process.env.STORE_RUNTIME_PASSWORD) throw new Error('缺少本地隔离数据库');
@@ -26,6 +26,18 @@ beforeAll(async () => {
     }
   });
 });
+beforeAll(async () => {
+  const agent = randomUUID(),
+    admin = randomUUID();
+
+  await platform.transaction(async (tx) => {
+    await tx.execute(sql`insert into accounts(tenant,buyer,email,role,password_hash) values
+      (${a},${agent},'agent@example.org','agent','fixture'),(${b},${admin},'admin@example.org','admin','fixture')`);
+    await tx.execute(
+      sql`insert into branches(parent,agent,branch,administrator) values(${a},${agent},${b},${admin})`
+    );
+  });
+});
 afterAll(() => connection.end());
 
 it('运行角色无上下文时拒绝租户数据，新增租户表必须启用策略', async () => {
@@ -45,15 +57,8 @@ it('运行角色无上下文时拒绝租户数据，新增租户表必须启用�
 });
 
 it('分店记录仅父店可审计，登录握手仅平台可读', async () => {
-  const agent = randomUUID(),
-    admin = randomUUID(),
-    digest = randomUUID();
+  const digest = randomUUID();
   await platform.transaction(async (tx) => {
-    await tx.execute(sql`insert into accounts(tenant,buyer,email,role,password_hash) values
-      (${a},${agent},'agent@example.org','agent','fixture'),(${b},${admin},'admin@example.org','admin','fixture')`);
-    await tx.execute(
-      sql`insert into branches(parent,agent,branch,administrator) values(${a},${agent},${b},${admin})`
-    );
     await tx.execute(sql`insert into oidc_flows(digest,slug,issuer,client_id,state,nonce)
       values(${digest},${a},'issuer','client',${digest},'nonce')`);
   });
@@ -99,4 +104,55 @@ it('不写租户筛选时仍隔离余额视图与锁函数，交错读写和回�
   expect(
     await platform.execute(sql`select tenant from ledger_entries where tenant in (${a},${b})`)
   ).toHaveLength(2);
+});
+
+it('资金归属查询仅供账本内部使用，分店切换严格匹配授权四元组', async () => {
+  const [access] =
+    await connection`select has_function_privilege(current_user,'capital_branch(uuid,uuid,text)','execute') as allowed`;
+  expect(access.allowed).toBe(false);
+  const [branch] = await platform.execute<{ agent: string }>(
+    sql`select agent from branches where parent=${a} and branch=${b}`
+  );
+  const grant = { sku: randomUUID(), parent: a, source: randomUUID(), agent: branch.agent };
+  await platform.transaction(async (tx) => {
+    await tx.execute(
+      sql`insert into offers(tenant,sku,title,price,cost,available) values(${a},${grant.source},'供货',200,100,1),(${b},${grant.sku},'销售',300,200,1)`
+    );
+    await tx.execute(
+      sql`insert into consignment_offers(tenant,sku,parent,source,agent,cents,max_units) values(${b},${grant.sku},${a},${grant.source},${grant.agent},200,1)`
+    );
+  });
+  await platform.transaction(async (tx) => {
+    const shops = async (inner: typeof db) =>
+      inner.execute(sql`select tenant from tenants where tenant in (${a},${b})`);
+    expect(await atSupplier(tx, b, grant, shops)).toMatchObject([{ tenant: a }]);
+    expect(await shops(tx)).toHaveLength(2);
+  });
+  await withTenant(b, () =>
+    db.transaction(async (tx) => {
+      const current = async (inner: typeof db) =>
+        (await inner.execute(sql`select current_setting('accthub.tenant') as shop`))[0].shop;
+      for (const field of Object.keys(grant)) {
+        await expect(atSupplier(tx, b, { ...grant, [field]: randomUUID() }, current)).rejects.toThrow(
+          '缺少供货授权'
+        );
+        expect(await current(tx)).toBe(b);
+      }
+      expect(await atSupplier(tx, b, grant, current)).toBe(a);
+      expect(await current(tx)).toBe(b);
+      await expect(
+        atSupplier(tx, b, grant, async () => {
+          throw new Error('取消采购');
+        })
+      ).rejects.toThrow('取消采购');
+      expect(await current(tx)).toBe(b);
+    })
+  );
+});
+
+it('按行分配手续费时任意尾差不重复也不丢失', async () => {
+  const [r] = await connection`with shares as (
+ select fee,amount,fee_share(fee,101,amount,1) part from generate_series(0,101) fee cross join generate_series(1,101) amount
+ ) select count(*)::int errors from (select fee from shares group by fee having sum(part)<>fee or min(part)<0 or max(part)>1) bad`;
+  expect(r.errors).toBe(0);
 });

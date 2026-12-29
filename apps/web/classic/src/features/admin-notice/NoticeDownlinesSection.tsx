@@ -130,6 +130,7 @@ export function NoticeDownlinesSection({
           <div className="md:col-span-6">
             <div className="block text-xs font-semibold mb-1">{an.downlineFormTitleLabel}</div>
             <input
+              aria-label={an.downlineFormTitleLabel}
               required
               placeholder={an.downlineFormTitlePlaceholder}
               value={newNotice.title}
@@ -213,6 +214,7 @@ export function NoticeDownlinesSection({
                 {isEditing ? (
                   <>
                     <input
+                      aria-label={an.downlineFormTitleLabel}
                       value={draft.title}
                       onChange={(e) => setDraft({ ...draft, title: e.target.value })}
                       className="acct-input text-xs"

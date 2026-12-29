@@ -104,6 +104,7 @@ export function AdminWebhooksPanel({ showToast }: { showToast: (msg: string) => 
           <div>
             <div className="text-[11px] mb-1">{pc.webhooksNameLabel}</div>
             <input
+              aria-label={pc.webhooksNameLabel}
               type="text"
               required
               value={name}
@@ -115,6 +116,7 @@ export function AdminWebhooksPanel({ showToast }: { showToast: (msg: string) => 
           <div>
             <div className="text-[11px] mb-1">{pc.webhooksUrlLabel}</div>
             <input
+              aria-label={pc.webhooksUrlLabel}
               type="url"
               required
               value={url}
@@ -126,6 +128,7 @@ export function AdminWebhooksPanel({ showToast }: { showToast: (msg: string) => 
           <div>
             <div className="text-[11px] mb-1">{pc.webhooksSecretLabel}</div>
             <input
+              aria-label={pc.webhooksSecretLabel}
               type="password"
               value={secret}
               onChange={(e) => setSecret(e.target.value)}

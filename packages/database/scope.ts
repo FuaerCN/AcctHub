@@ -68,15 +68,22 @@ export function platformDatabase(db: Db) {
 }
 
 // 供货方只能来自分店已经签署的授权。事务失败时由保存点自动撤回绑定。
-export async function atSupplier<T>(db: Db, tenant: string, parent: string, work: (db: Db) => Promise<T>) {
+export async function atSupplier<T>(
+  db: Db,
+  tenant: string,
+  grant: { sku: string; agent: string; source: string; parent: string },
+  work: (db: Db) => Promise<T>
+) {
   return db.transaction(async (tx) => {
+    const { sku, parent, agent, source } = grant;
     const [scope] = await tx.execute<{ scope: string }>(
-      sql`select current_setting('accthub.tenant',true) as scope from consignment_offers where tenant=${tenant} and parent=${parent} limit 1`
+      sql`select current_setting('accthub.tenant',true) as scope from consignment_offers where tenant=${tenant} and sku=${sku} and parent=${parent} and agent=${agent} and source=${source}`
     );
-    if (!scope) throw new Error('缺少供货授权');
-    if (scope.scope === tenant) await bindAgentTenant(tx, parent);
+    if (!scope || (scope.scope && scope.scope !== tenant && scope.scope !== 'system'))
+      throw new Error('缺少供货授权');
+    if (scope.scope) await bindAgentTenant(tx, parent);
     const value = await work(tx);
-    if (scope.scope === tenant) await bindAgentTenant(tx, tenant);
+    if (scope.scope) await bind(tx, scope.scope);
     return value;
   });
 }

@@ -27,6 +27,7 @@ export function UpstreamDrawerProtocolTab({
         <div>
           <div className="block font-semibold mb-1">{d.protoOrderUrlLabel}</div>
           <input
+            aria-label={d.protoOrderUrlLabel}
             value={sourceDraft.order_url || ''}
             onChange={(e) => setSourceDraft({ ...sourceDraft, order_url: e.target.value })}
             placeholder="https://supplier.example.com/api/v1/supplier/order/create"
@@ -36,6 +37,7 @@ export function UpstreamDrawerProtocolTab({
         <div>
           <div className="block font-semibold mb-1">{d.protoQueryUrlLabel}</div>
           <input
+            aria-label={d.protoQueryUrlLabel}
             value={sourceDraft.query_order_url || ''}
             onChange={(e) => setSourceDraft({ ...sourceDraft, query_order_url: e.target.value })}
             placeholder="https://supplier.example.com/api/v1/supplier/order/query"
@@ -45,6 +47,7 @@ export function UpstreamDrawerProtocolTab({
         <div>
           <div className="block font-semibold mb-1">{d.protoBalUrlLabel}</div>
           <input
+            aria-label={d.protoBalUrlLabel}
             value={sourceDraft.balance_url || ''}
             onChange={(e) => setSourceDraft({ ...sourceDraft, balance_url: e.target.value })}
             placeholder="https://supplier.example.com/api/v1/supplier/balance"
@@ -54,6 +57,7 @@ export function UpstreamDrawerProtocolTab({
         <div>
           <div className="block font-semibold mb-1">{d.protoWebhookLabel}</div>
           <input
+            aria-label={d.protoWebhookLabel}
             type="password"
             value={sourceDraft.webhook_secret || ''}
             onChange={(e) => setSourceDraft({ ...sourceDraft, webhook_secret: e.target.value })}
@@ -103,6 +107,7 @@ export function UpstreamDrawerProtocolTab({
                 {lbl}
               </div>
               <input
+                aria-label={lbl}
                 value={sourceDraft.field_mapping?.[k] || ''}
                 onChange={(e) =>
                   setSourceDraft({
@@ -138,6 +143,7 @@ export function UpstreamDrawerProtocolTab({
                 {lbl}
               </div>
               <input
+                aria-label={lbl}
                 value={sourceDraft.response_mapping?.[k] || ''}
                 onChange={(e) =>
                   setSourceDraft({
@@ -158,6 +164,7 @@ export function UpstreamDrawerProtocolTab({
             {d.protoBodyTplHintSuffix}
           </div>
           <textarea
+            aria-label={d.protoBodyTplHintPrefix}
             rows={4}
             value={sourceDraft.body_template_text}
             onChange={(e) => setSourceDraft({ ...sourceDraft, body_template_text: e.target.value })}

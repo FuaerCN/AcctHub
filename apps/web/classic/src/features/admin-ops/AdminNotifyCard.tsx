@@ -118,6 +118,7 @@ export function AdminNotifyCard({
         <div>
           <div className="block font-semibold mb-1">{ao.notTgTokenLabel}</div>
           <input
+            aria-label={ao.notTgTokenLabel}
             type="password"
             value={tgToken}
             onChange={(e) => setTgToken(e.target.value)}
@@ -132,6 +133,7 @@ export function AdminNotifyCard({
         <div>
           <div className="block font-semibold mb-1">{ao.notTgChatLabel}</div>
           <input
+            aria-label={ao.notTgChatLabel}
             type="text"
             value={tgChatId}
             onChange={(e) => setTgChatId(e.target.value)}
@@ -142,6 +144,7 @@ export function AdminNotifyCard({
         <div>
           <div className="block font-semibold mb-1">{ao.notWebhookLabel}</div>
           <input
+            aria-label={ao.notWebhookLabel}
             type="url"
             value={webhookUrl}
             onChange={(e) => setWebhookUrl(e.target.value)}
@@ -152,6 +155,7 @@ export function AdminNotifyCard({
         <div>
           <div className="block font-semibold mb-1">{ao.notThresholdLabel}</div>
           <input
+            aria-label={ao.notThresholdLabel}
             type="number"
             min={0}
             max={999}

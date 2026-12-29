@@ -225,7 +225,7 @@ export function handleRovingTabKeyDown<T extends string>(
   const tabButtons = tablist?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
   const nextBtn = tabButtons?.[nextIdx];
   nextBtn?.focus();
-  nextBtn?.scrollIntoView?.({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+  nextBtn?.scrollIntoView?.({ behavior: scrollBehavior(), inline: 'nearest', block: 'nearest' });
 }
 
 const FOCUSABLE_SELECTOR =
@@ -352,4 +352,8 @@ export function initDeferredValidationSync(): () => void {
     clearTimeout(announceTimer);
     announcer.remove();
   };
+}
+
+export function scrollBehavior(): ScrollBehavior {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
 }

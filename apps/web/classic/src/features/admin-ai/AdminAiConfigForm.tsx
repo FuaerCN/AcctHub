@@ -155,6 +155,7 @@ export function AdminAiConfigForm({
         <div className="sm:col-span-2">
           <div className="block font-semibold mb-1">{aai.aiFormBaseUrlLabel}</div>
           <input
+            aria-label={aai.aiFormBaseUrlLabel}
             required
             value={baseUrl}
             onChange={(e) => onBaseUrlChange(e.target.value)}
@@ -166,6 +167,7 @@ export function AdminAiConfigForm({
         <div>
           <div className="block font-semibold mb-1">{aai.aiFormModelLabel}</div>
           <input
+            aria-label={aai.aiFormModelLabel}
             required
             value={model}
             onChange={(e) => onModelChange(e.target.value)}
@@ -177,6 +179,7 @@ export function AdminAiConfigForm({
         <div>
           <div className="block font-semibold mb-1">{aai.aiFormTempLabel}</div>
           <input
+            aria-label={aai.aiFormTempLabel}
             type="number"
             step="0.1"
             min="0"
@@ -205,6 +208,7 @@ export function AdminAiConfigForm({
             )}
           </div>
           <input
+            aria-label={'API Key'}
             type="password"
             value={apiKeyInput}
             onChange={(e) => onApiKeyInputChange(e.target.value)}
@@ -221,6 +225,7 @@ export function AdminAiConfigForm({
       <div>
         <div className="block font-semibold mb-1">{aai.aiFormSysPromptLabel}</div>
         <textarea
+          aria-label={aai.aiFormSysPromptLabel}
           rows={3}
           value={systemPrompt}
           onChange={(e) => onSystemPromptChange(e.target.value)}

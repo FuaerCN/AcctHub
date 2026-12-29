@@ -166,6 +166,7 @@ export function AdminPaymentsTab({
                               <span className="font-mono-num text-[10px] opacity-75">{k}</span>
                             </div>
                             <input
+                              aria-label={label}
                               type={isSecret ? 'password' : 'text'}
                               value={cfg[k] || ''}
                               onChange={(e) =>

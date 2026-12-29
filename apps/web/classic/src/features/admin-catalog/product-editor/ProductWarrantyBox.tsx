@@ -74,6 +74,13 @@ export function ProductWarrantyBox({ draft, setDraft }: ProductWarrantyBoxProps)
                 : ape.peWarrantyDurDays}
           </div>
           <input
+            aria-label={
+              draft.warranty_type === 'first_login'
+                ? ape.peWarrantyDurFirstLogin
+                : draft.warranty_type === 'none'
+                  ? ape.peWarrantyDurNone
+                  : ape.peWarrantyDurDays
+            }
             type="number"
             min={draft.warranty_type === 'none' ? 0 : 1}
             max={3650}
@@ -122,6 +129,7 @@ export function ProductWarrantyBox({ draft, setDraft }: ProductWarrantyBoxProps)
             )}
           </div>
           <input
+            aria-label={ape.peWarrantySummaryLabel}
             type="text"
             value={draft.warranty_summary || ''}
             onChange={(e) => setDraft({ ...draft, warranty_summary: e.target.value })}

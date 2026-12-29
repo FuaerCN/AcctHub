@@ -441,7 +441,7 @@ for (const root of ['packages', 'apps']) {
     const path = resolve(root, file);
     const owner = `${root}/${file.split(/[\\/]/)[0]}`;
     if (!Object.hasOwn(rules, owner)) throw new Error(`未声明业务边界 ${owner}`);
-    const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest);
+    const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
     function check(ref, declaration) {
       if (ref.startsWith('.')) {
         const modulePath = relative('.', resolve(dirname(path), ref)).replaceAll('\\', '/');
@@ -484,6 +484,7 @@ for (const root of ['packages', 'apps']) {
     const checkSql = sqlGuard(source, owner, writers, extraReaders);
     function visit(node) {
       checkSql(node);
+      checkFieldName(node, owner, path, source);
       if (owner === 'apps/web' && ts.isCallExpression(node)) {
         const callee = node.expression.getText(source).replace(/\s/g, '');
         if (
@@ -514,3 +515,43 @@ const keys = await Promise.all(
 );
 if (new Set(keys).size !== 1) throw new Error('商城五语词典键不对称');
 console.info('商城静态依赖与词典检查通过');
+
+function checkFieldName(node, owner, path, source) {
+  if (
+    owner === 'apps/web' &&
+    path.replaceAll('\\', '/').includes('classic/src/') &&
+    (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) &&
+    ['input', 'select', 'textarea'].includes(node.tagName.getText(source))
+  ) {
+    const attrs = node.attributes.properties;
+    const named = attrs.some(
+      (a) =>
+        ts.isJsxSpreadAttribute(a) ||
+        (a.name.getText(source) === 'id' &&
+          a.initializer &&
+          source.text.includes(`htmlFor=${a.initializer.getText(source)}`)) ||
+        (['aria-label', 'aria-labelledby', 'title'].includes(a.name.getText(source)) &&
+          a.initializer &&
+          a.initializer.getText(source) !== '""') ||
+        (a.name.getText(source) === 'type' && a.initializer?.getText(source) === '"hidden"')
+    );
+    const hiddenFile =
+      attrs.some(
+        (a) =>
+          ts.isJsxAttribute(a) &&
+          a.name.getText(source) === 'type' &&
+          a.initializer?.getText(source) === '"file"'
+      ) && /\bhidden\b/.test(node.attributes.getText(source));
+    if (
+      !named &&
+      !hiddenFile &&
+      !ts.findAncestor(
+        node,
+        (el) => ts.isJsxElement(el) && el.openingElement.tagName.getText(source) === 'label'
+      )
+    )
+      throw new Error(
+        `表单控件缺少名称或标签关联 ${path}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`
+      );
+  }
+}

@@ -161,6 +161,7 @@ export function UpstreamBindSkuCard({
             </select>
           ) : (
             <input
+              aria-label={au.bindUpstreamSpecPh}
               value={upstreamSpecId}
               onChange={(e) => setUpstreamSpecId(e.target.value)}
               placeholder={au.bindUpstreamSpecPh}
@@ -197,6 +198,7 @@ export function UpstreamBindSkuCard({
         <div>
           <div className="block text-[11px] font-semibold mb-1">{au.bindPriorityLabel}</div>
           <input
+            aria-label={au.bindPriorityLabel}
             type="number"
             min={1}
             max={999}

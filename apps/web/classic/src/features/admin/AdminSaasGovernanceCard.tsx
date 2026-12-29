@@ -138,6 +138,7 @@ export function AdminSaasGovernanceCard({
           <div className="md:col-span-2">
             <div className="block font-semibold mb-1">{ss.adminMainHostsLabel}</div>
             <input
+              aria-label={ss.adminMainHostsLabel}
               type="text"
               value={mainHostsText}
               onChange={(e) => setMainHostsText(e.target.value)}
@@ -308,6 +309,7 @@ export function AdminSaasGovernanceCard({
                       <td className="py-3 pr-4">
                         <div className="flex items-center gap-1.5">
                           <input
+                            aria-label={ss.adminDomSetExpiryBtn}
                             type="date"
                             value={expDraft}
                             onChange={(e) => setExpiryDrafts((p) => ({ ...p, [d.id]: e.target.value }))}

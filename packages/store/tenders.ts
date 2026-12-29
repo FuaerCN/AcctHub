@@ -63,7 +63,7 @@ export function preparePayment(db: Db, { tenant, buyer }: Actor, id: string, inp
  select m.margin,h.price,sum(h.price) over(order by h.sku) as cumulative
  from checkouts h left join payment_margins m using(tenant,buyer,request_id)
  where h.tenant=${tenant} and h.buyer=${buyer} and h.cart_head=${id}
- ) a having bool_and(coalesce(margin>=div(${String(estimate)}::numeric*cumulative,${cents})-div(${String(estimate)}::numeric*(cumulative-price),${cents}),false))`)
+ ) a having bool_and(coalesce(margin>=fee_share(${String(estimate)},${cents},cumulative,price),false))`)
       : await tx.execute(
           sql`select 1 from payment_margins where tenant=${tenant} and buyer=${buyer} and request_id=${id} and margin>=${String(estimate)}`
         );

@@ -184,6 +184,7 @@ export function ProductAiAssistantPanel({
 
       <div className="flex gap-2">
         <input
+          aria-label={ape.peAiInstructionPh}
           value={aiInstruction}
           onChange={(e) => setAiInstruction(e.target.value)}
           placeholder={ape.peAiInstructionPh}

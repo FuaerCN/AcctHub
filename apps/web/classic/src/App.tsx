@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { resolveLocalizedField } from '../shared/domain/i18n';
 import {
@@ -49,7 +49,21 @@ function AppShell() {
   const { locale, messages: t } = useI18n();
   const m = useCommonModalsI18n();
   const navigate = useNavigate();
-  const bootstrapQuery = useBootstrapQuery(useLocation().pathname !== '/setup');
+  const { pathname, hash } = useLocation();
+  const previousPath = useRef(pathname);
+  useEffect(() => {
+    if (previousPath.current === pathname) return;
+    previousPath.current = pathname;
+    // 保留锚点跳转、页内筛选及主动获取焦点的表单。
+    if (
+      hash ||
+      document.querySelector('dialog[open]') ||
+      document.activeElement?.matches('input,textarea,select,[contenteditable=true]')
+    )
+      return;
+    document.getElementById('acct-main-content')?.focus({ preventScroll: true });
+  }, [pathname, hash]);
+  const bootstrapQuery = useBootstrapQuery(pathname !== '/setup');
   const bootstrap = bootstrapQuery.data ?? null;
   const { authScope, privateScope, privateClient, user, awaitingIdentity, actions } = useAppSession();
 

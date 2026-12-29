@@ -61,7 +61,7 @@ export async function reserveSupply(
     sql`select ((select count(*) from checkouts where tenant=${tenant} and sku=${sku} and state='pending')+(select count(*) from consignment_orders c join purchases p on p.tenant=c.tenant and p.id=c.order_id where c.tenant=${tenant} and c.sku=${sku} and p.state<>'refunded'))::int n`
   );
   if (used.n >= s.max_units) throw new Conflict('SOLD_OUT');
-  return atSupplier(tx, tenant, s.parent, async (db) => {
+  return atSupplier(tx, tenant, { sku, ...s }, async (db) => {
     const [agent] = await db.execute(
       sql`select 1 from accounts a left join branch_policy p using(tenant) left join branch_controls c using(tenant,buyer)
 where a.tenant=${s.parent} and a.buyer=${s.agent} and a.role='agent' and not a.suspended
@@ -86,12 +86,18 @@ and (${collector === s.parent} or (coalesce((p.rules->>'saas_allow_own_payment_g
 }
 
 export async function releaseSupply(tx: Db, tenant: string, buyer: string, request: string) {
-  const [s] = await tx.execute<{ parent: string; agent: string; supply_order: string }>(
-    sql`select s.parent,s.agent,h.supply_order from checkouts h join consignment_offers s using(tenant,sku) where h.tenant=${tenant} and h.buyer=${buyer} and h.request_id=${request} and h.supply_order is not null`
+  const [s] = await tx.execute<{
+    parent: string;
+    agent: string;
+    source: string;
+    sku: string;
+    supply_order: string;
+  }>(
+    sql`select h.sku,s.source,s.parent,s.agent,h.supply_order from checkouts h join consignment_offers s using(tenant,sku) where h.tenant=${tenant} and h.buyer=${buyer} and h.request_id=${request} and h.supply_order is not null`
   );
   if (
     s &&
-    !(await atSupplier(tx, tenant, s.parent, (db) =>
+    !(await atSupplier(tx, tenant, s, (db) =>
       finish(db, { tenant: s.parent, buyer: s.agent }, s.supply_order, 'refunded', 'reseller')
     ))
   )

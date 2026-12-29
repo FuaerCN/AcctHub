@@ -148,6 +148,7 @@ export const UpstreamItemsTable = memo(function UpstreamItemsTable({
               style={{ color: 'var(--ink-muted)' }}
             />
             <input
+              aria-label={au.searchItemPlaceholder}
               value={itemQuery}
               onChange={(e) => {
                 setVisibleLimit(ITEMS_WINDOW_STEP);

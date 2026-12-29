@@ -184,6 +184,7 @@ export function AdminAiSandbox({ products, onAppliedToProduct, showToast }: Admi
         <div>
           <div className="block font-semibold mb-1">{aai.aiSbInstLabel}</div>
           <input
+            aria-label={aai.aiSbInstLabel}
             value={sampleInstruction}
             onChange={(e) => setSampleInstruction(e.target.value)}
             placeholder={aai.aiSbInstPh}

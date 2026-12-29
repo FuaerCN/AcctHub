@@ -130,6 +130,7 @@ export function CategoryGroupModal({
           <div>
             <div className="block font-semibold mb-1">{act.modalGrpNameZhLabel}</div>
             <input
+              aria-label={act.modalGrpNameZhLabel}
               required
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
@@ -140,6 +141,7 @@ export function CategoryGroupModal({
           <div>
             <div className="block font-semibold mb-1">{act.modalGrpNameEnLabel}</div>
             <input
+              aria-label={act.modalGrpNameEnLabel}
               value={form.name_en}
               onChange={(e) => setForm({ ...form, name_en: e.target.value })}
               placeholder={act.modalGrpNameEnPlaceholder}
@@ -150,6 +152,7 @@ export function CategoryGroupModal({
             <div>
               <div className="block font-semibold mb-1">{act.modalGrpSlugLabel}</div>
               <input
+                aria-label={act.modalGrpSlugLabel}
                 value={form.slug}
                 onChange={(e) => setForm({ ...form, slug: e.target.value })}
                 placeholder={act.modalGrpSlugPlaceholder}
@@ -342,6 +345,7 @@ export function CategoryItemModal({
           <div>
             <div className="block font-semibold mb-1">{act.modalCatNameZhLabel}</div>
             <input
+              aria-label={act.modalCatNameZhLabel}
               required
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
@@ -352,6 +356,7 @@ export function CategoryItemModal({
           <div>
             <div className="block font-semibold mb-1">{act.modalCatNameEnLabel}</div>
             <input
+              aria-label={act.modalCatNameEnLabel}
               value={form.name_en}
               onChange={(e) => setForm({ ...form, name_en: e.target.value })}
               placeholder={act.modalCatNameEnPlaceholder}
@@ -361,6 +366,7 @@ export function CategoryItemModal({
           <div>
             <div className="block font-semibold mb-1">{act.modalCatBadgeLabel}</div>
             <input
+              aria-label={act.modalCatBadgeLabel}
               value={form.badge_text}
               onChange={(e) => setForm({ ...form, badge_text: e.target.value })}
               placeholder={act.modalCatBadgePlaceholder}
@@ -371,6 +377,7 @@ export function CategoryItemModal({
             <div>
               <div className="block font-semibold mb-1">{act.modalCatSlugLabel}</div>
               <input
+                aria-label={act.modalCatSlugLabel}
                 value={form.slug}
                 onChange={(e) => setForm({ ...form, slug: e.target.value })}
                 placeholder={act.modalCatSlugPlaceholder}

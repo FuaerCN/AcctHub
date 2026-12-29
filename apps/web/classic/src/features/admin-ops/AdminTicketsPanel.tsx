@@ -275,6 +275,7 @@ export function AdminTicketsPanel({
               className="flex gap-2"
             >
               <input
+                aria-label={ao.tkReplyPh}
                 type="text"
                 maxLength={1500}
                 value={reply}

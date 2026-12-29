@@ -220,6 +220,7 @@ export function AdminSettingsTab({
               <div key={key}>
                 <div className="block text-xs font-semibold mb-1">{label}</div>
                 <input
+                  aria-label={label}
                   type="text"
                   value={settingsDraft[key] || ''}
                   onChange={(e) => setSettingsDraft((prev) => ({ ...prev, [key]: e.target.value }))}
@@ -243,6 +244,7 @@ export function AdminSettingsTab({
                   aria-label={ac.setThemeAccentLabel}
                 />
                 <input
+                  aria-label={ac.setThemeAccentLabel}
                   type="text"
                   value={mainAccent}
                   onChange={(e) => setSettingsDraft((prev) => ({ ...prev, theme_accent: e.target.value }))}
@@ -322,6 +324,7 @@ export function AdminSettingsTab({
                 <div key={key}>
                   <div className="block text-xs font-semibold mb-1">{label}</div>
                   <textarea
+                    aria-label={label}
                     rows={3}
                     value={settingsDraft[key] || ''}
                     onChange={(e) => setSettingsDraft((prev) => ({ ...prev, [key]: e.target.value }))}
@@ -372,6 +375,7 @@ export function AdminSettingsTab({
                 <div key={key}>
                   <div className="block text-xs font-semibold mb-1">{label}</div>
                   <input
+                    aria-label={label}
                     type="text"
                     value={settingsDraft[key] || ''}
                     onChange={(e) => setSettingsDraft((prev) => ({ ...prev, [key]: e.target.value }))}

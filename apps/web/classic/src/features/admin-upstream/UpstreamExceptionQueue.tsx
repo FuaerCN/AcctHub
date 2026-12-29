@@ -262,6 +262,7 @@ export function UpstreamExceptionQueue({
                 {manualOrderNo === eo.order_no && (
                   <div className="pt-3 border-t space-y-2.5" style={{ borderColor: 'var(--border-color)' }}>
                     <textarea
+                      aria-label={au.manualCardsPlaceholder}
                       rows={3}
                       value={manualCardsText}
                       onChange={(e) => setManualCardsText(e.target.value)}
@@ -270,12 +271,14 @@ export function UpstreamExceptionQueue({
                     />
                     <div className="flex flex-wrap items-center gap-2">
                       <input
+                        aria-label={au.manualUpOrderPlaceholder}
                         value={manualUpOrderNo}
                         onChange={(e) => setManualUpOrderNo(e.target.value)}
                         placeholder={au.manualUpOrderPlaceholder}
                         className="acct-input text-xs w-52"
                       />
                       <input
+                        aria-label={au.manualUpCostPlaceholder}
                         type="number"
                         step="0.01"
                         value={manualUpCost}

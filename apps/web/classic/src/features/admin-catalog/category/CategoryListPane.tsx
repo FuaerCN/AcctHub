@@ -104,6 +104,7 @@ export function CategoryListPane({
               style={{ color: 'var(--ink-muted)' }}
             />
             <input
+              aria-label={act.catSearchPlaceholder}
               value={catQuery}
               onChange={(e) => onQueryChange(e.target.value)}
               placeholder={act.catSearchPlaceholder}

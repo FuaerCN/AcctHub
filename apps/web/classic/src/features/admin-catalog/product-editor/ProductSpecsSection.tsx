@@ -108,6 +108,7 @@ export const ProductSpecsSection = memo(function ProductSpecsSection({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
               <input
+                aria-label={ape.peSpecNamePh}
                 placeholder={ape.peSpecNamePh}
                 value={spec.name}
                 onChange={(e) => {
@@ -118,6 +119,7 @@ export const ProductSpecsSection = memo(function ProductSpecsSection({
                 className="acct-input sm:col-span-2"
               />
               <input
+                aria-label={ape.peSpecPricePh}
                 type="number"
                 step="0.01"
                 placeholder={ape.peSpecPricePh}
@@ -151,6 +153,7 @@ export const ProductSpecsSection = memo(function ProductSpecsSection({
                 style={{ borderColor: specLoss > 0 ? 'var(--danger)' : undefined }}
               />
               <input
+                aria-label={ape.peSpecCostPh}
                 type="number"
                 step="0.01"
                 min="0"
@@ -164,6 +167,7 @@ export const ProductSpecsSection = memo(function ProductSpecsSection({
                 className="acct-input font-mono-num"
               />
               <input
+                aria-label={ape.peSpecBadgePh}
                 placeholder={ape.peSpecBadgePh}
                 value={spec.badge || ''}
                 onChange={(e) => {
@@ -174,6 +178,7 @@ export const ProductSpecsSection = memo(function ProductSpecsSection({
                 className="acct-input"
               />
               <input
+                aria-label={ape.peSpecDescPh}
                 placeholder={ape.peSpecDescPh}
                 value={spec.description || ''}
                 onChange={(e) => {

@@ -38,6 +38,7 @@ export function UpstreamDrawerFiltersTab({
         <div className="block font-semibold mb-1">{d.filterIncludeLabel}</div>
         <div className="flex gap-2">
           <input
+            aria-label={d.filterIncludePh}
             value={includeInput}
             onChange={(e) => setIncludeInput(e.target.value)}
             onKeyDown={(e) => {
@@ -83,6 +84,7 @@ export function UpstreamDrawerFiltersTab({
         <div className="block font-semibold mb-1">{d.filterExcludeLabel}</div>
         <div className="flex gap-2">
           <input
+            aria-label={d.filterExcludePh}
             value={excludeInput}
             onChange={(e) => setExcludeInput(e.target.value)}
             onKeyDown={(e) => {
@@ -128,6 +130,7 @@ export function UpstreamDrawerFiltersTab({
         <div>
           <div className="block font-semibold mb-1">{d.filterMinCostLabel}</div>
           <input
+            aria-label={d.filterMinCostLabel}
             type="number"
             min={0}
             value={sourceDraft.filter_rules.min_cost_price || 0}
@@ -143,6 +146,7 @@ export function UpstreamDrawerFiltersTab({
         <div>
           <div className="block font-semibold mb-1">{d.filterMaxCostLabel}</div>
           <input
+            aria-label={d.filterMaxCostLabel}
             type="number"
             min={0}
             value={sourceDraft.filter_rules.max_cost_price || 0}
@@ -175,6 +179,7 @@ export function UpstreamDrawerPricingTab({ sourceDraft, setSourceDraft, categori
         <div>
           <div className="block font-semibold mb-1">{d.pricingMarkupPctLabel}</div>
           <input
+            aria-label={d.pricingMarkupPctLabel}
             type="number"
             value={sourceDraft.pricing_rules.markup_percent ?? 25}
             onChange={(e) =>
@@ -189,6 +194,7 @@ export function UpstreamDrawerPricingTab({ sourceDraft, setSourceDraft, categori
         <div>
           <div className="block font-semibold mb-1">{d.pricingMarkupFixedLabel}</div>
           <input
+            aria-label={d.pricingMarkupFixedLabel}
             type="number"
             step="0.1"
             value={sourceDraft.pricing_rules.markup_fixed ?? 0}
@@ -225,6 +231,7 @@ export function UpstreamDrawerPricingTab({ sourceDraft, setSourceDraft, categori
         <div>
           <div className="block font-semibold mb-1">{d.pricingSpikeGuardLabel}</div>
           <input
+            aria-label={d.pricingSpikeGuardLabel}
             type="number"
             min={0}
             value={sourceDraft.pricing_rules.price_spike_guard_pct ?? 35}
@@ -243,6 +250,7 @@ export function UpstreamDrawerPricingTab({ sourceDraft, setSourceDraft, categori
         <div>
           <div className="block font-semibold mb-1">{d.pricingLowBalLabel}</div>
           <input
+            aria-label={d.pricingLowBalLabel}
             type="number"
             min={0}
             value={sourceDraft.low_balance_threshold ?? 100}
@@ -282,6 +290,7 @@ export function UpstreamDrawerPricingTab({ sourceDraft, setSourceDraft, categori
         <div>
           <div className="block font-semibold mb-1">{d.pricingSyncIntervalLabel}</div>
           <input
+            aria-label={d.pricingSyncIntervalLabel}
             type="number"
             min={1}
             value={sourceDraft.sync_interval_minutes}

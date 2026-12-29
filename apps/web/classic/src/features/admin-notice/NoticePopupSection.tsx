@@ -105,6 +105,7 @@ export function NoticePopupSection({
         <div>
           <div className="block text-xs font-semibold mb-1">{an.popupMainTitleLabel}</div>
           <input
+            aria-label={an.popupMainTitleLabel}
             type="text"
             value={settingsDraft.popup_title ?? ''}
             onChange={(e) => setSettingsDraft((prev) => ({ ...prev, popup_title: e.target.value }))}

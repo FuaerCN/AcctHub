@@ -189,12 +189,14 @@ export function AdminMarketingPanel({
             className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs"
           >
             <input
+              aria-label={ao.mktCodePh}
               value={cpnCode}
               onChange={(e) => setCpnCode(e.target.value.toUpperCase())}
               placeholder={ao.mktCodePh}
               className="acct-input font-mono-num"
             />
             <input
+              aria-label={ao.mktNamePh}
               value={cpnName}
               onChange={(e) => setCpnName(e.target.value)}
               placeholder={ao.mktNamePh}
@@ -210,6 +212,7 @@ export function AdminMarketingPanel({
               <option value="percent">{ao.mktTypePercentOpt}</option>
             </select>
             <input
+              aria-label={cpnType === 'percent' ? ao.mktValPercentPh : ao.mktValFixedPh}
               type="number"
               min={0.01}
               step="any"
@@ -220,6 +223,7 @@ export function AdminMarketingPanel({
               className="acct-input font-mono-num"
             />
             <input
+              aria-label={ao.mktMinPh}
               type="number"
               min={0}
               value={cpnMin}
@@ -228,6 +232,7 @@ export function AdminMarketingPanel({
               className="acct-input font-mono-num"
             />
             <input
+              aria-label={ao.mktMaxPh}
               type="number"
               min={0}
               value={cpnMax}
@@ -380,6 +385,7 @@ export function AdminMarketingPanel({
                 {ao.mktCdkAmtLabel}
               </div>
               <input
+                aria-label={ao.mktCdkAmtLabel}
                 type="number"
                 min={1}
                 required
@@ -393,6 +399,7 @@ export function AdminMarketingPanel({
                 {ao.mktCdkCountLabel}
               </div>
               <input
+                aria-label={ao.mktCdkCountLabel}
                 type="number"
                 min={1}
                 max={50}
@@ -407,6 +414,7 @@ export function AdminMarketingPanel({
                 {ao.mktCdkNoteLabel}
               </div>
               <input
+                aria-label={ao.mktCdkNoteLabel}
                 value={cdkNote}
                 onChange={(e) => setCdkNote(e.target.value)}
                 placeholder={ao.mktCdkNotePh}
