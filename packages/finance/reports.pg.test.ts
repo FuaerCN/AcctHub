@@ -12,6 +12,21 @@ const client = postgres(process.env.ACCT_TEST_URL);
 const db = drizzle(client);
 afterAll(() => client.end());
 
+it('采购退回、代扣服务费及平台手续费按借贷净额计入利润', async () => {
+  const tenant = randomUUID();
+  await db.execute(sql`insert into ledger_entries(tenant,event,debit,credit,cents,posted_at) values
+ (${tenant},'buy','cost_of_sales','inventory',70,'2028-01-01 12:00Z'),
+ (${tenant},'return','inventory','cost_of_sales',70,'2028-01-01 12:00Z'),
+ (${tenant},'earned','cash','fee_income',10,'2028-01-01 12:00Z'),
+ (${tenant},'reverse','fee_income','cash',3,'2028-01-01 12:00Z'),
+ (${tenant},'fee','service_expense','cash',2,'2028-01-01 12:00Z')`);
+  expect((await reports(db, tenant, { from: '2028-01-01', to: '2028-01-02' })).total).toMatchObject({
+    cost: '2',
+    feeIncome: '7',
+    profit: '5',
+  });
+});
+
 it('按 UTC 入账日统计，包含首日和空日，排除右端点，冲正不回写之前的日期', async () => {
   const tenant = randomUUID();
   const dates = period.parse({ from: '2028-02-28', to: '2028-03-02' });

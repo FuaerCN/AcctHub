@@ -34,6 +34,8 @@ async function fixture(mixed = true) {
  (${tenant},${buyer},'buyer@example.test','member','-'),(${tenant},${admin},'admin@example.test','admin','-'),
  (${parent},${agent},'agent@example.test','agent','-')`;
   await client`insert into offers(tenant,sku,title,price,cost,available) values(${tenant},${sku},'退款商品',10000,1000,1)`;
+  await client`insert into accounts(tenant,buyer,email,role,password_hash) values(${tenant},${agent},'commission@example.test','agent','-')`;
+  await client`insert into agent_relations(tenant,buyer,parent,bps) values(${tenant},${buyer},${agent},1000)`;
   await client`insert into branches(parent,agent,branch,administrator) values(${parent},${agent},${tenant},${admin})`;
   await client`insert into shop_fee_rules(tenant,actor,fixed,bps,revision,enabled) values(${parent},${agent},201,0,1,true)`;
   await post(db, parent, 'initial', 'cash', `wallet:${agent}`, 1000n);
@@ -134,6 +136,8 @@ it('混合支付原单验款，超时与重启只查原申请，退款冻结与�
   await Promise.all([recoverPartialRefunds(db, [], [f.source]), api.check(id)]);
   expect(f.send).toHaveBeenCalledTimes(1);
   expect(await balance(db, f.tenant, `wallet:${f.buyer}`)).toBe(1500n);
+  expect(await balance(db, f.tenant, 'commission')).toBe(-440n);
+  expect((await inspect(db, f.tenant)).count).toBe(0);
   expect(await balance(db, f.parent, 'fee_income')).toBe(101n);
   expect((await api.refund('5000')).status).toBe(409);
   expect((await api.refund('5001', '5000')).status).toBe(409);
@@ -150,6 +154,7 @@ it('混合支付原单验款，超时与重启只查原申请，退款冻结与�
     refunded: '10000',
   });
   expect(await balance(db, f.tenant, `wallet:${f.buyer}`)).toBe(3000n);
+  expect(await balance(db, f.tenant, 'commission')).toBe(0n);
   expect(await balance(db, f.tenant, 'alipay_clearance')).toBe(0n);
   expect(await balance(db, f.parent, `wallet:${f.agent}`)).toBe(1000n);
   expect((await inspect(db, f.tenant)).count).toBe(0);

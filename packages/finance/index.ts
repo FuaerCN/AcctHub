@@ -11,14 +11,7 @@ type Principal = { tenant: string; buyer: string };
 export { FinanceConflict };
 
 /** 同一条递归查询读取整条代理链，快照包含零分的受益人。 */
-export async function plan(
-  tx: Db,
-  tenant: string,
-  buyer: string,
-  orderId: string,
-  price: bigint,
-  cost: bigint
-) {
+export async function plan(tx: Db, tenant: string, buyer: string, orderId: string) {
   const rows = await tx.execute<{ parent: string; bps: number; depth: number }>(sql`
     WITH RECURSIVE chain AS (
       SELECT parent,bps,1 AS depth FROM agent_relations WHERE tenant=${tenant} AND buyer=${buyer}
@@ -29,7 +22,11 @@ export async function plan(
   if (!rows.length) return;
   const remainder = 10000 - rows.reduce((sum, row) => sum + row.bps, 0);
   if (rows.length > 32 || remainder < 0 || rows.some((r) => r.parent === buyer)) throw new FinanceConflict();
-  const shares = allocate(price > cost ? price - cost : 0n, [
+  const [charge] = await tx.execute<{ margin: string }>(
+    sql`select margin::text from order_charges where tenant=${tenant} and id=${orderId}`
+  );
+  if (!charge || BigInt(charge.margin) < 0n) throw new FinanceConflict();
+  const shares = allocate(BigInt(charge.margin), [
     ...rows.map((r) => ({ key: r.parent, weight: BigInt(r.bps) })),
     { key: 'platform', weight: BigInt(remainder) },
   ]);

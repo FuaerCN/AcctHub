@@ -171,7 +171,7 @@ export async function buy(
         sql`update offers set version=version+1,available=available-1 where tenant=${tenant} and sku=${input.sku}`
       );
     if (item.kind === 'card') await reserveCard(tx, tenant, input.sku, order.id, pricing?.selection);
-    await plan(tx, tenant, buyer, order.id, sale.cash, BigInt(item.cost));
+    await plan(tx, tenant, buyer, order.id);
     if (ordinary && promo === 0n) await planCredit(tx, tenant, order.id);
     await post(
       tx,

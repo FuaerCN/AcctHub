@@ -79,9 +79,10 @@ export function reverse(
         `promo:${order.buyer}`,
         BigInt(order.promo)
       );
-    await creditReward(tx, tenant, orderId, true);
+    if (!viaParts) await creditReward(tx, tenant, orderId, true);
     await tx.execute(sql`INSERT INTO order_reversals(tenant,order_id,actor,reason,via_parts)
      VALUES(${tenant},${orderId},${buyer},${reason},${viaParts})`);
+    if (viaParts) return true;
     for (const { beneficiary, cents } of rows) {
       const event = `clawback:${orderId}:${beneficiary}`;
       await post(tx, tenant, event, `receivable:${beneficiary}`, 'commission', BigInt(cents));

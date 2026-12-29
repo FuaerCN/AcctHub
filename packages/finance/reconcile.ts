@@ -32,7 +32,7 @@ export async function checkPurchases(db: PostgresJsDatabase, tenant: string) {
 const allocationCheck = (tenant: string) => sql`
   WITH snapshot AS (
     SELECT c.purchase,c.beneficiary,p.buyer,c.depth,c.bps,c.cents,
-      greatest(p.price-p.promo_cents-p.cost,0)::numeric AS margin
+      (select margin from order_charges where tenant=p.tenant and id=p.id)::numeric AS margin
     FROM commission_plan c JOIN purchases p ON c.tenant=p.tenant AND c.purchase=p.id
     WHERE c.tenant=${tenant}
   ), shares AS (
@@ -128,12 +128,12 @@ export async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     FROM order_reversals r JOIN purchases p ON p.tenant=r.tenant AND p.id=r.order_id
     WHERE r.tenant=${tenant} AND p.state='claimed' AND p.promo_cents>0
     UNION ALL
-    SELECT x.kind||':'||p.id,x.debit,x.credit,least(nullif(c.maximum_cents,0),floor((p.price-p.cost)::numeric*c.bps/10000))::bigint
+    SELECT x.kind||':'||p.id,x.debit,x.credit,least(nullif(c.maximum_cents,0),floor((select margin from order_charges where tenant=p.tenant and id=p.id)::numeric*c.bps/10000))::bigint
     FROM credit_plans a JOIN credit_rates c USING(tenant,version)
     JOIN purchases p ON a.tenant=p.tenant AND a.order_id=p.id
     LEFT JOIN order_reversals r ON r.tenant=p.tenant AND r.order_id=p.id
     CROSS JOIN LATERAL (VALUES ('promo_reward','promo_expense','promo:'||a.inviter,true),
-      ('promo_revoke','promo:'||a.inviter,'promo_expense',r.order_id IS NOT NULL)) x(kind,debit,credit,required)
+      ('promo_revoke','promo:'||a.inviter,'promo_expense',r.order_id IS NOT NULL AND NOT r.via_parts)) x(kind,debit,credit,required)
     WHERE a.tenant=${tenant} AND p.state='claimed' AND x.required
     UNION ALL
     SELECT 'reversal:'||r.order_id,'sales',case when p.from_collection then 'collection_pending:'||p.id else 'wallet:'||p.buyer end,p.price-p.promo_cents
@@ -141,7 +141,8 @@ export async function checkFinance(db: PostgresJsDatabase, tenant: string) {
     WHERE r.tenant=${tenant} AND p.state='claimed' AND NOT r.via_parts
     UNION ALL
     SELECT 'clawback:'||order_id||':'||beneficiary,'receivable:'||beneficiary,'commission',cents
-    FROM commission_debts WHERE tenant=${tenant}
+    FROM commission_debts d WHERE tenant=${tenant} AND EXISTS(SELECT FROM order_reversals r WHERE r.tenant=d.tenant AND r.order_id=d.order_id AND NOT r.via_parts)
+    UNION ALL SELECT event,debit,credit,cents FROM incentive_returns WHERE tenant=${tenant}
     UNION ALL
     SELECT 'offset:'||id,'wallet:'||beneficiary,'receivable:'||beneficiary,cents
     FROM commission_offsets WHERE tenant=${tenant}
@@ -222,7 +223,7 @@ export async function checkFinance(db: PostgresJsDatabase, tenant: string) {
   UNION ALL
   SELECT 'promo_invalid:'||a.order_id FROM credit_plans a JOIN credit_rates c USING(tenant,version)
     JOIN purchases p ON a.tenant=p.tenant AND a.order_id=p.id
-    WHERE a.tenant=${tenant} AND (NOT c.enabled OR p.price<c.minimum_cents OR a.cents<>least(nullif(c.maximum_cents,0),floor((p.price-p.cost)::numeric*c.bps/10000)) OR p.promo_cents<>0
+    WHERE a.tenant=${tenant} AND (NOT c.enabled OR p.price<c.minimum_cents OR a.cents<>least(nullif(c.maximum_cents,0),floor((select margin from order_charges where tenant=p.tenant and id=p.id)::numeric*c.bps/10000)) OR p.promo_cents<>0
     OR EXISTS(SELECT 1 FROM commission_plan cp WHERE cp.tenant=p.tenant AND cp.purchase=p.id)
     OR NOT EXISTS(SELECT 1 FROM referrals f WHERE f.tenant=p.tenant AND f.buyer=p.buyer AND f.inviter=a.inviter AND f.bps=0))
   UNION ALL

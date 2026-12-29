@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
-import { reverse } from '../finance/reversals.ts';
+import { lockAgent, offset, reverse } from '../finance/reversals.ts';
 import { post } from '../ledger/index.ts';
 import { ReturnConflict } from './index.ts';
 import { type Outcome, partialSource, type Sources } from './partial-sources.ts';
@@ -108,6 +108,21 @@ async function settle(db: Db, r: Part, outcome: Outcome) {
     await post(tx, tenant, `partial_release:${id}`, 'partial_pending', 'partial_reserve', cents);
     if (outcome.state === 'failed') return;
     if (paid + cents === total) await reverse(tx, { tenant, buyer: r.actor }, order, r.reason, true);
+    const adjustments = await tx.execute<{
+      beneficiary: string;
+      promo: boolean;
+      event: string;
+      debit: string;
+      credit: string;
+      cents: string;
+    }>(
+      sql`select beneficiary,promo,event,debit,credit,cents::text from incentive_returns where tenant=${tenant} and id=${id} order by beneficiary`
+    );
+    for (const a of adjustments) {
+      if (!a.promo) await lockAgent(tx, tenant, a.beneficiary);
+      await post(tx, tenant, a.event, a.debit, a.credit, BigInt(a.cents));
+      if (!a.promo) await offset(tx, tenant, a.beneficiary, a.event);
+    }
     if (cents > channel)
       await post(tx, tenant, `partial_wallet:${id}`, 'sales', `wallet:${p.buyer}`, cents - channel);
     if (channel) {
