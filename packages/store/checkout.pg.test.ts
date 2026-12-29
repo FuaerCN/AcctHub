@@ -649,7 +649,20 @@ it('服务费优先级与实付快照覆盖预留、重复取消、交付和跨�
     await verifyFee(105n);
     const rule = { ...defaults, branch: tenant, sku, bps: 300, fixed: '0' };
     await saveFee(db, db, admin, rule);
-    const input = sale();
+    await client`update offers set price=10000,cost=8246 where tenant=${tenant}`;
+    await client`update coupons set cents=1000 where tenant=${tenant}`;
+    await post(db, tenant, 'award', 'promo_expense', `promo:${buyer}`, 500n);
+    const input = { ...sale(), coupon: 'SAVE', promoCents: '500', expectedCents: '9000' };
+    // 实付 85 元扣除 2.55 元服务费，成本 82.46 元时拒绝，保本时放行。
+    await expect(openCheckout(db, actor, input)).rejects.toMatchObject({
+      cause: { constraint_name: 'negative_margin' },
+    });
+    await expect(buy(db, actor, input)).rejects.toMatchObject({
+      cause: { constraint_name: 'negative_margin' },
+    });
+    expect(await balance(db, parent, wallet)).toBe(1000n);
+    expect(await currentCheckout(db, actor)).toBeNull();
+    await client`update offers set cost=8245 where tenant=${tenant}`;
     await openCheckout(db, actor, input);
     expect(await balance(db, parent, wallet)).toBe(745n);
     await saveFee(db, db, admin, { ...rule, revision: 1, bps: 500 });
