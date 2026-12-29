@@ -80,7 +80,7 @@ export async function previewSale(db: Db, actor: Actor, sku: string, coupon?: st
 
 const pricingFields = sql`case when list_price is not null then jsonb_build_object('kind',price_kind,'retail',list_price::text,'discount',discount::text,'premium',premium::text) end as pricing`;
 export const orderFields = sql`${pricingFields},id,sku,kind,title,price::text,promo_cents::text AS "promoCents",group_id,${pendingReview} AS "reviewPending",case when state='reserved' and exists(select 1 from group_sales g where g.tenant=purchases.tenant and g.id=purchases.group_id and g.state='open') then 'forming' when exists(select 1 from order_reversals r where r.tenant=purchases.tenant and r.order_id=purchases.id) then 'revoked' else state end as state, created_at as "createdAt",finished_at as "finishedAt",warranty_days as "warrantyDays",
-(select jsonb_build_object('provider',cp.provider,'cents',cp.cents::text) from checkout_payments cp where cp.tenant=purchases.tenant and cp.buyer=purchases.buyer and cp.checkout_id=purchases.request_id and cp.state='applied') as external`;
+(select jsonb_build_object('provider',cp.provider,'cents',cp.cents::text) from payment_parts cp where cp.tenant=purchases.tenant and cp.buyer=purchases.buyer and cp.checkout_id=purchases.request_id and cp.state='applied') as external`;
 export async function byRequest(db: Db, { tenant, buyer }: Actor, requestId: string) {
   const [item] = await db.execute(
     sql`select ${orderFields} from purchases where tenant=${tenant} and buyer=${buyer} and channel='store' and request_id=${requestId}`

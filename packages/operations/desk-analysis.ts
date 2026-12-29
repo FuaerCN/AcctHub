@@ -87,7 +87,7 @@ export function orderBook(tenant: string) {
   select r.order_id,n||':'||r.id from partial_refunds r join paid p on p.id=r.order_id
    cross join (values ('partial_wallet'),('partial_channel')) e(n) where r.tenant=${tenant}
   union all
-  select p.id,'processing:'||f.channel||':'||f.reference from paid p join checkouts c on c.tenant=${tenant} and c.order_id=p.id join checkout_payments x on x.tenant=c.tenant and x.buyer=c.buyer and x.checkout_id=c.request_id and x.state='applied' join processing_fees f on f.tenant=x.tenant and f.channel=x.provider and f.topup=x.receipt_id
+  select p.id,'processing:'||f.channel||':'||f.reference from paid p join checkouts c on c.tenant=${tenant} and c.order_id=p.id and c.cart_head is null join checkout_payments x on x.tenant=c.tenant and x.buyer=c.buyer and x.checkout_id=c.request_id and x.state='applied' join processing_fees f on f.tenant=x.tenant and f.channel=x.provider and f.topup=x.receipt_id
   union all
   select i.order_id,i.event from incentive_returns i join paid p on p.id=i.order_id where i.tenant=${tenant}
   union all
@@ -98,7 +98,7 @@ export function orderBook(tenant: string) {
  ), book as (
   select id,
    sum(case when credit='sales' then cents when debit='sales' then -cents else 0 end) as sales,
-   sum(case when debit in ('cost_of_sales','processing_expense') then cents when credit='cost_of_sales' then -cents else 0 end) as cost,
+   sum(case when debit in ('cost_of_sales','processing_expense') then cents when credit='cost_of_sales' then -cents else 0 end)+coalesce((select sum(div(l.cents*x.cumulative,x.total)-div(l.cents*(x.cumulative-x.cents),x.total)) from checkouts c join payment_parts x on (x.tenant,x.buyer,x.checkout_id)=(c.tenant,c.buyer,c.request_id) and x.state='applied' join processing_fees f on f.tenant=x.tenant and f.channel=x.provider and f.topup=x.receipt_id join ledger_entries l on l.tenant=f.tenant::text and l.event='processing:'||f.channel||':'||f.reference and l.debit='processing_expense' where c.tenant=${tenant} and c.order_id=refs.id and c.cart_head is not null),0) as cost,
    sum(case when debit in ('unearned','sales') and (split_part(credit,':',1) in ('wallet','promo') or split_part(event,':',1)='partial_channel') then cents else 0 end) as refunds,
    sum(case when debit='commission' then cents when credit='commission' then -cents else 0 end) as commission,
    sum(case when debit='promo_expense' then cents when credit='promo_expense' then -cents else 0 end) as incentives,

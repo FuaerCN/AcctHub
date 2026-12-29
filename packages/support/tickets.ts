@@ -71,7 +71,7 @@ export function tickets(db: Db, actor: Actor, page: number, inbox: boolean, id?:
     a.email,t.created_at AS "createdAt",e.created_at AS "updatedAt",e.action,e.revision,e.staff,
     count(*) over()::int AS total,p.title,p.sku,p.price::text AS price,p.created_at AS "purchasedAt",p.channel,p.state,
     p.warranty_days AS days,p.finished_at AS "finishedAt",
-    (SELECT cp.provider FROM checkout_payments cp WHERE cp.tenant=t.tenant AND cp.buyer=t.buyer AND cp.checkout_id=p.request_id AND cp.state='applied' LIMIT 1) AS provider,
+    (SELECT cp.provider FROM payment_parts cp WHERE cp.tenant=t.tenant AND cp.buyer=t.buyer AND cp.checkout_id=p.request_id AND cp.state='applied' LIMIT 1) AS provider,
     EXISTS(SELECT 1 FROM order_reversals r WHERE r.tenant=t.tenant AND r.order_id=t.order_id) AS reversed,
     ${
       id

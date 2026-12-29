@@ -38,7 +38,7 @@ async function read(tx: Db, a: Actor, order: string, lock = false) {
  or exists(select from asset_renewals n join purchases u on u.tenant=n.tenant and u.id=n.order_id
     where n.tenant=p.tenant and n.source=p.id and u.state<>'refunded'
     and not exists(select from order_reversals where tenant=u.tenant and order_id=u.id))) as blocked
- from purchases p left join checkout_payments x on x.tenant=p.tenant and x.buyer=p.buyer and x.checkout_id=p.request_id and x.state='applied'
+ from purchases p left join payment_parts x on x.tenant=p.tenant and x.buyer=p.buyer and x.checkout_id=p.request_id and x.state='applied'
  where p.tenant=${a.tenant} and p.id=${order} and (p.buyer=${a.buyer} or ${a.role === 'admin' && !a.duty}) ${lock ? sql`for update of p` : sql``}`);
   if (!p) throw new ReturnConflict();
   const rows =

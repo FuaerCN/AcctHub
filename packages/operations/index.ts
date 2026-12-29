@@ -63,7 +63,7 @@ export async function sales(db: Db, tenant: string, input: z.infer<typeof saleFi
       : sql`strpos(a.email,${q})>0 or starts_with(p.id::text,${q}) or strpos(lower(p.title),${q})>0`;
   const phase = sql`case when p.state='reserved' and exists(select 1 from fulfillment_reviews f left join fulfillment_approvals x using(tenant,order_id)
  where f.tenant=p.tenant and f.order_id=p.id and x.order_id is null) then 'review' else ${state} end`;
-  const method = sql`coalesce((select provider from checkout_payments where tenant=p.tenant and buyer=p.buyer and checkout_id=p.request_id and state='applied'),'balance')`;
+  const method = sql`coalesce((select provider from payment_parts where tenant=p.tenant and buyer=p.buyer and checkout_id=p.request_id and state='applied'),'balance')`;
   const scope = sql`${joins} where p.tenant=${tenant} and (${match}) and ${status === 'all' ? sql`true` : sql`${phase}=${status}`} and ${provider === 'all' ? sql`true` : sql`${method}=${provider}`}`;
   return db.transaction(
     async (tx) => {

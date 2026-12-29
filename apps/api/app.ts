@@ -7,7 +7,7 @@ import { unavailable } from '../../packages/database/availability.ts';
 import { platformDatabase, tenantDatabase, withVisit } from '../../packages/database/scope.ts';
 import { grantAgent } from '../../packages/identity/agents.ts';
 import { channelGateways } from '../../packages/returns/channels.ts';
-import { checkoutCart, walletCart } from '../../packages/store/cart.ts';
+import { channelCart, checkoutCart, reserveCart, walletCart } from '../../packages/store/cart.ts';
 import { cancelCheckout, currentCheckout, openCheckout, preflight } from '../../packages/store/checkout.ts';
 import { type Actor, buy, Conflict, finish } from '../../packages/store/index.ts';
 import { orderDetail, paymentIntent, paymentResults } from '../../packages/store/journey.ts';
@@ -215,6 +215,11 @@ export function createApp(
     return c.json(await paymentResults(db, c.get('actor'), page.data, id.data));
   });
   app.get('/api/checkout', async (c) => c.json(await currentCheckout(db, c.get('actor'))));
+  app.post('/api/checkout/cart', async (c) => {
+    const input = channelCart.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(await reserveCart(db, c.get('actor'), input.data, clientAddress(c.req.raw)));
+  });
   app.post('/api/checkout', async (c) => {
     const input = command.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ code: 'INVALID' }, 400);

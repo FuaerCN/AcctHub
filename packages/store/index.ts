@@ -98,7 +98,7 @@ export async function buy(
     }
     await checkLimit(tx, tenant, 'reserve');
     const hold = await lockedCheckout(tx, actor, input);
-    if (hold?.collector && !input.confirmedTender) throw new Conflict('INVALID');
+    if ((hold?.collector || hold?.cart_head) && !input.confirmedTender) throw new Conflict('INVALID');
     if (hold && !ordinary) throw new Conflict('REQUEST_CHANGED');
     if (hold)
       await tx.execute(sql`select 1 from offers where tenant=${tenant} and sku=${input.sku} for update`);
@@ -166,7 +166,7 @@ export async function buy(
     if (!hold) await captureForm(tx, actor, input, false);
     const [order] =
       await tx.execute<Purchase>(sql`insert into purchases(procurement_branch,estimated_fee,from_collection,instant,list_price,price_kind,premium,promo_cents,bundle_id,group_id,channel,tenant,buyer,request_id,sku,kind,title,price,cost,warranty_days,coupon,discount)
- values(${input.procurementBranch ?? null},${input.confirmedTender ? sql`(select estimated_fee from checkout_payments where tenant=${tenant} and buyer=${buyer} and checkout_id=${input.requestId} and request_id=${input.confirmedTender})` : sql`0`},${channel === 'reseller' && !!input.fromCollection},${ordinary && !input.renewal && item.instant},${hold && !hold.retail ? null : sale.retail},${hold && !hold.retail ? null : sale.kind},${sale.premium},${promo.toString()},${bundle?.id ?? null},${group?.id ?? null},${channel},${tenant},${buyer},${input.requestId},${input.sku},${item.kind},${item.title},${total.toString()},${item.cost},${item.warranty_days},${input.coupon ?? null},${sale.discount}) returning ${fields}`);
+ values(${input.procurementBranch ?? null},${input.confirmedTender ? sql`(select estimated_fee from payment_parts where tenant=${tenant} and buyer=${buyer} and checkout_id=${input.requestId} and request_id=${input.confirmedTender})` : sql`0`},${channel === 'reseller' && !!input.fromCollection},${ordinary && !input.renewal && item.instant},${hold && !hold.retail ? null : sale.retail},${hold && !hold.retail ? null : sale.kind},${sale.premium},${promo.toString()},${bundle?.id ?? null},${group?.id ?? null},${channel},${tenant},${buyer},${input.requestId},${input.sku},${item.kind},${item.title},${total.toString()},${item.cost},${item.warranty_days},${input.coupon ?? null},${sale.discount}) returning ${fields}`);
     if (hold)
       await tx.execute(
         sql`update checkouts set state='paid',order_id=${order.id},closed_at=clock_timestamp() where tenant=${tenant} and buyer=${buyer} and request_id=${input.requestId}`

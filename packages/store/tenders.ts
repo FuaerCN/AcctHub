@@ -24,13 +24,19 @@ type Provider = z.infer<typeof tender>['provider'];
 export function preparePayment(db: Db, { tenant, buyer }: Actor, id: string, input: z.infer<typeof tender>) {
   return db.transaction(async (tx) => {
     const [checkout] = await tx.execute<{
+      cart: string | null;
       due: string;
       collector: string | null;
       providers: string[];
-    }>(sql`select collector,collection_providers as providers,(price-promo_cents)::text as due from checkouts
+    }>(sql`select cart_head as cart,collector,collection_providers as providers,case when cart_head is null then (price-promo_cents)::text else (select sum(i.price)::text from checkouts i where (i.tenant,i.buyer,i.cart_head)=(h.tenant,h.buyer,h.request_id)) end as due from checkouts h
       where tenant=${tenant} and buyer=${buyer} and request_id=${id} and state='pending' and expires_at>clock_timestamp() for update`);
     if (!checkout) throw new Conflict('ORDER_FINAL');
     const { provider, cents } = input;
+    if (
+      checkout.cart &&
+      (checkout.cart !== id || provider === 'usdt' || provider === 'epay' || cents !== checkout.due)
+    )
+      throw new Conflict('INVALID');
     if (checkout.collector && (!checkout.providers.includes(provider) || cents !== checkout.due))
       throw new Conflict('INVALID');
     const method = input.method ?? '';
@@ -52,9 +58,15 @@ export function preparePayment(db: Db, { tenant, buyer }: Actor, id: string, inp
       .max(10000)
       .parse(process.env[`CHECKOUT_FEE_BPS_${provider.toUpperCase()}`] ?? 0);
     const estimate = (BigInt(cents) * BigInt(bps) + 9999n) / 10000n;
-    const [budget] = await tx.execute(
-      sql`select 1 from payment_margins where tenant=${tenant} and buyer=${buyer} and request_id=${id} and margin>=${String(estimate)}`
-    );
+    const [budget] = checkout.cart
+      ? await tx.execute(sql`select 1 from (
+ select m.margin,h.price,sum(h.price) over(order by h.sku) as cumulative
+ from checkouts h left join payment_margins m using(tenant,buyer,request_id)
+ where h.tenant=${tenant} and h.buyer=${buyer} and h.cart_head=${id}
+ ) a having bool_and(coalesce(margin>=div(${String(estimate)}::numeric*cumulative,${cents})-div(${String(estimate)}::numeric*(cumulative-price),${cents}),false))`)
+      : await tx.execute(
+          sql`select 1 from payment_margins where tenant=${tenant} and buyer=${buyer} and request_id=${id} and margin>=${String(estimate)}`
+        );
     if (!budget) throw new Conflict('PRICE_CHANGED');
     const [payment] = await tx.execute<{
       requestId: string;
@@ -80,12 +92,13 @@ export async function receive(
   if (link) await lockRequest(tx, { tenant, buyer }, link.checkout_id);
   const [held] = link
     ? await tx.execute<{
+        cart: string | null;
         instant: boolean;
         sku: string;
         price: string;
         coupon: string | null;
         promo: string | null;
-      }>(sql`select instant,sku,price::text,coupon,nullif(promo_cents,0)::text as promo from checkouts
+      }>(sql`select cart_head as cart,instant,sku,price::text,coupon,nullif(promo_cents,0)::text as promo from checkouts
       where tenant=${tenant} and buyer=${buyer} and request_id=${link.checkout_id} and state='pending' and expires_at>clock_timestamp() for update`)
     : [];
   if (held) await tx.execute(sql`select 1 from offers where tenant=${tenant} and sku=${held.sku} for update`);
@@ -101,19 +114,42 @@ export async function receive(
   let applied = false;
   if (held && cents === link.cents) {
     try {
-      await buy(
-        tx,
-        { tenant, buyer },
-        {
-          confirmedTender: row.request_id,
-          requestId: link.checkout_id,
-          sku: held.sku,
-          instant: held.instant,
-          expectedCents: held.price,
-          coupon: held.coupon ?? undefined,
-          promoCents: held.promo ?? undefined,
-        }
-      );
+      if (held.cart) {
+        await tx.transaction(async (inner) => {
+          const lines = await inner.execute<{ request_id: string; sku: string; price: string }>(
+            sql`select request_id,sku,price::text from checkouts where tenant=${tenant} and buyer=${buyer} and cart_head=${link.checkout_id} order by sku for update`
+          );
+          if (lines.length < 2 || lines.reduce((n, i) => n + BigInt(i.price), 0n) !== BigInt(cents))
+            throw new Conflict('PRICE_CHANGED');
+          for (const line of lines) {
+            const order = await buy(
+              inner,
+              { tenant, buyer },
+              {
+                confirmedTender: row.request_id,
+                requestId: line.request_id,
+                sku: line.sku,
+                instant: true,
+                expectedCents: line.price,
+              }
+            );
+            if (order.state !== 'claimed') throw new Conflict('INVALID');
+          }
+        });
+      } else
+        await buy(
+          tx,
+          { tenant, buyer },
+          {
+            confirmedTender: row.request_id,
+            requestId: link.checkout_id,
+            sku: held.sku,
+            instant: held.instant,
+            expectedCents: held.price,
+            coupon: held.coupon ?? undefined,
+            promoCents: held.promo ?? undefined,
+          }
+        );
       applied = true;
     } catch (error) {
       const reason = error instanceof Error ? error.cause : null;

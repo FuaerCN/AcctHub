@@ -8,19 +8,20 @@ import { inspect } from '../finance/reconcile.ts';
 import { FinanceConflict, reverse } from '../finance/reversals.ts';
 import { localRows } from '../finance/statements.ts';
 import { balance, post } from '../ledger/index.ts';
-import { openCheckout } from '../store/checkout.ts';
+import { reserveCart } from '../store/cart.ts';
+import { cancelCheckout, currentCheckout, openCheckout } from '../store/checkout.ts';
 import { type Actor, buy, finish } from '../store/index.ts';
 import { preparePayment, receive } from '../store/tenders.ts';
 import { SupportError, submit } from '../support/index.ts';
 import { alipaySource, type Row, type Source } from './channels.ts';
-import { recoverPartialRefunds } from './partial.ts';
+import { recoverPartialRefunds, startPartial } from './partial.ts';
 
 if (!process.env.ACCT_TEST_URL) throw new Error('仅限隔离测试库');
 const client = postgres(process.env.ACCT_TEST_URL, { max: 3 });
 const db = drizzle(client);
 afterAll(() => client.end());
 
-async function fixture(mixed = true) {
+async function fixture(mixed = true, rows: { sku: string; expectedCents: string }[] = []) {
   const tenant = randomUUID(),
     parent = randomUUID(),
     buyer = randomUUID(),
@@ -37,6 +38,8 @@ async function fixture(mixed = true) {
   await client`insert into offers(tenant,sku,title,price,cost,available) values(${tenant},${sku},'退款商品',10000,1000,1)`;
   await client`insert into accounts(tenant,buyer,email,role,password_hash) values(${tenant},${agent},'commission@example.test','agent','-')`;
   await client`insert into agent_relations(tenant,buyer,parent,bps) values(${tenant},${buyer},${agent},1000)`;
+  for (const i of rows)
+    await client`insert into offers(tenant,sku,title,price,cost,instant,available) values(${tenant},${i.sku},'合并商品',${i.expectedCents},10,true,1)`;
   await client`insert into branches(parent,agent,branch,administrator) values(${parent},${agent},${tenant},${admin})`;
   await client`insert into shop_fee_rules(tenant,actor,fixed,bps,revision,enabled) values(${parent},${agent},201,0,1,true)`;
   await post(db, parent, 'initial', 'cash', `wallet:${agent}`, 1000n);
@@ -252,4 +255,63 @@ it('支付宝分次退款分别校验原支付总额和本次实退额，错误�
   expect(call.mock.calls.filter(([method]) => method === 'refund')).toHaveLength(1);
   expect(new Set(call.mock.calls.map(([, body]) => body.out_request_no)).size).toBe(1);
   expect((await inspect(db, f.tenant)).count).toBe(0);
+});
+
+it('同商户合并收款，取消释放整组，一笔回执按行分摊费用及原路退款', async () => {
+  const rows = [501, 302]
+    .map((price) => ({
+      sku: randomUUID(),
+      expectedCents: String(price),
+      instant: true,
+      requestId: randomUUID(),
+    }))
+    .sort((x, y) => x.sku.localeCompare(y.sku));
+  const f = await fixture(false, rows),
+    { tenant, buyer, buyerActor: a, source } = f;
+  const cancelled = rows.map((i) => ({ ...i, requestId: randomUUID() }));
+  await reserveCart(db, a, { items: cancelled });
+  await cancelCheckout(db, a, cancelled[1].requestId);
+  expect(await currentCheckout(db, a)).toBeNull();
+  const head = rows[0].requestId;
+  for (const result of await Promise.all([
+    reserveCart(db, a, { items: rows }),
+    reserveCart(db, a, { items: [...rows].reverse() }),
+  ]))
+    expect(result).toMatchObject({ requestId: head, expectedCents: '803' });
+  await expect(buy(db, a, rows[1])).rejects.toThrow('INVALID');
+  await expect(
+    preparePayment(db, a, rows[1].requestId, { provider: 'alipay', cents: '803' })
+  ).rejects.toThrow();
+  await expect(preparePayment(db, a, head, { provider: 'alipay', cents: '501' })).rejects.toThrow();
+  vi.stubEnv('CHECKOUT_FEE_BPS_ALIPAY', '100');
+  const pay = await preparePayment(db, a, head, { provider: 'alipay', cents: '803' }).finally(() =>
+    vi.unstubAllEnvs()
+  );
+  const id = randomUUID(),
+    trade = randomUUID().replaceAll('-', '');
+  await client`insert into alipay_topups(id,tenant,buyer,merchant,request_id,cents,state,trade_no,paid_at,app_id,seller_id)
+ values(${id},${tenant},${buyer},${source.merchant},${pay.requestId},803,'paid',${trade},now(),${source.platform},'2088000000000001')`;
+  await db.transaction((tx) =>
+    receive(tx, 'alipay', { tenant, buyer, id, request_id: pay.requestId, cents: '803' })
+  );
+  const sales =
+    await client`select id,price::text,estimated_fee::int as fee,state from purchases where tenant=${tenant} and request_id in (${head},${rows[1].requestId}) order by sku`;
+  expect(sales.map((r) => r.state)).toEqual(['claimed', 'claimed']);
+  expect(sales[0].fee + sales[1].fee).toBe(9);
+  const send = vi.fn(async (r: Row) => ({ state: 'succeeded' as const, receipt: r.request_no }));
+  for (const sale of sales) {
+    await expect(reverse(db, f.owner, sale.id, '错误整退')).rejects.toThrow(FinanceConflict);
+    await startPartial(
+      db,
+      f.owner,
+      sale.id,
+      { cents: sale.price, expectedRefunded: '0', requestId: randomUUID(), reason: '逐单退回' },
+      { providers: [], channels: [{ ...source, send }] }
+    );
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ originalCents: '803', cents: sale.price, trade_no: trade })
+    );
+    expect(await inspect(db, tenant)).toMatchObject({ count: 0 });
+  }
+  expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(0n);
 });

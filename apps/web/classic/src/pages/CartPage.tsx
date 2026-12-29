@@ -3,12 +3,14 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { resolveLocalizedField } from '../../shared/domain/i18n';
 import { cartStatus, cartToken, payWalletCart } from '../api/cart';
-import { cancelPayment, resumeCheckout } from '../api/direct-payment';
+import { cancelPayment, directMethods, resumeCheckout, startCart } from '../api/direct-payment';
 import { getAuthScope, getCurrentHostScope } from '../api/http';
+import { session } from '../api/orders.api';
 import { yuan } from '../api/platform';
 import { type CartProps, useCart } from '../components/CartLink';
 import { openConfirm } from '../components/ConfirmDialog';
 import { readCheckoutProof, saveCheckoutProof } from '../features/storefront/checkout-proof';
+import { host as cartHost } from '../host';
 import { useI18n } from '../i18n';
 import { cartText } from '../i18n/cart';
 import { collectionText } from '../i18n/collection';
@@ -46,6 +48,12 @@ export function CartPage({ user, bootstrap, onPaid }: CartProps & { onPaid: () =
   }, []);
   const same = () => mounted.current && scope === getAuthScope();
   const products = useProductsQuery({ category: 'all' });
+  const channels = useQuery({
+    queryKey: ['cart-methods', key],
+    enabled: !!user && rows.length > 1,
+    retry: false,
+    queryFn: async () => cartHost.checkout?.methods ?? (await directMethods(session())),
+  });
   const statuses = useQuery({
     queryKey: ['cart', key, rows.map((row) => row.requestId).filter(Boolean)],
     queryFn: ({ signal }) => cartStatus(!!user, slug ?? '', rows, signal),
@@ -105,7 +113,11 @@ export function CartPage({ user, bootstrap, onPaid }: CartProps & { onPaid: () =
         await cancelPayment(token, row.requestId);
         if (same()) await refresh();
       } else {
-        const pending = await resumeCheckout(token, row.requestId);
+        const status = statuses.data?.get(row.requestId);
+        const pending = await resumeCheckout(
+          token,
+          status?.state === 'pending' ? (status.sale.cartHead ?? row.requestId) : row.requestId
+        );
         if (!pending?.payment_intent) throw new Error('NOT_FOUND');
         if (same()) setCashier({ intent: pending.payment_intent, guestToken: user ? undefined : token });
       }
@@ -160,14 +172,21 @@ export function CartPage({ user, bootstrap, onPaid }: CartProps & { onPaid: () =
     group.push(line);
     groups.set(line.group, group);
   }
-  const combined = groups.get('self') ?? [];
-  const total = combined.reduce((s, r) => s + Math.round((r.price ?? 0) * 100), 0);
-  const canMerge =
-    user &&
-    combined.length >= 2 &&
-    combined.length <= 10 &&
-    combined.every((r) => r.simple && r.available && r.price && !r.row.requestId);
-  async function merge() {
+  function eligible(combined: typeof lines) {
+    return (
+      user &&
+      combined.length >= 2 &&
+      combined.length <= 10 &&
+      combined.every((r) => r.simple && r.available && r.price && !r.row.requestId)
+    );
+  }
+  function sum(combined: typeof lines) {
+    return combined.reduce((s, r) => s + Math.round((r.price ?? 0) * 100), 0);
+  }
+  async function merge(combined: typeof lines, method?: { id: string; name: string }) {
+    const canMerge = eligible(combined),
+      total = sum(combined),
+      label = method ? `${method.name} · ${t.combine}` : t.merge;
     if (!canMerge || running.current || loading) return;
     running.current = true;
     const items = combined.map(({ row, price, instant }) => ({
@@ -179,10 +198,10 @@ export function CartPage({ user, bootstrap, onPaid }: CartProps & { onPaid: () =
     try {
       if (
         !(await openConfirm({
-          title: t.merge,
-          description: t.hint,
+          title: label,
+          description: method ? t.external : t.hint,
           detail: `${combined.map((r) => r.title).join(' · ')} · ${formatMoneyFixed(total / 100)}`,
-          confirmLabel: t.merge,
+          confirmLabel: label,
         })) ||
         !same()
       )
@@ -191,6 +210,17 @@ export function CartPage({ user, bootstrap, onPaid }: CartProps & { onPaid: () =
       setError(false);
       for (const item of items)
         if (!updateCart(key, item.sku, 'pending', item.requestId)) throw new Error('STALE');
+      if (method) {
+        const result = await startCart(
+          session(),
+          items,
+          method.id,
+          combined[0].group === 'self' ? undefined : combined[0].group
+        );
+        if (!result.payment_intent) throw new Error('CONFLICT');
+        if (same()) setCashier({ intent: result.payment_intent });
+        return;
+      }
       await payWalletCart(items);
       if (!same()) return;
       for (const item of items) updateCart(key, item.sku, 'paid', item.requestId);
@@ -254,10 +284,47 @@ export function CartPage({ user, bootstrap, onPaid }: CartProps & { onPaid: () =
               </p>
             )}
           </div>
-          {group === 'self' && canMerge && (
-            <button type="button" className={primary} disabled={loading} onClick={() => void merge()}>
-              {t.merge} · {formatMoneyFixed(total / 100)}
-            </button>
+          {eligible(items) && (
+            <div className="flex flex-wrap gap-2">
+              {group === 'self' && (
+                <button
+                  type="button"
+                  className={primary}
+                  disabled={loading}
+                  onClick={() => void merge(items)}
+                >
+                  {t.merge} · {formatMoneyFixed(sum(items) / 100)}
+                </button>
+              )}
+              {items.every((i) => i.instant) &&
+                channels.data
+                  ?.filter((m) => {
+                    const id = cartHost.checkout?.channel(m.id) ?? m.id;
+                    return (
+                      m.enabled &&
+                      (group === 'self'
+                        ? id === 'alipay' || (id === 'stripe' && sum(items) >= 500)
+                        : id === 'alipay' &&
+                          (!cartHost.checkout || cartHost.checkout.collectorMethods?.includes(m.id)) &&
+                          items.every((i) =>
+                            products.data?.items
+                              .find((p) => p.slug === i.row.sku)
+                              ?.collector?.providers?.includes('alipay')
+                          ))
+                    );
+                  })
+                  .map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      className="acct-btn-secondary"
+                      disabled={loading}
+                      onClick={() => void merge(items, m)}
+                    >
+                      {m.name} · {t.combine} · {formatMoneyFixed(sum(items) / 100)}
+                    </button>
+                  ))}
+            </div>
           )}
           {items.map(({ row, sale, title, price, available }) => (
             <article

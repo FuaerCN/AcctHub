@@ -211,7 +211,7 @@ export async function checkFinance(db: PostgresJsDatabase, tenant: string) {
       coalesce(sum(cents) FILTER(WHERE state='succeeded'),0) AS returned
     FROM partial_refunds WHERE tenant=${tenant} AND state<>'failed' GROUP BY tenant,order_id
   ) a ON a.tenant=p.tenant AND a.order_id=p.id
-  LEFT JOIN checkout_payments x ON x.tenant=p.tenant AND x.buyer=p.buyer AND x.checkout_id=p.request_id AND x.state='applied'
+  LEFT JOIN payment_parts x ON x.tenant=p.tenant AND x.buyer=p.buyer AND x.checkout_id=p.request_id AND x.state='applied'
   LEFT JOIN order_reversals v ON v.tenant=p.tenant AND v.order_id=p.id
   WHERE p.tenant=${tenant} AND (p.state<>'claimed' OR a.committed>p.price-p.promo_cents
     OR a.routed<>div(a.committed*coalesce(x.cents,0),p.price-p.promo_cents)

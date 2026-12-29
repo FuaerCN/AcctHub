@@ -11,6 +11,7 @@ import type { Actor } from './index.ts';
 import { previewSale, resolveSale } from './promotions.ts';
 
 type Hold = {
+  cart_head: string | null;
   collector: string | null;
   tenant: string;
   buyer: string;
@@ -36,7 +37,7 @@ export function lockRequest(db: Db, { tenant, buyer }: Actor, id: string) {
 }
 export async function lockedCheckout(tx: Db, { tenant, buyer }: Actor, input: BuyCommand) {
   const [hold] =
-    await tx.execute<Hold>(sql`select collector,tenant,buyer,request_id,sku,title,kind,list_price::text as retail,price::text,cost::text,discount::text,
+    await tx.execute<Hold>(sql`select cart_head,collector,tenant,buyer,request_id,sku,title,kind,list_price::text as retail,price::text,cost::text,discount::text,
     promo_cents::text,instant,warranty_days,coupon,state,expires_at<=clock_timestamp() as elapsed
     from checkouts where tenant=${tenant} and buyer=${buyer} and request_id=${input.requestId} for update`);
   if (!hold) return;
@@ -54,15 +55,21 @@ export async function lockedCheckout(tx: Db, { tenant, buyer }: Actor, input: Bu
 }
 export async function currentCheckout(tx: Db, { tenant, buyer }: Actor) {
   const [row] =
-    await tx.execute(sql`select collector,request_id as "requestId",sku,title,kind,list_price::text as retail,discount::text,price::text as "expectedCents",
+    await tx.execute(sql`select collector,request_id as "requestId",sku,title,kind,list_price::text as retail,discount::text,case when cart_head is null then price::text else (select sum(i.price)::text from checkouts i where (i.tenant,i.buyer,i.cart_head)=(h.tenant,h.buyer,h.request_id)) end as "expectedCents",
     instant,coupon,nullif(promo_cents,0)::text as "promoCents",warranty_days as "warrantyDays",expires_at as "expiresAt",
     greatest(0,ceil(extract(epoch from expires_at-clock_timestamp())))::int as "secondsLeft"
-    from checkouts where tenant=${tenant} and buyer=${buyer} and state='pending' and expires_at>clock_timestamp()`);
+    from checkouts h where (cart_head is null or cart_head=request_id) and tenant=${tenant} and buyer=${buyer} and state='pending' and expires_at>clock_timestamp()`);
   return row ?? null;
 }
 
 type Pending = Pick<Hold, 'tenant' | 'buyer' | 'request_id' | 'sku' | 'coupon'>;
-async function release(tx: Db, h: Pending, state: 'cancelled' | 'expired') {
+async function release(tx: Db, head: Pending, state: 'cancelled' | 'expired') {
+  const lines = await tx.execute<Pending>(
+    sql`select tenant,buyer,request_id,sku,coupon from checkouts where tenant=${head.tenant} and buyer=${head.buyer} and coalesce(cart_head,request_id)=${head.request_id} and state='pending' order by sku for update`
+  );
+  for (const h of lines) await releaseOne(tx, h, state);
+}
+async function releaseOne(tx: Db, h: Pending, state: 'cancelled' | 'expired') {
   const { tenant, buyer, sku, coupon } = h;
   await releaseSupply(tx, tenant, buyer, h.request_id);
   await tx.execute(
@@ -77,7 +84,7 @@ async function release(tx: Db, h: Pending, state: 'cancelled' | 'expired') {
 export async function cancelCheckout(db: Db, { tenant, buyer }: Actor, id: string) {
   return db.transaction(async (tx) => {
     const [row] = await tx.execute<Pending & { state: string }>(
-      sql`select tenant,buyer,request_id,sku,coupon,state from checkouts where tenant=${tenant} and buyer=${buyer} and request_id=${id} for update`
+      sql`select tenant,buyer,request_id,sku,coupon,state from checkouts where tenant=${tenant} and buyer=${buyer} and request_id=(select coalesce(cart_head,request_id) from checkouts where tenant=${tenant} and buyer=${buyer} and request_id=${id}) for update`
     );
     if (!row) return false;
     if (row.state === 'paid') throw new Conflict('ORDER_FINAL');
@@ -90,7 +97,7 @@ export async function expireCheckouts(db: Db) {
   for (let i = 0; i < 100; i++) {
     const found = await db.transaction(async (tx) => {
       const [row] = await tx.execute<Pending>(
-        sql`select tenant,buyer,request_id,sku,coupon from checkouts where state='pending' and expires_at<=clock_timestamp() order by expires_at limit 1 for update skip locked`
+        sql`select tenant,buyer,request_id,sku,coupon from checkouts where state='pending' and (cart_head is null or cart_head=request_id) and expires_at<=clock_timestamp() order by expires_at limit 1 for update skip locked`
       );
       if (!row) return false;
       await release(tx, row, 'expired');
@@ -100,7 +107,13 @@ export async function expireCheckouts(db: Db) {
   }
 }
 
-export async function openCheckout(db: Db, actor: Actor, input: BuyCommand, address?: string) {
+export async function openCheckout(
+  db: Db,
+  actor: Actor,
+  input: BuyCommand,
+  address?: string,
+  cartHead?: string
+) {
   const { tenant, buyer } = actor;
   return db.transaction(async (tx) => {
     await lockRequest(tx, actor, input.requestId);
@@ -112,7 +125,9 @@ export async function openCheckout(db: Db, actor: Actor, input: BuyCommand, addr
      and (request_id=${input.requestId} or (request_id is null and created_at>clock_timestamp()-interval '30 minutes')) returning buyer`);
       if (!bound) throw new Conflict('FORBIDDEN');
     }
-    if (await lockedCheckout(tx, actor, input)) {
+    const existing = await lockedCheckout(tx, actor, input);
+    if (existing) {
+      if (existing.cart_head !== (cartHead ?? null)) throw new Conflict('REQUEST_CHANGED');
       const current = await currentCheckout(tx, actor);
       if (current?.collector !== (input.collector ?? null)) throw new Conflict('REQUEST_CHANGED');
       return current;
@@ -128,7 +143,7 @@ export async function openCheckout(db: Db, actor: Actor, input: BuyCommand, addr
     if (actor.receiptSku && !(await guestAllowed(tx, tenant, input.sku))) throw new Conflict('FORBIDDEN');
     await pendingQuota(tx, actor, address);
     const [open] = await tx.execute<Pending & { elapsed: boolean }>(
-      sql`select tenant,buyer,request_id,sku,coupon,expires_at<=clock_timestamp() as elapsed from checkouts where tenant=${tenant} and buyer=${buyer} and state='pending' for update`
+      sql`select tenant,buyer,request_id,sku,coupon,expires_at<=clock_timestamp() as elapsed from checkouts where tenant=${tenant} and buyer=${buyer} and state='pending' and (cart_head is null or cart_head=request_id) and (${cartHead ?? null}::uuid is null or cart_head is distinct from ${cartHead ?? null}) for update`
     );
     if (open) {
       if (!open.elapsed) throw new Conflict('CONFLICT');
@@ -168,8 +183,9 @@ export async function openCheckout(db: Db, actor: Actor, input: BuyCommand, addr
       input.acceptStandby === true,
       input.collector
     );
-    await tx.execute(sql`insert into checkouts(withheld,collector,supply_order,source_address,instant,list_price,tenant,buyer,request_id,sku,title,kind,price,cost,discount,coupon,promo_cents,warranty_days)
-      values(${input.acceptStandby ?? false},${input.collector ?? null},${supply},${address ?? null},${item.instant},${item.retail},${tenant},${buyer},${input.requestId},${input.sku},${item.title},${item.kind},${price},${item.cost},${discount},${input.coupon ?? null},${input.promoCents ?? '0'},${item.warranty_days})`);
+    if (cartHead && supply) throw new Conflict('INVALID');
+    await tx.execute(sql`insert into checkouts(cart_head,withheld,collector,supply_order,source_address,instant,list_price,tenant,buyer,request_id,sku,title,kind,price,cost,discount,coupon,promo_cents,warranty_days)
+      values(${cartHead ?? null},${input.acceptStandby ?? false},${input.collector ?? null},${supply},${address ?? null},${item.instant},${item.retail},${tenant},${buyer},${input.requestId},${input.sku},${item.title},${item.kind},${price},${item.cost},${discount},${input.coupon ?? null},${input.promoCents ?? '0'},${item.warranty_days})`);
     await tx.execute(
       sql`update offers set available=available-1,version=version+1 where tenant=${tenant} and sku=${input.sku}`
     );

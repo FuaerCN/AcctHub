@@ -16,7 +16,7 @@ export const deliveryFacts = sql`jsonb_build_object(
 export async function orderDetail(db: Db, { tenant, buyer }: Actor, id: string) {
   const [row] = await db.execute(sql`select ${orderFields},request_id as "requestId",
  (select c.created_at from checkouts c where c.tenant=purchases.tenant and c.buyer=purchases.buyer and c.request_id=purchases.request_id) as "reservedAt",
- (select cp.received_at from checkout_payments cp where cp.tenant=purchases.tenant and cp.buyer=purchases.buyer and cp.checkout_id=purchases.request_id and cp.state='applied') as "receivedAt",
+ (select cp.received_at from payment_parts cp where cp.tenant=purchases.tenant and cp.buyer=purchases.buyer and cp.checkout_id=purchases.request_id and cp.state='applied') as "receivedAt",
  (select r.requested_at from fulfillment_reviews r where r.tenant=purchases.tenant and r.order_id=purchases.id) as "reviewAt",
  (select a.approved_at from fulfillment_approvals a where a.tenant=purchases.tenant and a.order_id=purchases.id) as "approvedAt",
  (select jsonb_agg(jsonb_build_object('at',e.created_at,'action',e.action,'staff',e.staff) order by e.revision)
@@ -31,10 +31,10 @@ export async function orderDetail(db: Db, { tenant, buyer }: Actor, id: string) 
 
 export async function paymentResults(db: Db, { tenant, buyer }: Actor, page: number, id?: string) {
   const rows =
-    await db.execute(sql`select c.request_id as id,c.title,case when c.collector is not null then jsonb_build_object('id',c.collector,'name',c.collector_name) end as collector,c.price::text,c.promo_cents::text as promo,c.created_at as created,c.order_id as "orderId",
+    await db.execute(sql`select c.cart_head as "cartHead",c.request_id as id,c.title,case when c.collector is not null then jsonb_build_object('id',c.collector,'name',c.collector_name) end as collector,c.price::text,c.promo_cents::text as promo,c.created_at as created,c.order_id as "orderId",
  case when c.state='pending' and c.expires_at<=clock_timestamp() then 'expired' else c.state end as state,
  coalesce((select jsonb_agg(jsonb_build_object('provider',p.provider,'method',p.method,'state',p.state,'cents',p.cents::text,'at',p.received_at,'id',p.request_id)
- order by p.created_at desc,p.request_id) from checkout_payments p
+ order by p.created_at desc,p.request_id) from payment_parts p
  where p.tenant=c.tenant and p.buyer=c.buyer and p.checkout_id=c.request_id),'[]'::jsonb) as payments
  from checkouts c where c.tenant=${tenant} and c.buyer=${buyer} ${id ? sql`and c.request_id=${id}` : sql``}
  order by c.created_at desc,c.request_id desc limit 11 offset ${page * 10}`);

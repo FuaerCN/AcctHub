@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
-import { lockRequest } from './checkout.ts';
+import { currentCheckout, lockRequest, openCheckout } from './checkout.ts';
 import { type Actor, buy, Conflict } from './index.ts';
 
 export const walletCart = z
@@ -50,5 +50,35 @@ export function checkoutCart(db: Db, actor: Actor, cmd: z.infer<typeof walletCar
     const orders = [];
     for (const item of items) orders.push((await buy(tx, actor, item)).id);
     return { id: cmd.id, total, orders };
+  });
+}
+
+export const channelCart = z
+  .strictObject({ items: walletCart.shape.items, collector: z.uuid().optional() })
+  .refine(
+    ({ items }) =>
+      items.every((i) => i.instant) &&
+      new Set(items.map((i) => i.sku)).size === items.length &&
+      new Set(items.map((i) => i.requestId)).size === items.length
+  );
+export function reserveCart(db: Db, actor: Actor, cmd: z.infer<typeof channelCart>, address?: string) {
+  const { tenant, buyer } = actor;
+  const items = [...cmd.items].sort((a, b) => a.sku.localeCompare(b.sku));
+  const head = items[0].requestId;
+  if (actor.receiptSku || items.reduce((n, i) => n + BigInt(i.expectedCents), 0n) > 99999999n)
+    throw new Conflict('INVALID');
+  return db.transaction(async (tx) => {
+    for (const item of items) await lockRequest(tx, actor, item.requestId);
+    const [prior] = await tx.execute(
+      sql`select count(*)::int as n from checkouts where tenant=${tenant} and buyer=${buyer} and cart_head=${head}`
+    );
+    if (prior.n && prior.n !== items.length) throw new Conflict('REQUEST_CHANGED');
+    for (const item of items)
+      await openCheckout(tx, actor, { ...item, collector: cmd.collector }, address, head);
+    const groups = await tx.execute(
+      sql`select count(*)::int as n from checkouts where tenant=${tenant} and buyer=${buyer} and cart_head=${head} and state='pending' group by collector,collection_merchant,collection_providers`
+    );
+    if (groups.length !== 1 || groups[0].n !== items.length) throw new Conflict('REQUEST_CHANGED');
+    return currentCheckout(tx, actor);
   });
 }

@@ -254,7 +254,7 @@ export function orderFunds(db: Db, tenant: string, id: string) {
    from purchases p left join order_reversals r on (r.tenant,r.order_id)=(p.tenant,p.id)
    join order_charges ch on ch.tenant=p.tenant and ch.id=p.id
    left join checkouts h on (h.tenant,h.buyer,h.order_id)=(p.tenant,p.buyer,p.id)
-   left join checkout_payments x on (x.tenant,x.buyer,x.checkout_id)=(h.tenant,h.buyer,h.request_id) and x.state='applied'
+   left join payment_parts x on (x.tenant,x.buyer,x.checkout_id)=(h.tenant,h.buyer,h.request_id) and x.state='applied'
    left join checkout_refunds f on (f.tenant,f.buyer,f.payment)=(x.tenant,x.buyer,x.request_id)
    left join stripe_returns sr on (sr.tenant,sr.topup)=(x.tenant,x.receipt_id) and x.provider='stripe'
    left join channel_returns cr on (cr.tenant,cr.topup,cr.provider)=(x.tenant,x.receipt_id,x.provider)

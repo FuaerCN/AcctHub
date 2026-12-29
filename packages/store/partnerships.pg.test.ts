@@ -8,6 +8,7 @@ import { balance, post } from '../ledger/index.ts';
 import { incidents } from '../operations/desk.ts';
 import { storefront } from '../sites/index.ts';
 import { cancelCheckout, openCheckout } from './checkout.ts';
+import { allocateFunds } from './funds.ts';
 import { buy } from './index.ts';
 import {
   accept,
@@ -117,7 +118,21 @@ it('同级签约与主站反向采购，50、65、90 逐层核算，撤权后继
     await expect(call(() => openCheckout(scoped, customer, cmd))).rejects.toThrow();
     expect(await balance(db, root.tenant, `wallet:${root.buyer}`)).toBe(6500n);
     expect(await client`select id from supply_steps where tenant=${root.tenant}`).toHaveLength(0);
+    const other = randomUUID(),
+      admin = randomUUID();
+    await client`insert into tenants(tenant,slug) values(${other},${other})`;
+    await client`insert into accounts(tenant,buyer,email,password_hash,role) values(${other},${admin},'other@example.org','-','admin')`;
+    await client`insert into branches(parent,agent,branch,administrator) values(${root.tenant},${b.agent},${other},${admin})`;
     await fund(b.agent, 5000n);
+    await expect(call(() => openCheckout(scoped, customer, cmd))).rejects.toThrow();
+    await allocateFunds(
+      db,
+      { tenant: root.tenant, buyer: b.agent, role: 'agent' },
+      { branch: b.tenant, cents: '5000', revision: 0 }
+    );
+    const capital = async () =>
+      (await client`select cents::text from branch_capital where branch=${b.tenant}`)[0].cents;
+
     await call(() => openCheckout(scoped, customer, cmd));
     await call(() => cancelCheckout(scoped, customer, cmd.requestId));
     expect(await balance(db, root.tenant, `wallet:${b.agent}`)).toBe(5000n);
@@ -147,7 +162,8 @@ it('同级签约与主站反向采购，50、65、90 逐层核算，撤权后继
     expect(
       await client`select id from supply_steps where tenant=${root.tenant} and state='earned'`
     ).toHaveLength(2);
-    expect(await client`select branch from branches where parent=${root.tenant}`).toHaveLength(2);
+    expect(await client`select branch from branches where parent=${root.tenant}`).toHaveLength(3);
+    expect(await capital()).toBe('0');
     for (const [tenant, profit] of [
       [a.tenant, 2000n],
       [b.tenant, 1500n],
@@ -186,6 +202,7 @@ it('同级签约与主站反向采购，50、65、90 逐层核算，撤权后继
     await Promise.all([approve(), approve()]);
     expect(await routed(a)).toBeUndefined();
     expect(await balance(db, root.tenant, `wallet:${b.agent}`)).toBe(2100n);
+    expect(await capital()).toBe('2100');
     const secondPart = { revision: 2, cents: '2900' };
     await expect(
       supplyReturn(db, b, step.id, { ...secondPart, action: 'request', cents: '2901' })
@@ -197,6 +214,7 @@ it('同级签约与主站反向采购，50、65、90 逐层核算，撤权后继
       requested: true,
     });
     await supplyReturn(db, a, step.id, { ...secondPart, action: 'approve' });
+    expect(await capital()).toBe('5000');
     await expect(
       supplyReturn(db, a, step.id, { revision: 1, cents: '5000', action: 'reject' })
     ).rejects.toThrow('STALE');

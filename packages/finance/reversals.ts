@@ -51,6 +51,15 @@ export function reverse(
      SELECT buyer,price::text,promo_cents::text AS promo FROM purchases WHERE tenant=${tenant} AND id=${orderId}
       AND state='claimed' FOR UPDATE`);
     if (!order) return false;
+    if (
+      !viaParts &&
+      (
+        await tx.execute(
+          sql`select 1 from checkouts where tenant=${tenant} and order_id=${orderId} and cart_head is not null`
+        )
+      ).length
+    )
+      throw new FinanceConflict();
     if (order.buyer === buyer) throw new FinanceConflict();
     const [prior] = await tx.execute<{ actor: string; reason: string }>(sql`
      SELECT actor,reason FROM order_reversals WHERE tenant=${tenant} AND order_id=${orderId}`);

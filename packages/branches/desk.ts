@@ -90,7 +90,7 @@ export function registry(
     view === 'orders'
       ? sql`SELECT * FROM (
  SELECT p.id,p.title,p.price::text,p.created_at,a.email,p.channel,c.order_id is not null as consigned,
- coalesce((select provider from checkout_payments where tenant=p.tenant and buyer=p.buyer and checkout_id=p.request_id and state='applied'),'balance') AS payment,
+ coalesce((select provider from payment_parts where tenant=p.tenant and buyer=p.buyer and checkout_id=p.request_id and state='applied'),'balance') AS payment,
  CASE WHEN EXISTS(SELECT 1 FROM order_reversals WHERE tenant=p.tenant AND order_id=p.id) THEN 'revoked'
  WHEN p.state='reserved' AND EXISTS(SELECT 1 FROM fulfillment_reviews r LEFT JOIN fulfillment_approvals a USING(tenant,order_id) WHERE r.tenant=p.tenant AND r.order_id=p.id AND a.order_id IS NULL) THEN 'risk_review'
  WHEN p.state='reserved' AND c.order_id is not null THEN 'supply_reserved'

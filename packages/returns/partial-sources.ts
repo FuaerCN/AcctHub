@@ -63,15 +63,15 @@ export async function partialSource(
   cents: string
 ): Promise<Handle | null> {
   const [p] = await db.execute<Payment>(sql`
- SELECT x.request_id as id,x.buyer,x.tenant,x.cents::text as channel,x.provider,x.receipt_id as topup,
+ SELECT x.request_id as id,x.buyer,x.tenant,x.total::text as channel,x.provider,x.receipt_id as topup,
  coalesce(s.merchant,a.merchant,e.merchant) as merchant,coalesce(s.payment_id,a.trade_no,e.trade_no) as trade,
  coalesce(a.app_id,e.origin) as platform,coalesce(a.seller_id,e.pid) as payee,s.live
- FROM checkout_payments x JOIN checkouts h ON (h.tenant,h.buyer,h.request_id)=(x.tenant,x.buyer,x.checkout_id)
+ FROM payment_parts x JOIN checkouts h ON (h.tenant,h.buyer,h.request_id)=(x.tenant,x.buyer,x.checkout_id)
  JOIN ledger_entries l ON l.tenant=x.tenant::text AND l.event=(case when x.provider='stripe' then 'topup' else x.provider end)||':'||x.receipt_id
-   AND l.debit=x.provider||'_clearance' AND l.credit='wallet:'||x.buyer AND l.cents=x.cents
- LEFT JOIN topups s ON x.provider='stripe' AND s.state='paid' AND (s.tenant,s.buyer,s.id,s.request_id,s.cents)=(x.tenant,x.buyer,x.receipt_id,x.request_id,x.cents)
- LEFT JOIN alipay_topups a ON x.provider='alipay' AND a.state='paid' AND (a.tenant,a.buyer,a.id,a.request_id,a.cents)=(x.tenant,x.buyer,x.receipt_id,x.request_id,x.cents)
- LEFT JOIN epay_topups e ON x.provider='epay' AND e.state='paid' AND (e.tenant,e.buyer,e.id,e.request_id,e.cents)=(x.tenant,x.buyer,x.receipt_id,x.request_id,x.cents)
+   AND l.debit=x.provider||'_clearance' AND l.credit='wallet:'||x.buyer AND l.cents=x.total
+ LEFT JOIN topups s ON x.provider='stripe' AND s.state='paid' AND (s.tenant,s.buyer,s.id,s.request_id,s.cents)=(x.tenant,x.buyer,x.receipt_id,x.request_id,x.total)
+ LEFT JOIN alipay_topups a ON x.provider='alipay' AND a.state='paid' AND (a.tenant,a.buyer,a.id,a.request_id,a.cents)=(x.tenant,x.buyer,x.receipt_id,x.request_id,x.total)
+ LEFT JOIN epay_topups e ON x.provider='epay' AND e.state='paid' AND (e.tenant,e.buyer,e.id,e.request_id,e.cents)=(x.tenant,x.buyer,x.receipt_id,x.request_id,x.total)
  WHERE x.tenant=${tenant} AND h.order_id=${order} AND x.state='applied' AND x.request_id=${payment}
  AND NOT EXISTS(SELECT FROM checkout_refunds WHERE tenant=x.tenant AND payment=x.request_id)`);
   if (!p?.trade || !p.merchant) return null;

@@ -192,7 +192,24 @@ export async function resumeCheckout(token: string, id: string) {
   return payHeld(token, held, channel.parse(selected));
 }
 
+export async function startCart(
+  token: string,
+  items: Pick<BuyCommand, 'sku' | 'expectedCents' | 'instant' | 'requestId'>[],
+  name: string,
+  collector?: string
+) {
+  const selected = channel.parse(host.checkout?.channel(name) ?? name);
+  const held = await api(checkout, token, '/checkout/cart', post({ items, collector }));
+  if (
+    !items.some((i) => i.requestId === held.requestId) ||
+    (held.collector ?? undefined) !== collector ||
+    BigInt(held.expectedCents) !== items.reduce((s, i) => s + BigInt(i.expectedCents), 0n)
+  )
+    throw new Error('CONFLICT');
+  return payHeld(token, held, selected, name);
+}
 const entry = z.object({
+  cartHead: z.uuid().nullish(),
   id: z.uuid(),
   title: z.string(),
   collector: z.object({ id: z.uuid(), name: z.string() }).nullish(),
