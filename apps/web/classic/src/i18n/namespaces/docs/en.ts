@@ -30,7 +30,7 @@ export const docsEn: DocsDict = {
   sandboxModeGuest: 'Guest Mode · Local static mock only, zero backend quota',
   sandboxTitleSuffix: ')',
   sandboxCcNotice:
-    'Anti-CC protection active: guests receive static mock responses without querying D1. Sign in as a verified partner or admin to test against live endpoints with your API key.',
+    'Guests see sample responses in the browser. Verified agents can sign in to test with their own API key.',
   apiKeyLabel: 'Partner API Key (auto-filled when signed in; never hardcoded)',
   apiKeyPlaceholder: 'Sign in as partner or paste your ah_agent_... key',
   errGuestMockNote:

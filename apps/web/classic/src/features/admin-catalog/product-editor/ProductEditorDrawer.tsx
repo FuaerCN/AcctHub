@@ -448,17 +448,17 @@ export function ProductEditorDrawer({
         )}
 
         <div
-          className="px-6 py-4 border-t flex items-center justify-between gap-3 shrink-0"
+          className="px-4 sm:px-6 py-4 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0"
           style={{ borderColor: 'var(--border-color)', backgroundColor: 'var(--bg-surface)' }}
         >
           <span className="text-xs" style={{ color: 'var(--ink-muted)' }}>
             {ape.peFooterHint}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center justify-end gap-2 shrink-0">
             <button
               type="button"
               onClick={handleClose}
-              className="px-4 py-2 rounded-xl text-xs font-medium border cursor-pointer"
+              className="shrink-0 px-4 py-2 rounded-xl text-xs font-medium border cursor-pointer"
               style={{ borderColor: 'var(--border-color)' }}
             >
               {ape.peCancelBtn}

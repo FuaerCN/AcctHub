@@ -215,8 +215,7 @@ export const adminCoreEn: AdminCoreDict = {
   setSubTabNotify: 'Alert Notices',
   setSubTabPayments: 'Payment Gateways',
   setTitle: 'Brand, Display & Support Settings',
-  setSubtitle:
-    'Updates Cloudflare D1 `site_settings` directly and syncs storefront branding and support widget live.',
+  setSubtitle: 'Save to update storefront branding, banners, default view and support settings.',
   setBrandName: 'Primary Brand Name (Top-Left)',
   setBrandLogoUrl: 'Primary Logo & Favicon URL (Optional)',
   setThemeAccentLabel: 'Primary Brand Theme Color',

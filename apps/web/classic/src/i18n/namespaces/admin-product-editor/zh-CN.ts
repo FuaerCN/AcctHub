@@ -22,7 +22,7 @@ export const adminProductEditorZhCN = {
   peUnnamedProd: '未命名商品',
   pePreviewEmptyDetail: '暂无图文详情，请切回「编辑商品 → 详情与风控」编写详细介绍。',
   pePreviewPriceHeader: '主站前台零售价',
-  peFooterHint: '保存后实时写入 D1 数据库并同步前台',
+  peFooterHint: '保存后同步到商城',
   peCancelBtn: '取消',
   peSaveEditBtn: '保存修改并同步前台',
   pePublishNewBtn: '立即发布新商品',

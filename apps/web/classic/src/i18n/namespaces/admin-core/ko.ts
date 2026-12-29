@@ -213,7 +213,7 @@ export const adminCoreKo: AdminCoreDict = {
   setSubTabNotify: '알림 설정',
   setSubTabPayments: '결제 플러그인',
   setTitle: '사이트 브랜드, 화면 보기 및 고객센터 설정',
-  setSubtitle: 'Cloudflare D1 `site_settings` 를 직접 업데이트하여 헤더, 배너 및 위젯에 즉시 반영합니다.',
+  setSubtitle: '저장하면 상점 브랜드, 배너, 기본 보기 및 고객 지원 설정이 변경됩니다.',
   setBrandName: '본점 브랜드명 (좌측 상단 표시)',
   setBrandLogoUrl: '본점 로고 및 Favicon URL (선택)',
   setThemeAccentLabel: '본점 브랜드 테마 색상',

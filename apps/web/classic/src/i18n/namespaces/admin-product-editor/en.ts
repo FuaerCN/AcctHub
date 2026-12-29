@@ -24,7 +24,7 @@ export const adminProductEditorEn: AdminProductEditorDict = {
   peUnnamedProd: 'Untitled Product',
   pePreviewEmptyDetail: 'No detail content yet. Switch back to Edit → Details & Risk to write product copy.',
   pePreviewPriceHeader: 'Storefront Retail Price',
-  peFooterHint: 'Changes save directly to Cloudflare D1 and sync live',
+  peFooterHint: 'Saved changes sync to the storefront',
   peCancelBtn: 'Cancel',
   peSaveEditBtn: 'Save & Sync Live',
   pePublishNewBtn: 'Publish Product',

@@ -29,8 +29,7 @@ export const docsZhTW: DocsDict = {
   sandboxModeAuthed: '已認證代理/總管 · 支援真實聯調，3s 防刷冷卻',
   sandboxModeGuest: '訪客模式 · 僅本機靜態試跑，不消耗後端配額',
   sandboxTitleSuffix: '）',
-  sandboxCcNotice:
-    '防 CC 保護已啟用：訪客點擊「本機模擬試跑」僅在瀏覽器展示靜態範例回應，不觸發後端 D1 查詢；登入認證代理帳號後即可使用本人真實 API Key 聯調。',
+  sandboxCcNotice: '訪客僅能在瀏覽器查看範例回應。認證代理登入後可使用自己的 API 金鑰測試。',
   apiKeyLabel: '對接 API 金鑰（登入後自動帶入您的專屬金鑰，絕不預置公共金鑰）',
   apiKeyPlaceholder: '請先登入認證代理，或貼上您的 ah_agent_... 金鑰',
   errGuestMockNote:

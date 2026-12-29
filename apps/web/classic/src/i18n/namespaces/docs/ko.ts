@@ -30,7 +30,7 @@ export const docsKo: DocsDict = {
   sandboxModeGuest: '게스트 모드 · 로컬 정적 모의 응답만 제공 (백엔드 미사용)',
   sandboxTitleSuffix: ')',
   sandboxCcNotice:
-    '어뷰징 방지 활성화됨: 비로그인 상태에서는 D1 조회 없이 정적 샘플 응답만 표시됩니다. 인증된 파트너 계정으로 로그인하면 실제 API 키로 라이브 테스트가 가능합니다.',
+    '방문자는 브라우저에서 예시 응답만 볼 수 있습니다. 인증된 대리점은 로그인한 뒤 자체 API 키로 테스트할 수 있습니다.',
   apiKeyLabel: '연동 API 키 (로그인 시 자동 입력되며 공용 키는 포함되지 않음)',
   apiKeyPlaceholder: '파트너 로그인 또는 ah_agent_... 키 입력',
   errGuestMockNote:

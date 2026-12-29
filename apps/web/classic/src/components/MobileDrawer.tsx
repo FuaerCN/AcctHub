@@ -19,6 +19,7 @@ export function MobileDrawer({
     const drawer = ref.current;
     if (!open || !drawer) return;
     drawer.showModal();
+    drawer.querySelector('button')?.focus({ preventScroll: true });
     return () => drawer.close();
   }, [open]);
   return (

@@ -95,7 +95,10 @@ it.each(['TRC20', 'ERC20', 'BEP20'] as const)(
         return result(
           mode === 'wrong-chain' ? '0x5' : { TRC20: '0x2b6653dc', ERC20: '0x1', BEP20: '0x38' }[network]
         );
-      const current = Math.floor(Date.now() / 1000);
+      // 模拟区块与报价、退款共用实验库时钟，避免宿主机跨秒偏差。
+      const [{ seconds: current }] = await db.execute<{ seconds: number }>(
+        sql`SELECT floor(extract(epoch FROM clock_timestamp()))::int seconds`
+      );
       const head = mode === 'early' ? 11 : 12;
       const blockHash = `0x${'a'.repeat(64)}`;
       if (method === 'eth_blockNumber') return result(`0x${head.toString(16)}`);

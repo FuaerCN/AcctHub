@@ -124,7 +124,7 @@ export function SmartSearchModal({ open, onClose }: SmartSearchModalProps) {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void runMatch(prompt);
+            if (!loading) void runMatch(prompt);
           }}
           className="mt-4"
         >
@@ -140,7 +140,7 @@ export function SmartSearchModal({ open, onClose }: SmartSearchModalProps) {
             />
             <button
               type="submit"
-              disabled={loading}
+              aria-disabled={loading}
               className="px-4 py-2 rounded-xl text-sm font-medium shrink-0 cursor-pointer inline-flex items-center gap-1.5"
               style={{ backgroundColor: 'var(--accent)', color: '#FAF9F5' }}
             >

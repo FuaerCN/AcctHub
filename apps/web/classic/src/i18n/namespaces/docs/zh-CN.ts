@@ -27,8 +27,7 @@ export const docsZhCN = {
   sandboxModeAuthed: '已认证代理/总管 · 支持真实联调，3s 防刷冷却',
   sandboxModeGuest: '游客模式 · 仅本地静态试跑，不消耗后端配额',
   sandboxTitleSuffix: '）',
-  sandboxCcNotice:
-    '防 CC 保护已启用：游客点击「本地模拟试跑」仅在浏览器展示静态示例响应，不触发后端 D1 查询；登录认证代理账号后即可使用本人真实 API Key 联调。',
+  sandboxCcNotice: '游客仅在浏览器查看示例响应。认证代理登录后可使用自己的 API 密钥联调。',
   apiKeyLabel: '对接 API 密钥（登录后自动带入您的专属密钥，绝不预置公共密钥）',
   apiKeyPlaceholder: '请先登录认证代理，或粘贴您的 ah_agent_... 密钥',
   errGuestMockNote:

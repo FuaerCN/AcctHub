@@ -24,7 +24,7 @@ export const adminProductEditorZhTW: AdminProductEditorDict = {
   peUnnamedProd: '未命名商品',
   pePreviewEmptyDetail: '暫無圖文詳情，請切回「編輯商品 → 詳情與風控」編寫詳細介紹。',
   pePreviewPriceHeader: '主站前台零售價',
-  peFooterHint: '儲存後即時寫入 D1 資料庫並同步前台',
+  peFooterHint: '儲存後同步至商城',
   peCancelBtn: '取消',
   peSaveEditBtn: '儲存修改並同步前台',
   pePublishNewBtn: '立即發布新商品',

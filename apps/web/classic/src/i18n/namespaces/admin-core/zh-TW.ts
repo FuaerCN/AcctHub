@@ -212,7 +212,7 @@ export const adminCoreZhTW: AdminCoreDict = {
   setSubTabNotify: '告警通知',
   setSubTabPayments: '支付外掛',
   setTitle: '站點品牌、檢視與客服設定',
-  setSubtitle: '直接更新 Cloudflare D1 `site_settings`，前台 Header 品牌、橫幅、預設檢視與客服浮窗即時同步。',
+  setSubtitle: '儲存後，商城將採用新的品牌、橫幅、預設檢視和客服設定。',
   setBrandName: '主站品牌名稱（左上角顯示）',
   setBrandLogoUrl: '主站 Logo 與 Favicon 圖示 URL（選填）',
   setThemeAccentLabel: '主站品牌主題色（留空恢復預設赤陶暖色）',

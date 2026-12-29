@@ -213,7 +213,7 @@ export const adminCoreJa: AdminCoreDict = {
   setSubTabNotify: 'アラート通知',
   setSubTabPayments: '決済プラグイン',
   setTitle: 'ブランド表示・ストアビュー・サポート設定',
-  setSubtitle: 'Cloudflare D1 `site_settings` を直接更新し、ヘッダーやバナー、サポート表示を即時同期します。',
+  setSubtitle: '保存するとストアのブランド、バナー、既定の表示、サポート設定が更新されます。',
   setBrandName: '本店ブランド名（左上表示）',
   setBrandLogoUrl: '本店ロゴ・Favicon URL（任意）',
   setThemeAccentLabel: '本店ブランドテーマカラー',

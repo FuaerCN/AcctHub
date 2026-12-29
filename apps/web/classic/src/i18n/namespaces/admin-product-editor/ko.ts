@@ -24,7 +24,7 @@ export const adminProductEditorKo: AdminProductEditorDict = {
   peUnnamedProd: '제목 없는 상품',
   pePreviewEmptyDetail: '상세 설명이 없습니다. "편집 → 상세 및 주의사항"으로 돌아가 작성하세요.',
   pePreviewPriceHeader: '본점 스토어 소매가',
-  peFooterHint: '저장 시 Cloudflare D1에 기록되어 스토어에 즉시 반영됩니다',
+  peFooterHint: '저장하면 상점에 반영됩니다',
   peCancelBtn: '취소',
   peSaveEditBtn: '수정 저장 및 즉시 반영',
   pePublishNewBtn: '새 상품 즉시 출시',

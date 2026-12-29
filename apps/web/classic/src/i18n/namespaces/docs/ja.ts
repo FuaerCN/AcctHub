@@ -30,7 +30,7 @@ export const docsJa: DocsDict = {
   sandboxModeGuest: 'ゲストモード · ローカル静的モックのみ（バックエンド非課金）',
   sandboxTitleSuffix: '）',
   sandboxCcNotice:
-    'CC 攻撃保護が有効です：ゲスト時はブラウザ内の静的モックを返却し D1 へ問い合わせません。認定代理店アカウントでログインするとご自身の API キーで実通信テストが可能です。',
+    'ゲストにはブラウザ内の応答例のみ表示されます。認証済みの代理店はログイン後に自身の API キーでテストできます。',
   apiKeyLabel: '連携用 API キー（ログイン時に自動入力・公開キーの事前設定なし）',
   apiKeyPlaceholder: '認定代理店でログインするか ah_agent_... キーを入力',
   errGuestMockNote:

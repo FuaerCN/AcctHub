@@ -49,7 +49,7 @@ export const ProductEditorHeader = memo(function ProductEditorHeader({
         </h2>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0 flex-wrap">
+      <div className="flex items-center gap-2 min-w-0 max-w-full flex-wrap">
         {isSuperAdmin && (
           <button
             type="button"
@@ -69,13 +69,13 @@ export const ProductEditorHeader = memo(function ProductEditorHeader({
         )}
 
         <div
-          className="inline-flex items-center p-0.5 rounded-full border text-xs"
+          className="inline-flex max-w-full flex-wrap items-center p-0.5 rounded-full border text-xs"
           style={{ borderColor: 'var(--border-color)', backgroundColor: 'var(--bg-canvas)' }}
         >
           <button
             type="button"
             onClick={() => onChangeMode('edit')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-medium cursor-pointer transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-medium cursor-pointer transition-colors"
             style={{
               backgroundColor: drawerMode === 'edit' ? 'var(--accent)' : 'transparent',
               color: drawerMode === 'edit' ? '#FAF9F5' : 'var(--ink-secondary)',
@@ -90,7 +90,7 @@ export const ProductEditorHeader = memo(function ProductEditorHeader({
             onFocus={onPrefetchPreview}
             data-mode="preview"
             onClick={() => onChangeMode('preview')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-medium cursor-pointer transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-medium cursor-pointer transition-colors"
             style={{
               backgroundColor: drawerMode === 'preview' ? 'var(--accent)' : 'transparent',
               color: drawerMode === 'preview' ? '#FAF9F5' : 'var(--ink-secondary)',

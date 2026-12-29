@@ -219,7 +219,7 @@ export const adminCoreZhCN = {
   setSubTabNotify: '告警通知',
   setSubTabPayments: '支付插件',
   setTitle: '站点品牌、视图与客服配置',
-  setSubtitle: '直接更新 Cloudflare D1 `site_settings`，前台 Header 品牌、横幅、默认视图与客服浮窗实时同步。',
+  setSubtitle: '保存后，商城将使用新的品牌、横幅、默认视图和客服设置。',
   setBrandName: '主站品牌名称（左上角显示）',
   setBrandLogoUrl: '主站 Logo 与 Favicon 图标 URL（选填）',
   setThemeAccentLabel: '主站品牌主题色（留空恢复默认赤陶暖色）',

@@ -24,7 +24,7 @@ export const adminProductEditorJa: AdminProductEditorDict = {
   peUnnamedProd: '名称未設定の商品',
   pePreviewEmptyDetail: '詳細本文がありません。「編集画面 → 詳細・注意事項」から入力してください。',
   pePreviewPriceHeader: '本店販売価格',
-  peFooterHint: '保存後直ちに D1 データベースへ書き込まれストアへ反映されます',
+  peFooterHint: '保存するとストアに反映されます',
   peCancelBtn: 'キャンセル',
   peSaveEditBtn: '保存してストアへ同期',
   pePublishNewBtn: '今すぐ新商品を公開',
