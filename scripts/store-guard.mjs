@@ -261,7 +261,7 @@ const extraReaders = {
   refund_policies: ['packages/audit'],
   support_tickets: ['packages/upstream', 'packages/store'],
   support_messages: ['packages/store'],
-  asset_rules: ['packages/store'],
+  asset_rules: ['packages/store', 'packages/upstream'],
   support_events: [
     'packages/upstream',
     'packages/store',

@@ -316,3 +316,49 @@ it('同步选品资料须双方版本一致，保留独立售价并重新执行�
     await close();
   }
 });
+
+it('两种独立供货商品争用最后 72 元，只有一笔能冻结且取消不会增款', async () => {
+  const { client, db, scoped, close, root, a, b, source, sign } = await setup();
+  try {
+    const tenant = b.tenant,
+      other = randomUUID();
+    await client`insert into offers(tenant,sku,title,instant,available,price,cost) values(${a.tenant},${other},'另一种授权',true,1,8000,3000)`;
+    const first = await sign(a, b, source, '7000', '9000');
+    const second = await sign(a, b, other, '7000', '9000');
+    await client`insert into shop_fee_rules(tenant,actor,fixed,bps,revision,enabled) values(${root.tenant},${root.buyer},200,0,1,true)`;
+    const buyers = [first, second].map(({ sku }) => ({
+      actor: { tenant, buyer: randomUUID() },
+      input: { sku, instant: true, expectedCents: '9000', requestId: randomUUID() },
+    }));
+    for (const { actor } of buyers)
+      await client`insert into accounts(tenant,buyer,email,password_hash) values(${tenant},${actor.buyer},${`${actor.buyer}@example.org`},'-')`;
+    const funds = async (available: bigint, held: boolean) => {
+      expect(await balance(db, root.tenant, `wallet:${b.agent}`)).toBe(available);
+      expect(await balance(db, root.tenant, `supply_pending:${b.agent}`)).toBe(held ? 7000n : 0n);
+      expect(await balance(db, root.tenant, `fee_pending:${b.agent}`)).toBe(held ? 200n : 0n);
+    };
+    const wallet = `wallet:${b.agent}`;
+    await post(db, root.tenant, `fund:${b.agent}`, 'cash', wallet, 100000n);
+    await withTenant(tenant, async () => {
+      const initial = { ...buyers[0].input, requestId: randomUUID() };
+      await openCheckout(scoped, buyers[0].actor, initial);
+      await funds(92800n, true);
+      await cancelCheckout(scoped, buyers[0].actor, initial.requestId);
+      await cancelCheckout(scoped, buyers[0].actor, initial.requestId);
+      await funds(100000n, false);
+      await post(db, root.tenant, `withdraw:${b.agent}`, wallet, 'cash', 92800n);
+      const attempts = await Promise.allSettled(
+        buyers.map(({ actor, input }) => openCheckout(scoped, actor, input))
+      );
+      expect(attempts.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+      await funds(0n, true);
+      const { actor, input } = buyers[attempts.findIndex((x) => x.status === 'fulfilled')];
+      await cancelCheckout(scoped, actor, input.requestId);
+      await funds(7200n, false);
+    });
+    expect(await client`select sku from offers where tenant=${tenant} and available=1`).toHaveLength(2);
+    expect(await client`select id from supply_steps where tenant=${tenant} and state='held'`).toHaveLength(0);
+  } finally {
+    await close();
+  }
+});

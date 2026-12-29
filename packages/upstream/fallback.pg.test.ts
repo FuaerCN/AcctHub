@@ -108,6 +108,10 @@ it('分店外采授权，响应丢失只查原单，明确未受理后仅一次�
     expect((await send(shop, path, {})).status).toBe(409);
     reject = true;
     await run();
+    await client`update offers set warranty_days=warranty_days+1 where tenant=${branch} and sku=${sku}`;
+    expect(await (await send(shop, path, {})).json()).toMatchObject({ code: 'STALE' });
+    expect(requests).toHaveLength(1);
+    await client`update offers set warranty_days=warranty_days-1 where tenant=${branch} and sku=${sku}`;
     price = '101';
     expect(await (await send(shop, path, {})).json()).toMatchObject({ code: 'SOLD_OUT' });
     expect(requests).toHaveLength(1);

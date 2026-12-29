@@ -135,6 +135,18 @@ it('模拟上游采购响应丢失，按原号并发查单只入库一次，密�
   // 暂停新交易期间，手动采购的同号重放和按号核对都应可用。
   await db.execute(sql`UPDATE tenants SET paused=true WHERE tenant=${tenant}`);
   const recover = `/${cmd.requestId}/recover`;
+  const [before] = await db.execute(
+    sql`select warranty_days from offers where tenant=${tenant} and sku=${sku}`
+  );
+  await db.execute(
+    sql`update offers set warranty_days=warranty_days+1 where tenant=${tenant} and sku=${sku}`
+  );
+  expect(await (await request(token, recover, {})).json()).toMatchObject({ state: 'review' });
+  expect(await balance(db, tenant, 'upstream_wallet')).toBe(0n);
+  expect(await db.execute(sql`select id from stock_cards where tenant=${tenant}`)).toHaveLength(0);
+  await db.execute(
+    sql`update offers set warranty_days=${before.warranty_days} where tenant=${tenant} and sku=${sku}`
+  );
   const results = await Promise.all([request(token, recover, {}), request(token, '', cmd)]);
   for (const response of results)
     expect(await response.json()).toEqual({ requestId: cmd.requestId, state: 'imported' });

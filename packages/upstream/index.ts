@@ -163,11 +163,15 @@ async function get(db: Db, tenant: string, id: string, lock = false) {
   return row;
 }
 
+// 不绑定标题与展示价格，避免普通文案调整阻断收货。
+const fulfillment = sql`jsonb_build_array(o.kind,o.family,o.variant,o.warranty_days,o.service_days,
+  (select max(r.revision) from asset_rules r where r.tenant=o.tenant and r.sku=o.sku))`;
+
 // 同一规则中的来源由店主确认为可替换的等价规格。绑定本地交付权益、协议和排序，不保存访问密钥。
 async function binding(db: Db, tenant: string, sku: string, state: Awaited<ReturnType<typeof routeState>>) {
   const rule = state.rules.find((r) => r.sku === sku);
   if (!rule) return null;
-  const [local] = await db.execute(sql`select kind,variant,warranty_days,service_days,cost::text from offers
+  const [local] = await db.execute(sql`select ${fulfillment} as terms,cost::text from offers o
  where tenant=${tenant} and sku=${sku} and archived_at is null and kind='card'`);
   if (!local) return null;
   const providers = sources(tenant);
@@ -290,6 +294,11 @@ export async function purchase(
     )
       throw new Conflict('STALE');
     if (!permitted(source, remoteSku, input.cents)) throw new Conflict('UNAVAILABLE');
+    // 切备校验与新意图落库之间不允许变更本地规格。
+    const [locked] = await tx.execute(
+      sql`select 1 from offers where tenant=${tenant} and sku=${input.sku} and kind='card' and archived_at is null and cost=${input.cents} for share`
+    );
+    if (!locked) throw new Conflict('STALE');
     const key = state.active
       .find((r) => r.sku === input.sku)
       ?.choices.some(
@@ -300,9 +309,9 @@ export async function purchase(
     if (previous && (!key || previous.binding_key !== key)) throw new Conflict('STALE');
     await assertCardKeys(tx, tenant);
     const [inserted] = await tx.execute<Intent>(sql`
- INSERT INTO upstream_orders (tenant,request_id,actor,source,origin,remote_sku,sku,cents,routed,protocol,mapping,binding_key,fallback_of)
- SELECT tenant,${input.requestId},${buyer},${source.id},${source.origin},${remoteSku},sku,cost,${routed},${source.protocol},${fingerprint(source)},${key},${previous?.requestId ?? null}
- FROM offers WHERE tenant=${tenant} AND sku=${input.sku} AND kind='card' AND archived_at is null AND cost=${input.cents}
+ INSERT INTO upstream_orders (tenant,request_id,actor,source,origin,remote_sku,sku,cents,routed,protocol,mapping,binding_key,fallback_of,fulfillment)
+ SELECT tenant,${input.requestId},${buyer},${source.id},${source.origin},${remoteSku},sku,cost,${routed},${source.protocol},${fingerprint(source)},${key},${previous?.requestId ?? null},${fulfillment}
+ FROM offers o WHERE tenant=${tenant} AND sku=${input.sku} AND kind='card' AND archived_at is null AND cost=${input.cents}
  ON CONFLICT DO NOTHING RETURNING ${columns},remote_id,binding_key`);
     if (!inserted) throw new Conflict('CONFLICT');
     if (target) await plan(tx, actor, input.requestId, input.sku, target);
@@ -460,13 +469,13 @@ async function sync(db: Db, tenant: string, intent: Intent, first: boolean) {
     // 两个并发采购可能收到同一个供应商流水。先串行核实归属，避免重复入库或触发唯一键异常。
     const receiptId = parsed.data.order.id;
     await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${`receipt:${tenant}:${source.id}:${receiptId}`},0))`
+      sql`select pg_advisory_xact_lock(hashtextextended(${`receipt:${tenant}:${source.origin}:${receiptId}`},0))`
     );
     const [used] = await tx.execute(sql`select 1 from upstream_orders where tenant=${tenant}
-      and source=${source.id} and remote_id=${receiptId} and request_id<>${requestId}`);
+      and (source=${source.id} or origin=${source.origin}) and remote_id=${receiptId} and request_id<>${requestId}`);
     if (used) return update('review');
     const item = await tx.execute(
-      sql`SELECT 1 FROM offers WHERE tenant=${tenant} AND sku=${sku} AND kind='card' AND cost=${cents} FOR UPDATE`
+      sql`SELECT 1 FROM offers o WHERE tenant=${tenant} AND sku=${sku} AND kind='card' AND cost=${cents} AND archived_at IS NULL AND ${fulfillment}=(SELECT fulfillment FROM upstream_orders WHERE tenant=${tenant} AND request_id=${requestId}) FOR UPDATE OF o`
     );
     if (
       !item.length ||
