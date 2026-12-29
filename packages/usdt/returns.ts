@@ -26,7 +26,6 @@ type Route = Payment & {
   cents: string;
   payer: string;
   origin: string;
-  created: string;
 };
 function details(row: Route) {
   return {
@@ -124,11 +123,12 @@ async function resolve(db: Db, row: Route, chain: Chain, token: string) {
   const status = parsed.data.state;
   const txid = parsed.data.state === 'paid' ? parsed.data.txid : null;
   const event = txid ? await verify(chain, { ...row, hash: txid }, row.payer) : null;
-  if (txid && (!event || Date.parse(event.at) < Math.floor(Date.parse(row.created) / 1000) * 1000)) return;
+  if (txid && !event) return;
   await db.transaction(async (tx) => {
     const changed =
       await tx.execute(sql`UPDATE usdt_returns SET state=${status},hash=${txid},event_index=${event?.index ?? null},resolved_at=clock_timestamp()
- WHERE tenant=${row.tenant} AND topup=${row.topup} AND state='unknown' RETURNING topup`);
+ WHERE tenant=${row.tenant} AND topup=${row.topup} AND state='unknown'
+ AND (${status}='failed' OR ${event?.at ?? null}::timestamptz BETWEEN date_trunc('second',created_at) AND clock_timestamp()) RETURNING topup`);
     if (!changed.length) return;
     const ok = status === 'paid';
     await post(
@@ -149,7 +149,7 @@ export async function pollReturns(db: Db, chains: Chain[]) {
  ORDER BY next_check,topup LIMIT 4 FOR UPDATE SKIP LOCKED), batch AS (
  UPDATE usdt_returns r SET checks=checks+1,next_check=clock_timestamp()+interval '1 minute'*least(30,checks+1)
  FROM due d WHERE r.topup=d.topup RETURNING r.*)
- SELECT b.tenant,b.topup,b.buyer,b.cents::text,b.network,b.origin,b.created_at AS created,
+ SELECT b.tenant,b.topup,b.buyer,b.cents::text,b.network,b.origin,
  t.hash,t.contract,t.address,t.payer,t.units::text,t.required FROM batch b JOIN usdt_topups t ON t.id=b.topup`);
   const attempts = await Promise.allSettled(
     rows.map(async (row) => {

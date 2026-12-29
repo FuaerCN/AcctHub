@@ -115,7 +115,13 @@ export async function verify(chain: Chain, p: Payment, destination?: string) {
   )
     return null;
   const info = await receipt(chain.rpc, p.network, p.hash);
-  if (!info || info.confirmations < Math.max(p.required, chain.confirmations) || info.at > Date.now())
+  if (
+    !info ||
+    info.confirmations < Math.max(p.required, chain.confirmations) ||
+    !Number.isSafeInteger(info.at) ||
+    info.at < 0 ||
+    info.at > 8640000000000000
+  )
     return null;
   const tron = p.network === 'TRC20';
   const address = (value: string) => (tron ? tronAddress(value) : `0x${value}`);

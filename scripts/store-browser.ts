@@ -61,13 +61,19 @@ async function checkLayout(page: Page, label: string) {
   expect(overflow, label).toEqual([]);
 }
 async function languagesAt(page: Page, stage: 'login' | 'buy') {
+  const closeAccess = async () => {
+    const dialog = page.locator('#access:modal');
+    await expect(dialog).toHaveCSS('opacity', '1');
+    await expect
+      .poll(() => dialog.evaluate((el) => el.getAnimations().filter((a) => a.playState === 'running').length))
+      .toBe(0);
+    await dialog.locator('button[aria-label]').first().click();
+    await expect(page.locator('#access')).toBeHidden();
+  };
+  if (stage === 'login') await closeAccess();
   for (const size of [desktop, mobile]) {
     await page.setViewportSize(size);
     for (const [lang, title, login, buy, cancel] of languages) {
-      if (stage === 'login') {
-        await page.locator('#access button[aria-label]').first().click();
-        await expect(page.locator('#access')).toBeHidden();
-      }
       await page.locator('header select').selectOption(lang);
       if (stage === 'login') await page.click('.sign');
       await expect(page.locator('html')).toHaveAttribute('lang', lang);
@@ -86,6 +92,7 @@ async function languagesAt(page: Page, stage: 'login' | 'buy') {
         await expect(modal).toHaveCount(0);
       }
       await checkLayout(page, `${stage} ${lang} ${size.width}`);
+      if (stage === 'login') await closeAccess();
     }
   }
 }
@@ -156,6 +163,7 @@ try {
       await page.click('.sign');
       await page.fill('[name=slug]', slug);
       await languagesAt(page, 'login');
+      await page.click('.sign');
       await page.fill('[name=email]', email);
       await page.fill('[name=password]', password);
       await page.click('#auth-submit');

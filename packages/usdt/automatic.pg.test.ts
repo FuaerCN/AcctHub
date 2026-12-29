@@ -20,6 +20,7 @@ const client = postgres(url),
   db = drizzle(client);
 afterAll(() => client.end());
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -96,9 +97,10 @@ it.each(['TRC20', 'ERC20', 'BEP20'] as const)(
           mode === 'wrong-chain' ? '0x5' : { TRC20: '0x2b6653dc', ERC20: '0x1', BEP20: '0x38' }[network]
         );
       // 模拟区块与报价、退款共用实验库时钟，避免宿主机跨秒偏差。
-      const [{ seconds: current }] = await db.execute<{ seconds: number }>(
+      const [{ seconds }] = await db.execute<{ seconds: number }>(
         sql`SELECT floor(extract(epoch FROM clock_timestamp()))::int seconds`
       );
+      const current = Number(seconds) + (mode === 'future' ? 3600 : mode === 'stale' ? -3600 : 0);
       const head = mode === 'early' ? 11 : 12;
       const blockHash = `0x${'a'.repeat(64)}`;
       if (method === 'eth_blockNumber') return result(`0x${head.toString(16)}`);
@@ -148,10 +150,19 @@ it.each(['TRC20', 'ERC20', 'BEP20'] as const)(
     await recheck(db, admin, row.id);
     await pollUsdt(db, config);
     expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(0n);
+    for (const invalid of ['future', 'stale']) {
+      mode = invalid;
+      await recheck(db, admin, row.id);
+      await pollUsdt(db, config);
+      expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(0n);
+    }
+    // 应用时钟落后数据库一分钟，不得误拒数据库有效期内的区块。
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 60000);
     mode = 'valid';
     await recheck(db, admin, row.id);
     await Promise.all([pollUsdt(db, config), pollUsdt(db, config)]);
     expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(7250n);
+    clock.mockRestore();
     const start = () => refund(db, admin, row.id, config);
     await Promise.all([start(), start()]);
     expect(postCount).toBe(1);
@@ -167,6 +178,11 @@ it.each(['TRC20', 'ERC20', 'BEP20'] as const)(
     };
     mode = 'mismatch';
     await poll();
+    for (const invalid of ['future', 'stale']) {
+      mode = invalid;
+      await poll();
+      expect(await balance(db, tenant, 'usdt_refund_pending')).toBe(7250n);
+    }
     mode = 'bad-target';
     await poll();
     expect(await balance(db, tenant, 'usdt_refund_pending')).toBe(7250n);
