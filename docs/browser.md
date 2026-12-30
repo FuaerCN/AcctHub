@@ -73,4 +73,4 @@ Windows、Node 24.24.0、Playwright 1.65.1 下分批执行 `node node_modules/vi
 
 ## WebKit 渲染负载回归
 
-在 PowerShell 7 中设置 `$env:PLAYWRIGHT_PROJECTS="webkit"` 后执行 `node scripts/test-pg.mjs --browser-only --frame-load`。仅在本地测试页给每帧增加约 28 毫秒的主线程工作，导航或一分钟后停止。五语购买流程输出帧数与最大帧间隔。购买和订单详情分别检查字体就绪、页面可见及连续绘制，再执行真实点击，渲染与点击各限 6 秒。该测试不能模拟整机内存耗尽。
+在 PowerShell 7 中设置 `$env:PLAYWRIGHT_PROJECTS="webkit"` 后执行 `node scripts/test-pg.mjs --browser-only --frame-load`。仅在本地测试页给每帧增加约 28 毫秒的主线程工作，导航或一分钟后停止。五语购买和领取后的订单详情分别注入负载并输出帧数与最大帧间隔。无头 WebKit 在这两个操作上按独立时钟检查字体、可见性、启用状态与中心命中，6 秒内连续三次测得同一位置和尺寸后发送鼠标点击，随后核对弹窗内容。其余引擎使用标准定位器点击。该测试不能模拟整机内存耗尽。

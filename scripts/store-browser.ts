@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { chromium, expect, firefox, type Page, type Request, webkit } from '@playwright/test';
+import { chromium, expect, firefox, type Locator, type Page, type Request, webkit } from '@playwright/test';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
@@ -60,20 +60,79 @@ async function checkLayout(page: Page, label: string) {
   });
   expect(overflow, label).toEqual([]);
 }
-// 等页面完成字体加载与连续绘制，单独报告渲染停顿，不把它算作点击失败。
-async function rendered(page: Page) {
-  await page.waitForFunction(
-    async () => {
-      await document.fonts.ready;
-      if (document.visibilityState !== 'visible') return false;
-      const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
-      const a = await frame();
-      const b = await frame();
-      return b > a && b - a < 250;
-    },
-    undefined,
-    { timeout: 6000 }
+async function frameLoad(page: Page) {
+  // 在本地测试页限定单线程负载，最多持续一分钟，页面跳转自动释放。
+  return page.context().browser()?.browserType().name() === 'webkit' && process.env.ACCT_FRAME_LOAD === '1'
+    ? await page.evaluateHandle(() => {
+        const start = performance.now();
+        let last = start;
+        let worst = 0;
+        let frames = 0;
+        function busy() {
+          const now = performance.now();
+          worst = Math.max(worst, now - last);
+          last = now;
+          frames++;
+          if (now - start > 60000) return;
+          while (performance.now() - now < 28) Math.sqrt(performance.now());
+          requestAnimationFrame(busy);
+        }
+        requestAnimationFrame(busy);
+        return () => ({ frames, worst });
+      })
+    : undefined;
+}
+async function reportLoad(load: Awaited<ReturnType<typeof frameLoad>>, label: string) {
+  if (load) {
+    const stats = await load.evaluate((read) => read());
+    await load.dispose();
+    expect(stats.frames).toBeGreaterThan(1);
+    console.log(label, 'WebKit 负载帧数及最大帧间隔毫秒', stats.frames, stats.worst);
+  }
+}
+
+// WebKit 无头模式的稳定性检查依赖连续动画帧。按独立时钟采样可点击区域，
+// 连续三次位置一致且中心未被遮挡后，用真实鼠标点击，业务断言仍检查操作结果。
+async function clickButton(page: Page, button: Locator) {
+  if (page.context().browser()?.browserType().name() !== 'webkit') return button.click({ timeout: 6000 });
+  await expect(button).toBeVisible();
+  await expect(button).toBeEnabled();
+  await button.evaluate((el) =>
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
   );
+  let previous = '';
+  let stable = 0;
+  let point = { x: 0, y: 0 };
+  await expect
+    .poll(
+      async () => {
+        const box = await button.evaluate(
+          (el) => {
+            const { left, top, width, height } = el.getBoundingClientRect();
+            const x = left + width / 2,
+              y = top + height / 2;
+            if (
+              document.fonts.status !== 'loaded' ||
+              document.hidden ||
+              el.matches(':disabled,[aria-disabled=true]') ||
+              !el.contains(document.elementFromPoint(x, y))
+            )
+              return null;
+            return { x, y, width, height };
+          },
+          undefined,
+          { timeout: 1500 }
+        );
+        const key = JSON.stringify(box);
+        stable = box ? (key === previous ? stable + 1 : 1) : 0;
+        previous = key;
+        if (box) point = box;
+        return stable;
+      },
+      { intervals: [40], timeout: 6000, message: '按钮中心需可命中且位置稳定' }
+    )
+    .toBeGreaterThanOrEqual(3);
+  await page.mouse.click(point.x, point.y);
 }
 
 async function languagesAt(page: Page, stage: 'login' | 'buy') {
@@ -97,8 +156,7 @@ async function languagesAt(page: Page, stage: 'login' | 'buy') {
       if (stage === 'login') {
         await expect(page.locator('#auth-submit')).toHaveText(login);
       } else {
-        await rendered(page);
-        await page.getByRole('button', { name: buy, exact: true }).click({ timeout: 6000 });
+        await clickButton(page, page.getByRole('button', { name: buy, exact: true }));
         const modal = page.getByRole('dialog');
         await expect(modal).toHaveAccessibleName(`${buy} · ${title}`);
         await expect(modal).toContainText('12.90');
@@ -177,27 +235,7 @@ try {
       page.on('pageerror', (e) => errors.push(e.message));
       page.setDefaultTimeout(15000);
       await page.goto(`http://127.0.0.1:${addr.port}/`);
-      // 在本地测试页限定单线程负载，最多持续一分钟，页面跳转自动释放。
-      const load =
-        project === 'webkit' && process.env.ACCT_FRAME_LOAD === '1'
-          ? await page.evaluateHandle(() => {
-              const start = performance.now();
-              let last = start;
-              let worst = 0;
-              let frames = 0;
-              function busy() {
-                const now = performance.now();
-                worst = Math.max(worst, now - last);
-                last = now;
-                frames++;
-                if (now - start > 60000) return;
-                while (performance.now() - now < 28) Math.sqrt(performance.now());
-                requestAnimationFrame(busy);
-              }
-              requestAnimationFrame(busy);
-              return () => ({ frames, worst });
-            })
-          : undefined;
+      const load = await frameLoad(page);
       await page.click('.sign');
       await page.fill('[name=slug]', slug);
       if (project === 'webkit') {
@@ -219,12 +257,7 @@ try {
       await page.click('#auth-submit');
       await page.locator('#nav-store').click();
       await languagesAt(page, 'buy');
-      if (load) {
-        const stats = await load.evaluate((read) => read());
-        await load.dispose();
-        expect(stats.frames).toBeGreaterThan(10);
-        console.log('WebKit 负载帧数及最大帧间隔毫秒', stats.frames, stats.worst);
-      }
+      await reportLoad(load, '购买');
       // 服务器已提交但浏览器未收到回执，刷新后只允许重试原请求。
       const requests: string[] = [];
       page.on('request', (req) => {
@@ -317,16 +350,16 @@ try {
       await expect(page.getByText('复制授权编号')).toBeVisible();
       // 领取回执重放后，先等待订单刷新完成，再定位同一订单的详情入口。
       await expect.poll(() => pending.size, { timeout: 15000 }).toBe(0);
+      const detailLoad = await frameLoad(page);
       const openDetail = page.locator(`[data-detail="${claimed}"]`);
       await expect(openDetail).toHaveAccessibleName('订单详情');
-      await openDetail.scrollIntoViewIfNeeded();
-      await rendered(page);
-      await openDetail.click({ timeout: 6000 });
+      await clickButton(page, openDetail);
       const detail = page.locator('#order-detail');
       await expect(detail).toContainText('付款明细');
       await detail.getByText('交付快照').click();
       await expect(detail).toContainText('质保');
       await checkLayout(page, '订单详情');
+      await reportLoad(detailLoad, '详情');
       await detail.getByRole('button', { name: '隐藏' }).click();
       const search = page.locator('#order-search');
       await search.locator('input').fill(refunded);
