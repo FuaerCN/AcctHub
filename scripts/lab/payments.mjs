@@ -424,7 +424,10 @@ export async function exercise({ tenant, db, sql, config, call, origin }) {
     const bad = await notify(provider, receipt, config, true);
     assert.equal(bad.status, 400);
     await bad.text();
-    assert.equal(await wallet(), before);
+    const pendingStore = await member('/api/store');
+    assert.equal(pendingStore.checkout.requestId, checkout.requestId);
+    assert.equal(pendingStore.checkout.walletHeld, before.toString());
+    assert.equal(await wallet(), 0n);
     // 通知重投与用户查单相撞只能入账一次。
     const send = async () => {
       const response = await notify(provider, receipt, config);
