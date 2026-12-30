@@ -4,7 +4,7 @@
 
 import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import type React from 'react';
-import { memo, useEffect } from 'react';
+import { memo } from 'react';
 import { MobileDrawer } from '../../components/MobileDrawer';
 import { useAdminCoreI18n } from '../../i18n/namespaces/admin-core';
 import type { AdminTab } from './admin.types';
@@ -51,17 +51,6 @@ function AdminSidebarInner<TTab extends string = AdminTab>({
   onSelectTab,
 }: AdminSidebarProps<TTab>) {
   const ac = useAdminCoreI18n();
-  useEffect(() => {
-    if (!mobileOpen) return;
-    const desktop = window.matchMedia('(min-width: 1024px)');
-    const close = () => {
-      if (desktop.matches) onCloseMobile();
-    };
-    close();
-    desktop.addEventListener('change', close);
-    return () => desktop.removeEventListener('change', close);
-  }, [mobileOpen, onCloseMobile]);
-
   const renderNav = (isMobile = false) => {
     const isCollapsed = collapsed && !isMobile;
     return (

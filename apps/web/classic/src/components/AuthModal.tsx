@@ -251,6 +251,7 @@ export function AuthModal({ open, bootstrap, onClose, onSuccess }: AuthModalProp
       ref={dialogRef}
       {...({ closedby: loading ? 'none' : 'any' } as Record<string, string>)}
       aria-labelledby="auth-dialog-title"
+      aria-describedby="auth-dialog-description"
       className="acct-dialog"
     >
       <div className="p-6">
@@ -263,7 +264,11 @@ export function AuthModal({ open, bootstrap, onClose, onSuccess }: AuthModalProp
                   ? fmt(m.authLoginTitle, { brand: brandName })
                   : fmt(m.authRegisterTitle, { brand: brandName })}
             </h2>
-            <p className="text-xs mt-1" style={{ color: 'var(--ink-secondary)' }}>
+            <p
+              id="auth-dialog-description"
+              className="text-xs mt-1"
+              style={{ color: 'var(--ink-secondary)' }}
+            >
               {mode === 'forgot' ? rf.authForgotSub : mode === 'login' ? m.authLoginSub : m.authRegisterSub}
             </p>
           </div>
@@ -271,7 +276,7 @@ export function AuthModal({ open, bootstrap, onClose, onSuccess }: AuthModalProp
             type="button"
             onClick={handleClose}
             disabled={loading}
-            className="w-8 h-8 rounded-full inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
+            className="w-8 h-8 shrink-0 rounded-full inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
             style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--ink-secondary)' }}
             aria-label={m.authCloseAria}
           >

@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
 
 export function MobileDrawer({
   open,
@@ -22,6 +22,16 @@ export function MobileDrawer({
     drawer.querySelector('button')?.focus({ preventScroll: true });
     return () => drawer.close();
   }, [open]);
+  // WebKit 锁定背景滚动时可能收回滚动条，不能据此关闭刚打开的抽屉。
+  useEffect(() => {
+    if (!open) return;
+    const width = window.innerWidth;
+    const resize = () => {
+      if (window.innerWidth !== width && window.matchMedia('(min-width: 64rem)').matches) onDismiss();
+    };
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, [open, onDismiss]);
   return (
     <dialog
       ref={ref}

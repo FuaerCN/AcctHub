@@ -36,7 +36,7 @@ const LazyAsyncCashierModal = lazy(() =>
 
 function detectDesktopViewport(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
-  return window.matchMedia('(min-width: 1024px)').matches;
+  return window.matchMedia('(min-width: 64rem)').matches;
 }
 
 function ProductCheckoutSkeleton() {
@@ -105,7 +105,7 @@ export function ProductDetailPage({
   const [attemptedUnlock, setAttemptedUnlock] = useState(false);
   const [isDesktop, setIsDesktop] = useState<boolean>(detectDesktopViewport);
   const [mobileDrawerMounted, setMobileDrawerMounted] = useState<boolean>(hasDirectCheckoutIntent);
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(hasDirectCheckoutIntent);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(hasDirectCheckoutIntent && !isDesktop);
   const [mobileSummary, setMobileSummary] = useState<MobileCheckoutSummary | null>(null);
 
   const queryClient = useQueryClient();
@@ -125,15 +125,15 @@ export function ProductDetailPage({
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mql = window.matchMedia('(min-width: 1024px)');
+    if (mobileDrawerOpen) return;
+    const mql = window.matchMedia('(min-width: 64rem)');
     const sync = () => {
       setIsDesktop(mql.matches);
-      if (mql.matches) setMobileDrawerOpen(false);
     };
     sync();
     mql.addEventListener('change', sync);
     return () => mql.removeEventListener('change', sync);
-  }, []);
+  }, [mobileDrawerOpen]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: 切换商品路由时重置已同步的规格摘要
   useEffect(() => {

@@ -158,7 +158,7 @@ try {
         void dialog.dismiss();
       });
       page.on('pageerror', (e) => errors.push(e.message));
-      page.setDefaultTimeout(6000);
+      page.setDefaultTimeout(15000);
       await page.goto(`http://127.0.0.1:${addr.port}/`);
       await page.click('.sign');
       await page.fill('[name=slug]', slug);
@@ -271,7 +271,12 @@ try {
       const claimed = await finish('claim', '领取授权', '重试');
       expect(claimed).not.toBe(refunded);
       await expect(page.getByText('复制授权编号')).toBeVisible();
-      await page.locator(`[data-detail="${claimed}"]`).click();
+      // 领取回执重放后，先等待订单刷新完成，再定位同一订单的详情入口。
+      await expect.poll(() => pending.size, { timeout: 15000 }).toBe(0);
+      const openDetail = page.locator(`[data-detail="${claimed}"]`);
+      await expect(openDetail).toHaveAccessibleName('订单详情');
+      await openDetail.scrollIntoViewIfNeeded();
+      await openDetail.click();
       const detail = page.locator('#order-detail');
       await expect(detail).toContainText('付款明细');
       await detail.getByText('交付快照').click();

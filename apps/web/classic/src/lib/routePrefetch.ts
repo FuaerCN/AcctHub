@@ -55,7 +55,7 @@ export function prefetchProductCheckoutChunk(): void {
 export function prefetchProductDetailRoute(): void {
   prefetchOnce('route:product-detail', () => import('../features/storefront/ProductDetailPage'));
   warmupCheckoutLocaleShard();
-  if (typeof window !== 'undefined' && window.matchMedia?.('(min-width: 1024px)').matches) {
+  if (typeof window !== 'undefined' && window.matchMedia?.('(min-width: 64rem)').matches) {
     prefetchProductCheckoutChunk();
   }
 }
