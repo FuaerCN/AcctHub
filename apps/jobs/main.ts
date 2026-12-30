@@ -28,6 +28,7 @@ import { runListings } from '../../packages/sites/batch.ts';
 import { expireCheckouts } from '../../packages/store/checkout.ts';
 import { purgeForms } from '../../packages/store/forms.ts';
 import { expireBatches } from '../../packages/store/supply.ts';
+import { applyDuePrices } from '../../packages/store/supply-price.ts';
 import { recoverDue } from '../../packages/upstream/index.ts';
 import { networks } from '../../packages/usdt/index.ts';
 import { pollUsdt } from '../../packages/usdt/poll.ts';
@@ -88,6 +89,7 @@ const loops = [
   schedule('prices', 30000, controller.signal, () => dispatchPrices(db)),
   schedule('forms', 600000, controller.signal, () => purgeForms(db)),
   schedule('batch-expiry', 60000, controller.signal, () => expireBatches(db)),
+  schedule('supply-prices', 15000, controller.signal, () => applyDuePrices(db)),
   schedule('checkouts', 10000, controller.signal, () => expireCheckouts(db)),
   schedule('payouts', 60000, controller.signal, () => reconcilePayouts(db)),
   schedule('statements', 3600000, controller.signal, () => pullStatements(db)),

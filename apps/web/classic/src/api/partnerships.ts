@@ -4,6 +4,33 @@ import { branchSession, ok, post } from './branch';
 import { session } from './orders.api';
 
 const path = '/partnerships';
+const signed = z.string().regex(/^-?\d+$/);
+const economy = z.object({
+  from: z.iso.date(),
+  to: z.iso.date(),
+  sales: signed,
+  reversed: signed,
+  feeIncome: signed,
+  tierIncome: signed,
+  merchandise: signed,
+  processing: signed,
+  fees: signed,
+  commission: signed,
+  marketing: signed,
+  support: signed,
+  profit: signed,
+  topups: signed,
+  returns: signed,
+  payouts: signed,
+  procurement: signed,
+  available: signed,
+  frozen: signed,
+  feeHold: signed,
+  receivable: signed,
+  payable: signed,
+  gap: signed,
+  affected: z.int(),
+});
 const amount = z.string().regex(/^\d+$/);
 const product = {
   title: z.string(),
@@ -81,6 +108,15 @@ const view = z.object({
       units: z.int(),
       used: z.int(),
       stock: z.int(),
+      adjustment: z
+        .object({
+          id: z.uuid(),
+          cents: amount,
+          starts: z.string().nullable(),
+          spread: z.string().nullable(),
+          state: z.enum(['pending', 'scheduled']),
+        })
+        .nullable(),
       depth: z.int(),
       expires: z.string(),
       responseHours: z.int(),
@@ -97,6 +133,9 @@ const view = z.object({
 });
 export type Market = z.infer<typeof view>;
 export type Contract = Market['contracts'][number];
+export type PriceDecision =
+  | { action: 'quote'; starts: string | null; prior: string; cents: string }
+  | { action: 'approve' | 'cancel'; id: string };
 export type Invitation = {
   retailer: string;
   source: string;
@@ -127,9 +166,12 @@ export function partnerships(branch: boolean) {
       ),
     settle: (cmd: TransferCommand) => api(ok, token(), `${path}/settle`, post(cmd)),
     read: (signal: AbortSignal) => api(view, token(), path, { signal }),
+    economy: (days: number, signal: AbortSignal) =>
+      api(economy, token(), `${path}/economy?days=${days}`, { signal }),
     refund: (id: string, action: 'request' | 'approve' | 'reject', revision: number, cents: string) =>
       api(ok, token(), `${path}/${id}/return`, post({ action, revision, cents })),
     invite: (input: Invitation) => api(ok, token(), path, post(input)),
+    price: (row: Contract, input: PriceDecision) => api(ok, token(), `${path}/${row.id}/price`, post(input)),
     accept: (r: Contract, title: string, price: string, extraDays: number) =>
       api(ok, token(), `${path}/${r.id}/accept`, post({ version: r.version, title, price, extraDays })),
     end: (r: Contract) => api(ok, token(), `${path}/${r.id}/end`, post({ version: r.version })),

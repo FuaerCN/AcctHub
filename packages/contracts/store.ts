@@ -67,6 +67,7 @@ export const order = product.extend({
 });
 export const checkout = product.omit({ price: true }).extend({
   collector: z.uuid().nullish(),
+  walletHeld: cents.optional(),
   requestId: z.uuid(),
   expectedCents: cents,
   promoCents: cents.nullable(),
@@ -83,6 +84,7 @@ export const catalog = z.object({
   checkout: checkout.nullable(),
   due: z.number().int().nonnegative(),
   balance: cents,
+  promoBalance: cents,
   offers: z.array(offer),
   orders: z.array(order),
 });

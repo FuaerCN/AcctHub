@@ -34,6 +34,7 @@ const text = {
     restock: '您订阅的商品已补货，库存以店铺当前显示为准。',
     price: '商品已降至目标价格，实际价格以结账时为准。',
     guest: '游客登录码，15 分钟内有效，请勿转发。',
+    mailbox: '游客订单一次性查单码，发码后 15 分钟内可查看本店未关联订单。请勿转发。',
     registered: '账号已注册',
     changed: '账号密码已修改，所有会话已退出。',
     reset: '请在15分钟内输入以下一次性找回码。如非本人操作，请忽略。',
@@ -44,6 +45,7 @@ const text = {
     restock: '您訂閱的商品已補貨，庫存以商店目前顯示為準。',
     price: '商品已降至目標價格，實際價格以結帳時為準。',
     guest: '訪客登入碼，15 分鐘內有效，請勿轉發。',
+    mailbox: '訪客訂單一次性查單碼，發碼後 15 分鐘內可查看本店未關聯訂單。請勿轉發。',
     registered: '帳號已註冊',
     changed: '密碼已修改，所有裝置已登出。',
     reset: '請在15分鐘內輸入以下一次性重設碼。如非本人操作，請忽略。',
@@ -54,6 +56,8 @@ const text = {
     restock: 'Your item is back in stock. Check the store for current availability.',
     price: 'Your item reached its target price. Confirm the current price at checkout.',
     guest: 'Guest sign-in code. Expires in 15 minutes. Do not share it.',
+    mailbox:
+      'One-time guest order code. Access unlinked orders at this store for 15 minutes from issue. Do not share.',
     registered: 'Account registered',
     changed: 'Password changed. All sessions signed out.',
     reset: 'Enter this one-time reset code within 15 minutes. Ignore if not requested.',
@@ -65,6 +69,8 @@ const text = {
     restock: 'ご希望の商品が再入荷しました。最新の在庫は店舗でご確認ください。',
     price: '商品が希望価格まで下がりました。購入時に最新の価格をご確認ください。',
     guest: 'ゲストログインコード。有効期限は15分です。共有しないでください。',
+    mailbox:
+      'ゲスト注文の確認コードです。発行から15分間、この店舗で未連携の注文を確認できます。転送しないでください。',
     registered: 'アカウント登録完了',
     changed: 'パスワード変更済み。全端末からログアウトしました。',
     reset: '15分以内に再設定コードを入力してください。心当たりがない場合は無視してください。',
@@ -75,6 +81,8 @@ const text = {
     restock: '신청하신 상품이 재입고되었습니다. 현재 재고는 매장에서 확인하세요.',
     price: '상품이 목표 가격에 도달했습니다. 결제 시 최신 가격을 확인하세요.',
     guest: '게스트 로그인 코드입니다. 15분간 유효하며 공유하지 마세요.',
+    mailbox:
+      '비회원 주문 일회용 조회 코드입니다. 발급 후 15분 동안 이 상점에 연결되지 않은 주문을 조회할 수 있습니다. 공유하지 마세요.',
     registered: '계정 등록 완료',
     changed: '비밀번호가 변경되고 모든 세션이 종료되었습니다.',
     reset: '15분 안에 일회용 재설정 코드를 입력하세요. 요청하지 않았다면 무시하세요.',
@@ -101,11 +109,12 @@ export async function sendGuestCode(
   tenant: string,
   account: { email: string; slug: string },
   code: string,
-  lang: string
+  lang: string,
+  mailbox = false
 ) {
   const cfg = config();
   if (!cfg) throw new Error('未配置邮件');
-  await enqueue(db, tenant, null, account, 'guest', code, lang, cfg);
+  await enqueue(db, tenant, null, account, 'guest', code, lang, cfg, undefined, mailbox);
 }
 async function enqueue(
   db: Db,
@@ -116,7 +125,8 @@ async function enqueue(
   code: string,
   lang: string,
   cfg: NonNullable<ReturnType<typeof config>>,
-  notAfter?: string
+  notAfter?: string,
+  mailbox = false
 ) {
   const message = Object.hasOwn(text, lang) ? text[lang as keyof typeof text] : text['zh-CN'];
   const id = randomUUID();
@@ -140,7 +150,9 @@ async function enqueue(
     from: branding?.sender ?? cfg.from,
     to: [account.email],
     subject: branding?.subject ?? `AcctHub · ${account.slug}`,
-    text: [message[kind], code, branding?.footer].filter((v) => v !== undefined).join('\n'),
+    text: [mailbox ? message.mailbox : message[kind], code, branding?.footer]
+      .filter((v) => v !== undefined)
+      .join('\n'),
   });
   await db.transaction(async (tx) => {
     using keys = keysFor('mail');

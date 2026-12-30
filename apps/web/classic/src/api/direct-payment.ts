@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { collectorProviders, paymentRestriction } from '../../../../../packages/contracts/payment-policy';
 import { type BuyCommand, checkout } from '../../../../../packages/contracts/store';
 import { api } from '../../../shop';
 import { paymentRequest } from '../../../tender';
@@ -36,40 +37,51 @@ function method(name: string): Method {
   if (name.startsWith('epay_')) return 'Epay';
   return z.enum(['TRC20', 'ERC20', 'BEP20']).parse(name.slice(5).toUpperCase());
 }
-export async function startCheckout(token: string, command: BuyCommand, name: string) {
+export async function startCheckout(token: string, command: BuyCommand, name: string, wallet = '0') {
   const selected = channel.parse(host.checkout?.channel(name) ?? name);
-  if (command.collector && !['alipay', 'epay_alipay', 'epay_wxpay'].includes(selected))
-    throw new Error('FORBIDDEN');
-  if (selected === 'stripe' && BigInt(command.expectedCents) < 500n) throw new Error('INVALID');
+  const external = String(BigInt(command.expectedCents) - BigInt(command.promoCents ?? 0) - BigInt(wallet));
+  if (command.collector && wallet !== '0') throw new Error('FORBIDDEN');
+  const reason = paymentRestriction(
+    host.checkout?.protocol?.(name) ?? selected.split('_')[0],
+    BigInt(external),
+    { collector: command.collector ? collectorProviders : undefined }
+  );
+  if (reason) throw new Error(reason === 'merchant' ? 'FORBIDDEN' : 'INVALID');
   const held = await api(checkout, token, '/checkout', post(command));
   if (
     held.requestId !== command.requestId ||
     held.expectedCents !== command.expectedCents ||
+    (held.promoCents ?? '0') !== (command.promoCents ?? '0') ||
     (held.collector ?? undefined) !== command.collector ||
     held.sku !== command.sku
   )
     throw new Error('CONFLICT');
-  return payHeld(token, held, selected, name);
+  return payHeld(token, held, selected, name, external);
 }
 
 async function payHeld(
   token: string,
   held: z.infer<typeof checkout>,
   selected: z.infer<typeof channel>,
-  methodName?: string
+  methodName?: string,
+  external = held.expectedCents
 ) {
-  if (held.collector && !['alipay', 'epay_alipay', 'epay_wxpay'].includes(selected))
+  if (
+    paymentRestriction(selected.split('_')[0], BigInt(external), {
+      collector: held.collector ? collectorProviders : undefined,
+    })
+  )
     throw new Error('CONFLICT');
   const [type, variant] = selected.split('_');
   const provider = source.parse(type);
   const network = method(selected);
   const request = await paymentRequest(
     token,
-    { id: held.requestId, cents: held.expectedCents },
+    { id: held.requestId, cents: external },
     provider,
     provider === 'usdt' ? network : variant
   );
-  if (request.cents !== held.expectedCents) throw new Error('CONFLICT');
+  if (request.cents !== external) throw new Error('CONFLICT');
   const receipt: import('./recharge.api').Receipt = host.checkout
     ? { id: request.requestId, method: network, cents: request.cents, state: 'pending' }
     : await recharge(
@@ -105,8 +117,8 @@ async function payHeld(
     product_title: held.title,
     spec_name: '',
     quantity: 1,
-    unit_price: amount,
-    total_amount: amount,
+    unit_price: Number(held.expectedCents) / 100,
+    total_amount: Number(held.expectedCents) / 100,
     payment_method: selected,
     status: 'pending',
     contact_email: '',
@@ -177,7 +189,9 @@ export async function resumeCheckout(token: string, id: string) {
   const results = await api(
     z.object({
       items: z.array(
-        z.object({ payments: z.array(payment.pick({ provider: true, method: true, state: true })) })
+        z.object({
+          payments: z.array(payment.pick({ provider: true, method: true, state: true, cents: true })),
+        })
       ),
     }),
     token,
@@ -189,7 +203,7 @@ export async function resumeCheckout(token: string, id: string) {
     ? `${candidate.provider}_${candidate.method.toLowerCase()}`
     : candidate.provider;
   // 恢复只复用已锁定的结算和渠道单，不能用缺少购买表单的指令重建结算。
-  return payHeld(token, held, channel.parse(selected));
+  return payHeld(token, held, channel.parse(selected), undefined, candidate.cents);
 }
 
 export async function startCart(

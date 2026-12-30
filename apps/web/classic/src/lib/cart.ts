@@ -56,6 +56,21 @@ export function updateCart(
       else rows.splice(index, 1);
     }
   }
+  return saveCart(key, rows);
+}
+
+// 整组请求号必须一起写入，否则存储空间不足会留下没有实际订单的部分预留。
+export function markCartPending(key: string, items: Required<CartItem>[]) {
+  if (!key || !items.length) return false;
+  const rows = cartItems(readCart(key));
+  for (const item of items) {
+    const row = rows.find((r) => r.sku === item.sku);
+    if (!row || row.requestId || !item.requestId) return false;
+    row.requestId = item.requestId;
+  }
+  return saveCart(key, rows);
+}
+function saveCart(key: string, rows: CartItem[]) {
   try {
     const saved = JSON.stringify(schema.parse(rows));
     if (rows.length) sessionStorage.setItem(key, saved);

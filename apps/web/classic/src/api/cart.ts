@@ -1,9 +1,14 @@
 import { z } from 'zod';
+import { cartPlan } from '../../../../../packages/contracts/payment-policy';
 import { api } from '../../../shop';
 import type { CartItem } from '../lib/cart';
 import { cartPayment } from './direct-payment';
 import { guestReceipts } from './guest-checkout';
 import { session } from './orders.api';
+export function checkoutPlan(skus: string[], signal: AbortSignal) {
+  return api(cartPlan, session(), `/checkout/cart-plan?skus=${skus.join(',')}`, { signal });
+}
+
 export function cartToken(member: boolean, slug: string, row: CartItem) {
   if (member) return session();
   const token = guestReceipts().find(

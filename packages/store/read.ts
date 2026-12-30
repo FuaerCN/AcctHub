@@ -8,11 +8,13 @@ export async function snapshot(db: PostgresJsDatabase, { tenant, buyer }: Actor)
   return await db.transaction(
     async (tx) => {
       const [wallet] = await tx.execute<{
+        promo: string;
         amount: string;
         due: number;
         selections: { sku: string; kind: 'card'; title: string; price: string; available: number }[];
       }>(
         sql`select coalesce((select cents::text from ledger_balances where tenant=${tenant} and account=${`wallet:${buyer}`}), '0') as amount,
+          greatest(0,(select cents from ledger_balances where tenant=${tenant} and account=${`promo:${buyer}`}))::text as promo,
           coalesce((select jsonb_agg(jsonb_build_object('sku',o.sku,'kind','card','title',o.title,'price',o.price::text,
             'available',(select count(*) from (select 1 from sellable_cards c where c.tenant=o.tenant and c.sku=o.sku limit 100) stock))
             order by r.created_at desc,r.id)
@@ -32,6 +34,7 @@ export async function snapshot(db: PostgresJsDatabase, { tenant, buyer }: Actor)
       return {
         checkout: await currentCheckout(tx, { tenant, buyer }),
         balance: wallet.amount,
+        promoBalance: wallet.promo,
         selections: wallet.selections,
         due: wallet.due,
         offers,

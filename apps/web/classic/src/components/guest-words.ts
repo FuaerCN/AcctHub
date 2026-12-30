@@ -1,6 +1,16 @@
 export const words = {
   'zh-CN': {
     title: '游客订单',
+    mailbox: '邮箱验证码查单',
+    mailHint: '无需注册。发码后 15 分钟内可查看本店发码前尚未关联会员的游客订单，离开页面即隐藏。',
+    sendOrder: '发送查单码',
+    resend: '重新发送',
+    sent: '验证码已发送，请查收邮件。',
+    noGuest: '没有可找回的游客订单。已关联的订单请登录查看。',
+    endLookup: '结束临时查单',
+    lookupExpired: '查单已过期，请重新验证邮箱。',
+    issueHint: '退款异常，请提供结算号联系商家核对，请勿重复付款。',
+    contact: '联系商家',
     explain: '本机保存最近 30 笔查单凭证。换设备时可用订单号、邮箱和口令找回，或登录后验证邮箱关联历史订单。',
     id: '订单号或结算号',
     email: '下单邮箱',
@@ -41,6 +51,16 @@ export const words = {
   },
   'zh-TW': {
     title: '訪客訂單',
+    mailbox: '信箱驗證碼查單',
+    mailHint: '無需註冊。發碼後 15 分鐘內可查看本店發碼前尚未關聯會員的訪客訂單，離開頁面即隱藏。',
+    sendOrder: '傳送查單碼',
+    resend: '重新傳送',
+    sent: '驗證碼已傳送，請查收郵件。',
+    noGuest: '沒有可找回的訪客訂單。已關聯的訂單請登入查看。',
+    endLookup: '結束臨時查單',
+    lookupExpired: '查單已過期，請重新驗證信箱。',
+    issueHint: '退款異常，請提供結帳號聯絡商家確認，請勿重複付款。',
+    contact: '聯絡商家',
     explain: '本機儲存最近 30 筆查單憑證。換裝置時可用訂單號、信箱和口令找回，或登入後驗證信箱關聯歷史訂單。',
     id: '訂單號或結帳號',
     email: '下單信箱',
@@ -81,6 +101,17 @@ export const words = {
   },
   en: {
     title: 'Guest orders',
+    mailbox: 'Find orders by email',
+    mailHint:
+      'No account needed. For 15 minutes after the code is sent, you can view earlier guest orders at this store that are not linked to an account. Leaving this page hides the results.',
+    sendOrder: 'Send order code',
+    resend: 'Resend',
+    sent: 'Check your inbox for your code.',
+    noGuest: 'No eligible guest orders. Sign in to see linked orders.',
+    endLookup: 'End lookup',
+    lookupExpired: 'Access expired. Verify your email again.',
+    issueHint: 'Refund issue. Contact the shop with your checkout ID. Do not pay again.',
+    contact: 'Contact shop',
     explain:
       'This device keeps the last 30 receipts. Recover an order with your email and passphrase, or sign in and verify your email to link past orders.',
     id: 'Order or checkout ID',
@@ -122,6 +153,17 @@ export const words = {
   },
   ja: {
     title: 'ゲスト注文',
+    mailbox: 'メールで注文を確認',
+    mailHint:
+      '登録不要です。コードの送信から15分間、この店舗で送信前に作成された会員未連携のゲスト注文を確認できます。ページを移動すると非表示になります。',
+    sendOrder: '確認コードを送信',
+    resend: '再送信',
+    sent: '確認コードを送信しました。受信箱をご確認ください。',
+    noGuest: '対象のゲスト注文はありません。連携済みの注文はログインしてご確認ください。',
+    endLookup: '確認を終了',
+    lookupExpired: '有効期限が切れました。メールを再認証してください。',
+    issueHint: '返金に問題があります。再度支払わず、決済番号を添えて店舗までご連絡ください。',
+    contact: '店舗に連絡',
     explain:
       'この端末に直近30件を保存します。別の端末では注文番号・メール・合言葉で検索するか、ログイン後にメールを認証してください。',
     id: '注文番号・決済番号',
@@ -163,6 +205,17 @@ export const words = {
   },
   ko: {
     title: '비회원 주문',
+    mailbox: '이메일로 주문 조회',
+    mailHint:
+      '가입하지 않아도 됩니다. 코드 발송 후 15분 동안 발송 전에 이 상점에서 생성된 계정 미연결 비회원 주문을 조회할 수 있습니다. 페이지를 벗어나면 결과가 숨겨집니다.',
+    sendOrder: '조회 코드 전송',
+    resend: '다시 보내기',
+    sent: '코드를 전송했습니다. 받은편지함을 확인하세요.',
+    noGuest: '조회할 비회원 주문이 없습니다. 연결된 주문은 로그인 후 확인하세요.',
+    endLookup: '조회 종료',
+    lookupExpired: '조회 시간이 만료되었습니다. 이메일을 다시 인증하세요.',
+    issueHint: '환불 오류입니다. 다시 결제하지 말고 결제 번호를 상점에 알려 주세요.',
+    contact: '상점에 문의',
     explain:
       '이 기기에 최근 30건을 저장합니다. 주문 번호, 이메일과 암호로 찾거나 로그인 후 이메일 인증으로 연결하세요.',
     id: '주문 또는 결제 번호',

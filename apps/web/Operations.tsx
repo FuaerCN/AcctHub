@@ -1,11 +1,69 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { z } from 'zod';
 import { formatCny } from '../../packages/money';
 import { askDecision } from './decision';
 import { Notice, type Props, post } from './fields';
 import { api, issue } from './shop';
 
+const Funds = lazy(async () => ({ default: (await import('./Desk')).OrderFunds }));
+const facts: Record<string, string[]> = {
+  'zh-CN': [
+    '资金、退款与凭证',
+    '供货协议',
+    '批次',
+    '质保天数',
+    '授权版本',
+    '原定佣金',
+    '即时交付',
+    '确认领取',
+    '结算号',
+  ],
+  'zh-TW': [
+    '資金、退款與憑證',
+    '供貨協議',
+    '批次',
+    '保固天數',
+    '授權版本',
+    '原定佣金',
+    '即時交付',
+    '確認領取',
+    '結帳編號',
+  ],
+  en: [
+    'Payments, refunds and journal',
+    'Supply agreement',
+    'Batch',
+    'Warranty days',
+    'Asset version',
+    'Planned commission',
+    'Instant delivery',
+    'Manual claim',
+    'Checkout ID',
+  ],
+  ja: [
+    '決済・返金・仕訳',
+    '供給契約',
+    'ロット',
+    '保証日数',
+    '権利バージョン',
+    '予定報酬',
+    '即時引渡し',
+    '手動受取',
+    '決済番号',
+  ],
+  ko: [
+    '결제, 환불 및 전표',
+    '공급 계약',
+    '배치',
+    '보증 일수',
+    '권한 버전',
+    '예정 수수료',
+    '즉시 배송',
+    '직접 수령',
+    '결제 번호',
+  ],
+};
 const words: Record<string, string[]> = {
   'zh-CN': [
     '订单中心',
@@ -125,6 +183,13 @@ const detail = row.extend({
   support: z.enum(['message', 'close', 'replace']).nullable(),
   replacements: z.number(),
   refundable: z.boolean(),
+  days: z.number(),
+  assetVersion: z.coerce.number().nullable(),
+  commission: z.string(),
+  instant: z.boolean(),
+  batch: z.uuid().nullable(),
+  agreement: z.uuid().nullable(),
+  checkoutId: z.uuid(),
 });
 const path = '/manage/orders';
 const money = (value: string) => `¥${formatCny(BigInt(value))}`;
@@ -132,6 +197,8 @@ type Page = Props & { lang: string };
 function OrderDetail({ t, session, lang, id }: Page & { id: string }) {
   const labels = words[lang] ?? words.en;
   const client = useQueryClient();
+  const f = facts[lang] ?? facts.en;
+  const [show, setShow] = useState(false);
   const query = useQuery({
     queryKey: ['operations', id],
     queryFn: ({ signal }) => api(detail, session, `${path}/${id}`, { signal }),
@@ -141,7 +208,7 @@ function OrderDetail({ t, session, lang, id }: Page & { id: string }) {
       api(z.object({ ok: z.literal(true) }), session, `${path}/${id}/refund`, post({ reason })),
     onSettled: () =>
       Promise.all(
-        ['operations', 'manage', 'orders', 'store', 'finance', 'coupons'].map((key) =>
+        ['operations', 'manage', 'orders', 'store', 'finance', 'coupons', 'desk'].map((key) =>
           client.invalidateQueries({ queryKey: [key] })
         )
       ),
@@ -156,6 +223,35 @@ function OrderDetail({ t, session, lang, id }: Page & { id: string }) {
         {t[d.kind]} · {t[d.state]} · {labels[6]} {money(d.discount)}
       </p>
       <small>SKU · {d.sku}</small>
+      <p className="break-all">
+        {f[8]} · <code>{d.checkoutId}</code>
+      </p>
+      <p>
+        {d.instant ? f[6] : f[7]} · {f[3]} {d.days} · {f[5]} {money(d.commission)}
+      </p>
+      {d.assetVersion !== null && (
+        <p>
+          {f[4]} {d.assetVersion}
+        </p>
+      )}
+      {d.batch && (
+        <p>
+          {f[2]} · <code>{d.batch}</code>
+        </p>
+      )}
+      {d.agreement && (
+        <p>
+          {f[1]} · <code>{d.agreement}</code>
+        </p>
+      )}
+      <details onToggle={(e) => setShow(e.currentTarget.open)}>
+        <summary>{f[0]}</summary>
+        {show && (
+          <Suspense fallback={<p role="status">{t.busy}</p>}>
+            <Funds t={t} session={session} lang={lang} id={id} />
+          </Suspense>
+        )}
+      </details>
       {d.finished && (
         <p>
           {labels[16]} · {date(d.finished)}

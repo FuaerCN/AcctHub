@@ -56,14 +56,19 @@ it('同号预留仅扣一次库存和券，缺款回滚后按原价和质保快�
   const { client, db, actor, tenant, buyer, input, stock } = await fixture();
   try {
     const [a, b] = await Promise.all([openCheckout(db, actor, input), openCheckout(db, actor, input)]);
-    expect(a).toEqual(b);
+    // 两次读取可能跨过整秒，核对绝对过期时间与其他不可变快照。
+    const sameHold = { ...a, secondsLeft: expect.any(Number) };
+    expect(b).toEqual(sameHold);
     expect(a).toMatchObject({ expectedCents: '400', warrantyDays: 7 });
     expect(await stock()).toEqual({ available: 0, remaining: 0 });
     expect(await currentCheckout(db, { tenant, buyer: randomUUID() })).toBeNull();
     await expect(openCheckout(db, actor, { ...input, requestId: randomUUID() })).rejects.toThrow('CONFLICT');
     await expect(buy(db, actor, { ...input, expectedCents: '300' })).rejects.toThrow('REQUEST_CHANGED');
     await expect(buy(db, actor, input)).rejects.toThrow();
-    expect(await currentCheckout(db, actor)).toEqual(a);
+    const current = await currentCheckout(db, actor);
+    expect(current).toEqual(sameHold);
+    expect(Number(current?.secondsLeft)).toBeGreaterThan(0);
+    expect(Number(current?.secondsLeft)).toBeLessThanOrEqual(Number(a?.secondsLeft));
     expect(await client`select id from purchases where tenant=${tenant}`).toHaveLength(0);
     await client`update offers set title='改名',price=900,warranty_days=30 where tenant=${tenant}`;
     await post(db, tenant, 'fund', 'cash', `wallet:${buyer}`, 500n);
@@ -341,25 +346,46 @@ it('余额补差只按原单金额授权，已取消订单的晚到款保留独�
   }
 });
 
-it('补差后余额已花掉，停止收款，归还券和库存，到账只退一次', async () => {
+it('补差锁定钱包，另单不可抢占，重复发起不再冻结，到账仅结算一次', async () => {
   const { client, db, actor, tenant, buyer, input, stock } = await fixture();
   try {
     await post(db, tenant, 'fund', 'cash', `wallet:${buyer}`, 100n);
     await openCheckout(db, actor, input);
     const tender = { provider: 'epay' as const, method: 'wxpay' as const, cents: '300' };
     const attempt = await preparePayment(db, actor, input.requestId, tender);
-    await post(db, tenant, 'spend', `wallet:${buyer}`, 'cash', 100n);
-    await expect(preparePayment(db, actor, input.requestId, tender)).rejects.toThrow('PRICE_CHANGED');
+    await expect(post(db, tenant, 'spend', `wallet:${buyer}`, 'cash', 100n)).rejects.toThrow();
+    expect(await balance(db, tenant, `held_wallet:${buyer}`)).toBe(100n);
+    expect(await preparePayment(db, actor, input.requestId, tender)).toEqual(attempt);
+    expect(await inspect(db, tenant)).toMatchObject({ count: 0 });
     await db.transaction((tx) =>
       receive(tx, 'epay', { tenant, buyer, id: randomUUID(), request_id: attempt.requestId, cents: '300' })
     );
     expect(await currentCheckout(db, actor)).toBeNull();
-    expect(await stock()).toEqual({ available: 1, remaining: 1 });
+    expect(await stock()).toEqual({ available: 0, remaining: 0 });
     await expect(preparePayment(db, actor, input.requestId, tender)).rejects.toThrow('ORDER_FINAL');
-    expect(await client`select id from purchases where tenant=${tenant}`).toHaveLength(0);
+    expect(await client`select id from purchases where tenant=${tenant}`).toHaveLength(1);
+    expect(await balance(db, tenant, `held_wallet:${buyer}`)).toBe(0n);
     expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(0n);
-    for (let i = 0; i < 2; i++) expect(await acceptWalletRefund(db, actor, attempt.requestId)).toBe(true);
-    expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(300n);
+  } finally {
+    await client.end();
+  }
+});
+it('补差和消费金并发取消只释放一次，保留完整的对账凭证', async () => {
+  const { client, db, actor, tenant, buyer, input } = await fixture();
+  try {
+    await post(db, tenant, 'cashfund', 'cash', `wallet:${buyer}`, 100n);
+    await post(db, tenant, 'award', 'promo_expense', `promo:${buyer}`, 50n);
+    await openCheckout(db, actor, { ...input, promoCents: '50' });
+    await Promise.all(
+      [0, 1].map(() => preparePayment(db, actor, input.requestId, { provider: 'alipay', cents: '250' }))
+    );
+    expect(await currentCheckout(db, actor)).toMatchObject({ walletHeld: '100', promoCents: '50' });
+    expect(await balance(db, tenant, `promo:${buyer}`)).toBe(0n);
+    await Promise.all([0, 1].map(() => cancelCheckout(db, actor, input.requestId)));
+    expect(await balance(db, tenant, `wallet:${buyer}`)).toBe(100n);
+    expect(await balance(db, tenant, `promo:${buyer}`)).toBe(50n);
+    expect(await balance(db, tenant, `held_promo:${buyer}`)).toBe(0n);
+    expect(await balance(db, tenant, `held_wallet:${buyer}`)).toBe(0n);
   } finally {
     await client.end();
   }

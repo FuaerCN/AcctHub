@@ -247,7 +247,8 @@ export function orderFunds(db: Db, tenant: string, id: string) {
   return db.transaction(async (tx) => {
     const [order] =
       await tx.execute(sql`select p.id,p.title,p.buyer,p.price::text,p.cost::text,p.discount::text,p.promo_cents::text as promo,p.estimated_fee::text as estimate,ch.net_fee::text as fee,
-    (select sum(cents)::text from processing_fees where tenant=p.tenant and channel=x.provider and topup=x.receipt_id) as processing,
+    (select sum(fee_share(cents,x.total,x.cumulative,x.cents))::text from processing_fees where tenant=p.tenant and channel=x.provider and topup=x.receipt_id) as processing,
+    h.collector_name as collector,h.cart_head as cart,x.total::text as "channelTotal",
     case when r.order_id is not null then 'revoked' else p.state end as state,p.created_at as created,
     coalesce(x.cents,0)::text as external,(p.price-p.promo_cents-coalesce(x.cents,0))::text as wallet,
     x.provider,x.receipt_id as receipt,coalesce(sr.state,cr.state,ur.state,f.destination,case when f.payment is not null then 'waiting' end) as "returnState"
@@ -265,6 +266,9 @@ export function orderFunds(db: Db, tenant: string, id: string) {
     const entries = await tx.execute(sql`with refs as (
    select name||':'||${id}::text as event from (values ('reserve'),('promo_spend'),('refund'),('promo_refund'),('restock'),
     ('sale'),('cost'),('reversal'),('promo_reverse'),('promo_reward'),('promo_revoke'),('service_credit')) n(name)
+   union all select action||':'||account||':'||p.buyer||':'||p.request_id from purchases p
+   cross join (values ('checkout_hold'),('checkout_release')) a(action) cross join (values ('wallet'),('promo')) b(account)
+   where p.tenant=${tenant} and p.id=${id}
    union all select name||':'||id from partial_refunds cross join (values ('partial_hold'),('partial_release'),('partial_paid'),('partial_wallet'),('partial_channel')) n(name) where tenant=${tenant} and order_id=${id}
    union all select event from incentive_returns where tenant=${tenant} and order_id=${id}
    union all select rebate from order_rebates where tenant=${tenant} and id=${id}
@@ -287,8 +291,8 @@ export function orderFunds(db: Db, tenant: string, id: string) {
   )
   select event,debit,credit,cents::text,posted_at as at,
    (sum(case when credit in ('sales','promo_expense','commission','cost_of_sales') then cents when debit in
-   ('sales','commission','promo_expense','cost_of_sales','warranty_cost','service_cost','processing_expense') then -cents else 0 end)
-   over()-${order.fee}::numeric)::text as contribution from book order by posted_at desc,event limit 100`);
+   ('sales','commission','promo_expense','cost_of_sales','warranty_cost','service_cost') then -cents else 0 end)
+   over()-${order.fee}::numeric-coalesce(${order.processing}::numeric,0))::text as contribution from book order by posted_at desc,event limit 100`);
     return { order, entries };
   }, read);
 }

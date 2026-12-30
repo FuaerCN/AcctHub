@@ -4,6 +4,14 @@ export function advice(lang: string) {
   return {
     amount: w('涉及金额', '涉及金額', 'Amount involved', '対象金額', '관련 금액'),
     unknown: w('未确定', '未確定', 'Undetermined', '未確定', '미확정'),
+    verify: w(
+      '结果待核实，先查原单，勿重复扣款或发货。',
+      '結果待核實，先查原單，勿重複扣款或發貨。',
+      'Verify the original transaction before charging or delivering again.',
+      '元の取引を確認し、二重決済や再発送を避けてください。',
+      '원거래를 확인하고 중복 결제 및 배송을 피하세요.'
+    ),
+    manual: w('需人工核对', '需人工核對', 'Manual review', '要確認', '담당자 확인 필요'),
     guide: w('处理建议', '處理建議', 'Next step', '推奨対応', '권장 조치'),
     supply: w('查看库存', '查看庫存', 'Inventory', '在庫へ', '재고 보기'),
     upstream: w('核对采购', '核對採購', 'Review purchases', '仕入確認', '매입 확인'),

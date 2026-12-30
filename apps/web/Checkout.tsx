@@ -297,7 +297,10 @@ export default function Shop({
   const channels = useChannels(cash);
   const online = import.meta.env.MODE !== 'demo' && channels.length > 0;
   function gap(value: string) {
-    return BigInt(value) - BigInt(data?.balance ?? '0');
+    return (
+      BigInt(value) -
+      BigInt(held?.walletHeld && held.walletHeld !== '0' ? held.walletHeld : (data?.balance ?? '0'))
+    );
   }
   const remainder =
     draft?.kind === 'buy'

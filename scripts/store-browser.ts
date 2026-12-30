@@ -413,6 +413,17 @@ try {
         .locator('details')
         .filter({ has: page.getByText('渠道日结核对', { exact: true }) });
       await statement.locator('input[type=file]').setInputFiles({
+        name: 'activity.csv',
+        mimeType: 'text/csv',
+        buffer: Buffer.from(
+          'created_utc,payment_intent_id,source_id,reporting_category,currency,gross,fee,net\n2025-01-01 00:00:00,pi_preview,ch_example,charge,cny,5,0.03,4.97'
+        ),
+      });
+      await statement.getByLabel('Stripe 商户账号').fill('acct_preview');
+      await statement.getByRole('button', { name: '预览差异' }).click();
+      await expect(statement.getByRole('status')).toContainText('仅渠道');
+      await expect(statement.getByRole('button', { name: '核对', exact: true })).toBeDisabled();
+      await statement.locator('input[type=file]').setInputFiles({
         name: 'settlement.json',
         mimeType: 'application/json',
         buffer: Buffer.from(

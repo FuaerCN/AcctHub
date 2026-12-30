@@ -11,6 +11,7 @@ import { openConfirm } from '../../components/ConfirmDialog';
 import { fmt, useI18n } from '../../i18n';
 
 import { collectionText } from '../../i18n/collection';
+import { creditNotice, fundsText } from '../../i18n/funds';
 import { useExtensionsI18n } from '../../i18n/namespaces/extensions';
 import { useRiskControlI18n } from '../../i18n/namespaces/risk-control';
 import { useStorefrontI18n } from '../../i18n/namespaces/storefront';
@@ -23,7 +24,6 @@ import { ProductPaymentSection } from './ProductPaymentSection';
 import { ProductSpecSelector } from './ProductSpecSelector';
 import { PurchaseFields } from './PurchaseFields';
 import { useProductCheckout } from './useProductCheckout';
-
 export interface MobileCheckoutSummary {
   payableAmount: number;
   specName: string;
@@ -327,12 +327,17 @@ export function ProductCheckoutForm({
           quantity={c.quantity}
           appliedBulkTier={appliedBulkTier}
           nextBulkTier={c.unitEval.nextBulkTier}
-          user={collector ? null : user}
+          user={c.allowCredit ? user : null}
           usePromoBalance={c.usePromoBalance}
           promoUsedPreview={c.promoUsedPreview}
           onSelectQty={handleSelectBulkQty}
           onTogglePromoBalance={c.setUsePromoBalance}
         />
+        {c.usePromoBalance && !c.promoUsedPreview && (
+          <p role="status" className="text-xs text-[var(--ink-muted)]">
+            {creditNotice[locale]}
+          </p>
+        )}
         {c.canRecover && (
           <div className="flex flex-wrap gap-2">
             <button
@@ -482,6 +487,26 @@ export function ProductCheckoutForm({
         </section>
         <ProductPaymentSection
           availablePayments={c.availablePayments}
+          blockedPayments={c.blockedPayments}
+          walletOption={
+            c.walletPart > 0 ? (
+              <label className="flex flex-wrap gap-2 items-center text-sm rounded-xl border border-[var(--border-color)] p-3">
+                <input
+                  type="checkbox"
+                  data-wallet-part={c.walletPart}
+                  className="accent-[var(--accent)]"
+                  checked={c.mixed}
+                  onChange={(e) => c.setMixed(e.currentTarget.checked)}
+                />
+                {fundsText[locale][0]} {fmtPrice(c.walletPart)}
+                {c.mixed && (
+                  <span className="w-full text-xs text-[var(--ink-muted)]">
+                    {fundsText[locale][1]} {fmtPrice(c.totalAmount - c.walletPart)} · {fundsText[locale][4]}
+                  </span>
+                )}
+              </label>
+            ) : null
+          }
           paymentMethod={c.paymentMethod}
           user={user}
           agentTier={c.agentTier}

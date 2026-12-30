@@ -2,6 +2,8 @@
 
 [文档目录](README.md) · [项目首页](../README.md)
 
+支付限制由 `packages/contracts/payment-policy.ts` 统一计算。`packages/store/cart-plan.ts` 从单次查询读取成交前的可售量、会员价和收款条件，按兼容条件拆单。分店只能取得选中商品的临时分组号，无法读取平台商户资料。支付预留和收款仍在各自事务内核对规则与金额。
+
 本文适用于 `apps/` 与 `packages/` 中的 PostgreSQL 商城。系统以独立账号、独立账套和新接口运行。没有旧库读取、余额导入、双写或会话互认。功能差异见[功能对照](features.md)，调用方式见[接口参考](api-reference.md)。
 
 ## 购买与经营边界

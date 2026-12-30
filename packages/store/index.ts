@@ -8,6 +8,7 @@ import { lockExistingBalance, post } from '../ledger/index.ts';
 import { reserveCard } from './cards.ts';
 
 import { lockedCheckout, lockRequest } from './checkout.ts';
+import { releaseFunds } from './checkout-holds.ts';
 import { Conflict } from './conflict.ts';
 import { releaseSupply } from './consignment.ts';
 import { captureForm } from './forms.ts';
@@ -163,7 +164,8 @@ export async function buy(
       );
       if (usage.used >= supply.max_units) throw new Conflict('SOLD_OUT');
     }
-    if (!hold) await captureForm(tx, actor, input, false);
+    if (hold) await releaseFunds(tx, actor, input.requestId);
+    else await captureForm(tx, actor, input, false);
     const [order] =
       await tx.execute<Purchase>(sql`insert into purchases(procurement_branch,estimated_fee,from_collection,instant,list_price,price_kind,premium,promo_cents,bundle_id,group_id,channel,tenant,buyer,request_id,sku,kind,title,price,cost,warranty_days,coupon,discount)
  values(${input.procurementBranch ?? null},${input.confirmedTender ? sql`(select estimated_fee from payment_parts where tenant=${tenant} and buyer=${buyer} and checkout_id=${input.requestId} and request_id=${input.confirmedTender})` : sql`0`},${channel === 'reseller' && !!input.fromCollection},${ordinary && !input.renewal && item.instant},${hold && !hold.retail ? null : sale.retail},${hold && !hold.retail ? null : sale.kind},${sale.premium},${promo.toString()},${bundle?.id ?? null},${group?.id ?? null},${channel},${tenant},${buyer},${input.requestId},${input.sku},${item.kind},${item.title},${total.toString()},${item.cost},${item.warranty_days},${input.coupon ?? null},${sale.discount}) returning ${fields}`);

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { cartItems, cartKey, readCart, resetCarts, updateCart } from './cart';
+import { cartItems, cartKey, markCartPending, readCart, resetCarts, updateCart } from './cart';
 
 function setup() {
   const rows = new Map<string, string>();
@@ -50,4 +50,17 @@ it('购物车按店与身份分隔，结束会话只清除购物车，不保留�
   storage.set('theme', 'dark');
   resetCarts();
   expect([...storage.entries()]).toEqual([['theme', 'dark']]);
+});
+
+it('合并支付请求号整组写入，已占用或移除的商品不允许部分覆盖', () => {
+  setup();
+  const key = cartKey('shop', { buyer: crypto.randomUUID() });
+  const lines = Array.from({ length: 3 }, () => ({
+    sku: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+  }));
+  for (const line of lines) expect(updateCart(key, line.sku, 'add')).toBe(true);
+  expect(markCartPending(key, lines.slice(0, 2))).toBe(true);
+  expect(markCartPending(key, [lines[2], lines[0]])).toBe(false);
+  expect(cartItems(readCart(key))).toEqual([lines[0], lines[1], { sku: lines[2].sku }]);
 });

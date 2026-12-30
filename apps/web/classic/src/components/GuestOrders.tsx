@@ -12,6 +12,7 @@ import {
 } from '../api/guest-checkout';
 import { getAuthToken } from '../api/http';
 import { shop } from '../api/platform';
+import { host } from '../host';
 import { useI18n } from '../i18n';
 import { cartKey, updateCart } from '../lib/cart';
 import { useDisplayCurrency } from '../lib/currency';
@@ -19,6 +20,7 @@ import { toast } from '../lib/toast';
 import { openConfirm } from './ConfirmDialog';
 import { dictionary } from './commerce-copy';
 import { GuestCashier } from './GuestCashier';
+import { GuestMailbox } from './GuestMailbox';
 import { words } from './guest-words';
 import { orderActionLabels } from './OrderActions';
 import { OrderProgress } from './OrderProgress';
@@ -76,6 +78,7 @@ export function GuestOrders({ member = false }: { member?: boolean }) {
   const { locale } = useI18n();
   const w = useWords();
   const [entries, setEntries] = useState<GuestReceipt[]>([]);
+  const [mailShop, setMailShop] = useState('');
   const [more, setMore] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -96,7 +99,16 @@ export function GuestOrders({ member = false }: { member?: boolean }) {
           setMore(data.more);
           setEntries(data.items.map((r) => ({ ...r, slug, token: `${token}.${r.buyer}` })));
         }
-      } else if (!controller.signal.aborted) setEntries(guestReceipts().filter((r) => r.slug === slug));
+      } else if (!controller.signal.aborted) {
+        setEntries(guestReceipts().filter((r) => r.slug === slug));
+        if (host.orderCode) setMailShop(slug);
+        else {
+          const policy = await api(z.object({ enabled: z.boolean() }), '', '/auth/mail', {
+            signal: controller.signal,
+          });
+          if (!controller.signal.aborted) setMailShop(policy.enabled ? slug : '');
+        }
+      }
     };
     void load().catch(() => {
       if (!controller.signal.aborted) toast.error(w.failed);
@@ -222,6 +234,13 @@ export function GuestOrders({ member = false }: { member?: boolean }) {
                 {w.find}
               </button>
             </form>
+            {mailShop && (
+              <GuestMailbox
+                key={mailShop}
+                slug={mailShop}
+                render={(entry) => <Receipt key={entry.token} entry={entry} />}
+              />
+            )}
           </>
         )}
       </div>
@@ -306,6 +325,7 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
   const [message, setMessage] = useState('');
   const [thread, setThread] = useState<z.infer<typeof ticket>>();
   const [n, reload] = useState(0);
+  const support = useRef<HTMLDetailsElement>(null);
   const row = data?.orders[0];
   const { formatMoneyFixed } = useDisplayCurrency();
   const held = data?.checkout;
@@ -338,8 +358,16 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
       }
     };
     setFailure(false);
-    void load().catch(() => {
-      if (live) setFailure(true);
+    void load().catch((error: unknown) => {
+      if (!live) return;
+      if (error instanceof Error && ['UNAUTHORIZED', 'FORBIDDEN'].includes(error.message)) {
+        setData(undefined);
+        setDetail('');
+        setAsset(undefined);
+        setIntent(undefined);
+        setThread(undefined);
+      }
+      setFailure(true);
     });
     return () => {
       live = false;
@@ -543,7 +571,7 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
           )}
         </div>
       )}
-      {(row?.state === 'refunded' || data?.checkout?.state === 'unallocated') &&
+      {(row?.state === 'refunded' || row?.state === 'revoked' || data?.checkout?.state === 'unallocated') &&
         (data?.requestId || entry.requestId) && (
           <div className="acct-commerce">
             <RefundQueue
@@ -553,13 +581,24 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
               lang={locale}
               checkout={data?.requestId ?? entry.requestId}
               readOnly
-              showEmpty
+              showEmpty={row?.state !== 'revoked'}
+              help={{
+                label: w.contact,
+                hint: w.issueHint,
+                open: () => {
+                  const target = support.current;
+                  if (!target) return;
+                  target.open = true;
+                  target.querySelector('textarea')?.focus();
+                },
+              }}
             />
           </div>
         )}
       {row && <OrderProgress id={row.id} state={row.state} token={token} />}
-      {row && (
+      {(row || held?.state === 'unallocated') && (
         <details
+          ref={support}
           className="border-t border-[var(--border-color)] pt-4"
           onToggle={(e) => {
             if (e.currentTarget.open)
@@ -596,8 +635,8 @@ function Receipt({ entry, forget }: { entry: GuestReceipt; forget?: () => void }
                         '/support/tickets',
                         post({
                           topic: 'order_issue',
-                          orderId: row.id,
-                          subject: row.title.slice(0, 180),
+                          orderId: row?.id,
+                          subject: row?.title.slice(0, 180) ?? [w.support, held?.requestId].join(' · '),
                           body,
                         })
                       );

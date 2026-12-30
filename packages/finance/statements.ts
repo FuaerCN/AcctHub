@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
+import { stripeActivity, stripeMerchant } from '../contracts/stripe-activity.ts';
 import { MAX_CENTS } from '../money/index.ts';
 
 const channel = z.enum(['stripe', 'epay', 'alipay', 'usdt']);
@@ -86,6 +87,46 @@ export function statementDigest(local: Line[], rows: Line[]) {
   append(rows);
   return hash.update(']').digest('hex');
 }
+function differences(local: Line[], rows: Line[]) {
+  if (local.length > 10000) throw new RangeError('单日超过核对上限');
+  const external = new Map(rows.map((r) => [ref(r), r]));
+  const issues: {
+    code: 'local' | 'external' | 'amount' | 'fee';
+    key: string;
+    local: string | null;
+    external: string | null;
+  }[] = [];
+  let count = 0;
+  function add(code: (typeof issues)[number]['code'], key: string, a: string | null, b: string | null) {
+    count++;
+    if (issues.length < 20) issues.push({ code, key: digest(key).slice(0, 16), local: a, external: b });
+  }
+  for (const row of local) {
+    const key = ref(row),
+      other = external.get(key);
+    if (!other) add('local', key, row.cents, null);
+    else {
+      if (other.cents !== row.cents) add('amount', key, row.cents, other.cents);
+      if (other.fee !== undefined && row.fee !== undefined && other.fee !== row.fee)
+        add('fee', key, row.fee, other.fee);
+    }
+    external.delete(key);
+  }
+  for (const [key, row] of external) add('external', key, null, row.cents);
+  return { count, issues };
+}
+
+export async function previewStatement(db: Db, input: z.infer<typeof statement>) {
+  return db.transaction(
+    async (tx) => {
+      const local = await localRows(tx, input.tenant, input.day, input.channel);
+      const { count, issues } = differences(local, input.rows);
+      return { local: local.length, external: input.rows.length, issues: count, samples: issues };
+    },
+    { isolationLevel: 'repeatable read', accessMode: 'read only' }
+  );
+}
+
 export async function compare(db: Db, input: z.infer<typeof statement>, actor: string | null) {
   const { day, tenant, channel, rows } = input;
   return db.transaction(async (tx) => {
@@ -108,21 +149,7 @@ export async function compare(db: Db, input: z.infer<typeof statement>, actor: s
       );
       if (prior?.actor === null && prior.digest === hash) return;
     }
-    const external = new Map<string, string>();
-    for (const row of rows) external.set(ref(row), row.cents);
-    let count = 0;
-    const issues: { code: string; key: string }[] = [];
-    function issue(code: string, key: string) {
-      count++;
-      if (issues.length < 20) issues.push({ code, key: digest(key).slice(0, 16) });
-    }
-    for (const row of local) {
-      const key = ref(row),
-        v = external.get(key);
-      if (v !== row.cents) issue(v === undefined ? 'local' : 'amount', key);
-      external.delete(key);
-    }
-    for (const key of external.keys()) issue('external', key);
+    const { count, issues } = differences(local, rows);
     if (!count) {
       const fees = rows
         .filter((r) => r.fee !== undefined)
@@ -137,10 +164,10 @@ export async function compare(db: Db, input: z.infer<typeof statement>, actor: s
         await tx.execute(
           sql`insert into processing_fees(tenant,channel,reference,topup,kind,cents) select ${tenant},${channel},reference,topup,kind,cents from (${values}) x order by reference on conflict do nothing`
         );
-        const mismatches = await tx.execute<{ reference: string }>(
-          sql`select p.reference from processing_fees p join (${values}) x using(reference) where p.tenant=${tenant} and p.channel=${channel} and p.cents<>x.cents`
+        const conflicts = await tx.execute(
+          sql`select 1 from processing_fees p join (${values}) x using(reference) where p.tenant=${tenant} and p.channel=${channel} and p.cents<>x.cents limit 1`
         );
-        for (const row of mismatches) issue('fee', row.reference);
+        if (conflicts.length) throw new RangeError('手续费发生变化，请重新核对');
       }
     }
     await tx.execute(
@@ -154,7 +181,10 @@ export function recentChecks(db: Db, tenant: string) {
     sql`select id,day::text,channel,checked_at as at,local_count as local,remote_count as external,issues,samples from statement_checks where tenant=${tenant} order by checked_at desc limit 30`
   );
 }
-export async function readStatement(body: ReadableStream<Uint8Array> | null) {
+export async function readStatement(
+  body: ReadableStream<Uint8Array> | null,
+  csv?: { tenant: string; merchant: string }
+) {
   if (!body) throw new Error();
   const reader = body.getReader();
   const limit = 4_000_000;
@@ -180,17 +210,21 @@ export async function readStatement(body: ReadableStream<Uint8Array> | null) {
   } finally {
     reader.releaseLock();
   }
-  return statement.parse(JSON.parse(bytes.toString('utf8', 0, size)));
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, size));
+  return statement.parse(csv ? stripeActivity(text, csv.tenant, csv.merchant) : JSON.parse(text));
 }
 export async function pullStatements(db: Db, request: typeof fetch = fetch) {
   const feeds = z
     .array(
-      z.strictObject({
-        tenant: z.uuid(),
-        channel,
-        url: z.url().refine((value) => new URL(value).protocol === 'https:'),
-        token: z.string().min(1),
-      })
+      z
+        .strictObject({
+          tenant: z.uuid(),
+          channel,
+          url: z.url().refine((value) => new URL(value).protocol === 'https:'),
+          token: z.string().min(1),
+          stripeActivityMerchant: stripeMerchant.optional(),
+        })
+        .refine((f) => !f.stripeActivityMerchant || f.channel === 'stripe')
     )
     .parse(JSON.parse(process.env.STATEMENT_FEEDS || '[]'));
   const day = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
@@ -206,7 +240,12 @@ export async function pullStatements(db: Db, request: typeof fetch = fetch) {
         signal: AbortSignal.timeout(15000),
       });
       if (!r.ok || !r.body) throw new Error();
-      const result = await readStatement(r.body);
+      const result = await readStatement(
+        r.body,
+        feed.stripeActivityMerchant
+          ? { tenant: feed.tenant, merchant: feed.stripeActivityMerchant }
+          : undefined
+      );
       if (result.day !== day || result.tenant !== feed.tenant || result.channel !== feed.channel)
         throw new Error();
       await compare(db, result, null);

@@ -156,7 +156,6 @@ export const storefrontApi = {
     if (
       context?.spec_id ||
       context?.selected_card_id ||
-      context?.use_promo_balance ||
       (context?.quantity ?? 1) !== 1 ||
       (context?.group_buy_mode && context.group_buy_mode !== 'regular')
     )
@@ -176,22 +175,36 @@ export const storefrontApi = {
     signal?: AbortSignal
   ): Promise<StorefrontCheckoutPreviewDto> => {
     if (
-      !payload.coupon_code ||
+      (!payload.coupon_code && !payload.use_promo_balance) ||
       payload.quantity !== 1 ||
-      payload.use_promo_balance ||
       payload.spec_id ||
       payload.selected_card_id ||
       (payload.group_buy_mode && payload.group_buy_mode !== 'regular')
     )
       throw new Error('INVALID');
-    const { total, discount, subtotal } = await quote(payload.product_id, payload.coupon_code, signal);
+    const coupon = payload.coupon_code;
+    const offer = coupon ? await quote(payload.product_id, coupon, signal) : null;
+    const preview = payload.use_promo_balance
+      ? await api(
+          z.object({ price: z.string(), promoAvailable: z.string() }),
+          getAuthToken() ?? '',
+          '/checkout/preflight',
+          { method: 'POST', body: JSON.stringify({ sku: skuFor(payload.product_id), coupon }), signal }
+        )
+      : null;
+    if (offer && preview && offer.total !== yuan(preview.price)) throw new Error('PRICE_CHANGED');
+    const total = offer?.total ?? yuan(preview?.price ?? '0');
+    const discount = offer?.discount ?? 0,
+      subtotal = offer?.subtotal ?? total;
+    const promo = preview ? yuan(preview.promoAvailable) : 0;
+    if (preview && !promo) throw new Error('BELOW_COST');
     return {
       unit_price: subtotal,
       subtotal,
       coupon_discount: discount,
       coupon_valid: true,
-      promo_used_amount: 0,
-      total_amount: total,
+      promo_used_amount: promo,
+      total_amount: Number((total - promo).toFixed(2)),
     };
   },
   subscribeRestock: async (payload: { product_id: number; spec_id?: string; email: string }) => {

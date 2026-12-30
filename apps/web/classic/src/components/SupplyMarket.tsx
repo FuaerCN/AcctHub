@@ -6,6 +6,7 @@ import {
   type Contract,
   type Invitation,
   type Market,
+  type PriceDecision,
   partnerships,
   type SyncField,
   type TransferCommand,
@@ -16,6 +17,7 @@ import { useListingText } from '../i18n/listings';
 import { useMarketText } from '../i18n/market';
 import { decimal, minorUnits, type PricingMethod, shelfPrice } from '../lib/market-pricing';
 import { openConfirm } from './ConfirmDialog';
+import { StoreEconomy } from './StoreEconomy';
 
 const dim = { color: 'var(--ink-muted)' };
 const input = 'acct-input mt-1 w-full min-w-0 text-xs';
@@ -25,6 +27,7 @@ const views = ['incoming', 'outgoing', 'propose'] as const;
 type View = (typeof views)[number];
 type Item = { row: Contract; title: string; price: string; extraDays: number };
 type Action =
+  | { adjust: Contract; cmd: PriceDecision; summary: string }
   | { sync: Contract; follow?: boolean; field: SyncField; summary: string }
   | { transfer: TransferCommand; summary: string }
   | { order: Market['orders'][number]; cents: string; refund: 'request' | 'approve' | 'reject' }
@@ -83,49 +86,59 @@ function MarketPanel({ branch }: { branch: boolean }) {
     let changed = 0;
     try {
       const title =
-        'sync' in action
-          ? action.follow === undefined
-            ? t.sync
-            : action.follow
-              ? t.follow
-              : t.detach
-          : 'transfer' in action
-            ? t[action.transfer.action]
-            : 'order' in action
-              ? t[action.refund]
-              : 'invite' in action
-                ? t.propose
-                : 'end' in action
-                  ? t.end
-                  : t.accept;
+        'adjust' in action
+          ? action.cmd.action === 'quote'
+            ? t.adjust
+            : action.cmd.action === 'approve'
+              ? t.confirmPrice
+              : t.cancelPrice
+          : 'sync' in action
+            ? action.follow === undefined
+              ? t.sync
+              : action.follow
+                ? t.follow
+                : t.detach
+            : 'transfer' in action
+              ? t[action.transfer.action]
+              : 'order' in action
+                ? t[action.refund]
+                : 'invite' in action
+                  ? t.propose
+                  : 'end' in action
+                    ? t.end
+                    : t.accept;
       const description =
-        'sync' in action
+        'adjust' in action
           ? action.summary
-          : 'transfer' in action
+          : 'sync' in action
             ? action.summary
-            : 'order' in action
-              ? `@${action.order.partner} · ${action.order.title} · ¥${decimal(action.cents)} · ${action.order.id}`
-              : 'invite' in action
-                ? action.preview
-                : 'end' in action
-                  ? `${action.end.supplier} → ${action.end.retailer} · ${action.end.title} · v${action.end.version}`
-                  : action.items.length === 1
-                    ? `${action.items[0].row.supplier} · ${action.items[0].title} · ¥${decimal(action.items[0].row.cents)} → ¥${decimal(action.items[0].price)}`
-                    : `${t.accept} × ${action.items.length}`;
+            : 'transfer' in action
+              ? action.summary
+              : 'order' in action
+                ? `@${action.order.partner} · ${action.order.title} · ¥${decimal(action.cents)} · ${action.order.id}`
+                : 'invite' in action
+                  ? action.preview
+                  : 'end' in action
+                    ? `${action.end.supplier} → ${action.end.retailer} · ${action.end.title} · v${action.end.version}`
+                    : action.items.length === 1
+                      ? `${action.items[0].row.supplier} · ${action.items[0].title} · ¥${decimal(action.items[0].row.cents)} → ¥${decimal(action.items[0].price)}`
+                      : `${t.accept} × ${action.items.length}`;
       const detail =
-        'sync' in action
-          ? action.follow === undefined
-            ? t.syncHint
-            : t.followHint
-          : 'transfer' in action
-            ? t.settleHint
-            : 'order' in action
-              ? t.returnHint
-              : 'invite' in action
-                ? action.invite.terms
-                : 'end' in action
-                  ? t.endHint
-                  : t.acceptHint;
+        'adjust' in action
+          ? t.priceTerms
+          : 'sync' in action
+            ? action.follow === undefined
+              ? t.syncHint
+              : t.followHint
+            : 'transfer' in action
+              ? t.settleHint
+              : 'order' in action
+                ? t.returnHint
+                : 'invite' in action
+                  ? action.invite.terms
+                  : 'end' in action
+                    ? t.endHint
+                    : t.acceptHint;
       if (
         !(await openConfirm({
           title,
@@ -137,7 +150,10 @@ function MarketPanel({ branch }: { branch: boolean }) {
         !same()
       )
         return;
-      if ('sync' in action) {
+      if ('adjust' in action) {
+        await api.price(action.adjust, action.cmd);
+        changed++;
+      } else if ('sync' in action) {
         await api.sync(action.sync, action.field, action.follow);
         changed++;
       } else if ('transfer' in action) {
@@ -234,6 +250,7 @@ function MarketPanel({ branch }: { branch: boolean }) {
             @{data.shop} · {t.funds} <span className="font-mono-num">¥{decimal(data.balance)}</span>
           </p>
           <p style={dim}>{t.fundHint}</p>
+          <StoreEconomy branch={branch} />
           <Transfers data={data} submit={submit} />
           {data.orders.length > 0 && (
             <details className="rounded-xl border border-[var(--border-color)] p-4 space-y-3">
@@ -321,6 +338,105 @@ function MarketPanel({ branch }: { branch: boolean }) {
   );
 }
 type Props = { data: Market; submit: (a: Action) => Promise<void> };
+function PricePanel({ row, submit }: Pick<Props, 'submit'> & { row: Contract }) {
+  const t = useMarketText(),
+    { locale } = useI18n();
+  const [invalid, setInvalid] = useState(false);
+  const change = row.adjustment;
+  const preview = (cents: string, starts: string | null) =>
+    `@${row.retailer} · ${row.title} · ¥${decimal(row.cents)} → ¥${decimal(cents)} · ${starts ? new Date(starts).toLocaleString(locale) : t.approveNow}`;
+  if (change) {
+    const summary = preview(change.cents, change.starts);
+    const spread = change.spread === null ? null : BigInt(change.spread);
+    return (
+      <section className="rounded-xl p-3 space-y-2" style={{ background: 'var(--bg-subtle)' }}>
+        <p>
+          {change.state === 'pending' ? t.awaitPrice : t.scheduledPrice} · {summary}
+        </p>
+        {spread !== null && (
+          <p style={{ color: spread < 0n ? 'var(--danger)' : 'var(--ink-secondary)' }}>
+            {t.afterFee} · {spread < 0n ? '−' : ''}¥{decimal(spread < 0n ? -spread : spread)}{' '}
+            {spread < 0n && t.stopSale}
+          </p>
+        )}
+        <p style={dim}>{t.priceTerms}</p>
+        {change.state === 'pending' && (
+          <div className={buttons}>
+            <button
+              type="button"
+              className="acct-btn-secondary"
+              onClick={() => void submit({ adjust: row, cmd: { action: 'cancel', id: change.id }, summary })}
+            >
+              {t.cancelPrice}
+            </button>
+            {row.incoming && (
+              <button
+                type="button"
+                className="acct-btn-primary"
+                onClick={() =>
+                  void submit({ adjust: row, cmd: { action: 'approve', id: change.id }, summary })
+                }
+              >
+                {t.confirmPrice}
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  }
+  return (
+    <details>
+      <summary className="cursor-pointer font-semibold">{t.adjust}</summary>
+      <form
+        className="mt-3 grid gap-3 sm:grid-cols-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const data = new FormData(e.currentTarget),
+            cents = minorUnits(String(data.get('cents'))),
+            when = String(data.get('when'));
+          const time = when ? Date.parse(when) : null;
+          if (
+            !cents ||
+            String(cents) === row.cents ||
+            (time !== null &&
+              (!Number.isFinite(time) || time <= Date.now() || time >= Date.parse(row.expires)))
+          ) {
+            setInvalid(true);
+            return;
+          }
+          setInvalid(false);
+          const starts = time === null ? null : new Date(time).toISOString();
+          void submit({
+            adjust: row,
+            cmd: { action: 'quote', prior: row.cents, cents: String(cents), starts },
+            summary: preview(String(cents), starts),
+          });
+        }}
+      >
+        <label className="min-w-0">
+          {t.price} (¥)
+          <input type="number" min="0.01" step="0.01" required name="cents" className={input} />
+        </label>
+        <label className="min-w-0">
+          {t.starts}
+          <input type="datetime-local" name="when" className={input} />
+        </label>
+        <p className="sm:col-span-2" style={dim}>
+          {t.priceTerms} {t.approveNow}
+        </p>
+        {invalid && (
+          <p role="alert" style={{ color: 'var(--danger)' }}>
+            {t.invalid}
+          </p>
+        )}
+        <button type="submit" className="acct-btn-primary justify-self-start">
+          {t.adjust}
+        </button>
+      </form>
+    </details>
+  );
+}
 
 function OfferForm({ data, submit }: Props) {
   const t = useMarketText();
@@ -710,6 +826,7 @@ function Offers({ data, incoming, submit }: Props & { incoming: boolean }) {
             <p style={dim}>
               {t.until} {new Date(r.expires).toLocaleString(locale)}
             </p>
+            {state === 'active' && (!r.incoming || r.adjustment) && <PricePanel row={r} submit={submit} />}
             {r.incoming && state === 'pending' && room(r) < r.units && (
               <p style={{ color: 'var(--danger)' }}>{t.insufficient}</p>
             )}

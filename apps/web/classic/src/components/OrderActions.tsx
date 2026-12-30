@@ -37,7 +37,7 @@ export function OrderActions({ row, update }: { row: OrderRecord; update: (next:
   const qc = useQueryClient();
   const op = useMutation({
     mutationFn: (action: 'claim' | 'refund') => ordersApi.finish(row.order_no, action),
-    onSuccess: update,
+    onSuccess: (next) => update({ ...next, payment_method: row.payment_method }),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['orders', 'history'] });
       void qc.invalidateQueries({ queryKey: ['account'] });

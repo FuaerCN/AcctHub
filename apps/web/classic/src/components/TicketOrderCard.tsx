@@ -1,7 +1,8 @@
 import { Check, ChevronDown, ChevronUp, Clock, Copy, PlugZap, ReceiptText, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { journey } from '../../../JourneyText';
 import { formatWarrantyTypeShort } from '../../shared/domain/warranty';
-import { fmt } from '../i18n';
+import { fmt, useI18n } from '../i18n';
 import { useAccountI18n } from '../i18n/namespaces/account';
 import type { AccountDict } from '../i18n/namespaces/account/zh-CN';
 import type { TicketOrderSnapshot } from '../types';
@@ -31,6 +32,7 @@ export function TicketOrderCard({
   replacingUpstream?: boolean;
 }) {
   const acc = useAccountI18n();
+  const { locale } = useI18n();
   const [payloadOpen, setPayloadOpen] = useState(false);
   const [copiedNo, setCopiedNo] = useState(false);
   const [copiedUpNo, setCopiedUpNo] = useState(false);
@@ -47,7 +49,9 @@ export function TicketOrderCard({
 
   const orderStatusLabel =
     order.status === 'refunded'
-      ? acc.tocStatusRefunded
+      ? order.payment_method === 'balance'
+        ? acc.tocStatusRefunded
+        : journey(locale)('requested')
       : order.status === 'delivered'
         ? acc.tocStatusDelivered
         : order.status === 'upstream_pending'

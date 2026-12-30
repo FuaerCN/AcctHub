@@ -4,6 +4,7 @@ import { currentBranch } from '../api/branch';
 import { getAuthScope } from '../api/http';
 import { listingDesk } from '../api/listings';
 import { useListingText } from '../i18n/listings';
+import { decimal } from '../lib/market-pricing';
 import { toast } from '../lib/toast';
 import { openConfirm } from './ConfirmDialog';
 
@@ -12,10 +13,84 @@ const btn =
   'rounded-xl px-3 py-2 cursor-pointer bg-[var(--bg-subtle)] font-semibold text-xs disabled:opacity-50';
 const primary =
   'rounded-xl px-3 py-2 cursor-pointer bg-[var(--accent)] text-white font-semibold text-xs disabled:opacity-50';
+function Readiness({ sku, branch, version }: { sku: string; branch: boolean; version: number }) {
+  const t = useListingText();
+  const query = useQuery({
+    queryKey: ['readiness', getAuthScope(), branch ? currentBranch()?.id : null, sku, version],
+    queryFn: ({ signal }) => listingDesk(branch).readiness(sku, signal),
+    enabled: true,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const result = query.data;
+  return (
+    <div data-readiness className="mt-3 space-y-2">
+      <button type="button" className={btn} disabled={query.isFetching} onClick={() => void query.refetch()}>
+        {t.diagnose}
+      </button>
+      <div role="status" aria-busy={query.isFetching}>
+        {query.isError ? (
+          <span style={{ color: 'var(--danger)' }}>{t.error}</span>
+        ) : (
+          result &&
+          !query.isFetching && (
+            <>
+              <strong
+                style={{
+                  color:
+                    result.status === 'stop'
+                      ? 'var(--danger)'
+                      : result.status === 'ready'
+                        ? 'var(--success)'
+                        : 'var(--ink-primary)',
+                }}
+              >
+                {t[result.status]}
+              </strong>
+              {' · '}
+              {t[result.instant ? 'instant' : 'manual']} · {t[result.guest ? 'guest' : 'memberOnly']}
+              <p className="mt-1">
+                {t.stock} {result.stock} · {t.held} {result.held} · {t.capacity} {result.capacity} · {t.fee} ¥
+                {decimal(result.fee)}
+              </p>
+              <ul className="space-y-1 list-disc ps-4 mt-2">
+                {[...result.reasons, ...result.warnings].map((k) => (
+                  <li key={k}>
+                    {t[k]} {k === 'nearExpiry' && result.expiring}
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-1" style={{ color: 'var(--ink-secondary)' }}>
+                {t.caption}
+              </p>
+            </>
+          )
+        )}
+      </div>
+    </div>
+  );
+}
+export function ListingCheck({ sku, branch = false }: { sku: string; branch?: boolean }) {
+  const t = useListingText();
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="text-xs mt-1 whitespace-normal break-words"
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary className="cursor-pointer" style={{ color: 'var(--accent)' }}>
+        {t.diagnose}
+      </summary>
+      {open && <Readiness sku={sku} branch={branch} version={0} />}
+    </details>
+  );
+}
 export function ListingDesk({ branch = false }: { branch?: boolean }) {
   const t = useListingText(),
     client = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [checked, setChecked] = useState('');
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const sending = useRef(false);
@@ -49,7 +124,7 @@ export function ListingDesk({ branch = false }: { branch?: boolean }) {
     }
   }
   return (
-    <details className="p-5 text-xs" onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details data-listing-desk className="p-5 text-xs" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className="cursor-pointer font-semibold">{t.title}</summary>
       {open && (
         <div className="mt-4 space-y-4">
@@ -177,6 +252,13 @@ export function ListingDesk({ branch = false }: { branch?: boolean }) {
                             : t[i.state]}{' '}
                     {i.note}
                   </summary>
+                  {checked === i.sku ? (
+                    <Readiness branch={branch} sku={i.sku} version={i.version} />
+                  ) : (
+                    <button type="button" className={`${btn} mt-3`} onClick={() => setChecked(i.sku)}>
+                      {t.diagnose}
+                    </button>
+                  )}
                   <form
                     className="flex flex-wrap items-center gap-2 mt-3"
                     onSubmit={(e) => {

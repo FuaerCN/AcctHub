@@ -88,10 +88,12 @@ function History({ id, state, token }: Input) {
                 {w('compensation')} · {formatMoneyFixed(Number(o.compensation) / 100)}
               </p>
             )}
-            {o.state === 'claimed' && <PartialRefunds id={id} token={actor} />}
+            {(o.state === 'claimed' || o.state === 'revoked') && <PartialRefunds id={id} token={actor} />}
             <Delivery info={o.delivery} lang={lang} />
             {!token && o.state === 'claimed' && o.kind === 'card' && <Card id={id} session={actor} t={t} />}
-            {!token && o.external && <RefundQueue checkout={o.requestId} session={actor} t={t} lang={lang} />}
+            {!token && o.external && (
+              <RefundQueue sale={o} checkout={o.requestId} session={actor} t={t} lang={lang} />
+            )}
           </>
         )
       )}

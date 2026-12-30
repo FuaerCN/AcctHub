@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { paymentRestriction, type Restriction } from '../../../../../../packages/contracts/payment-policy';
 import type { StorefrontCheckoutPreviewDto } from '../../../shared/contracts/storefront.contract';
 import { resolveFlashSaleSpecUnitPrice } from '../../../shared/domain/commerce-modes';
 import { roundCurrency } from '../../../shared/domain/money';
@@ -148,7 +149,7 @@ export function useCheckoutPricingPreview(params: {
   const isAgentWholesaleOrder = userIsAgent && !effectiveGroupBuyMode && !isPrivateProduct;
   const availablePromo = isPrivateProduct || isAgentWholesaleOrder ? 0 : Number(user?.promo_balance || 0);
   const shouldUseServerCheckoutPreview =
-    isSubAgentSite &&
+    (isSubAgentSite || usePromoBalance) &&
     !isPrivateProduct &&
     (Boolean(appliedCoupon?.code) || (usePromoBalance && Boolean(user) && availablePromo >= 0.01));
 
@@ -293,59 +294,49 @@ export function useCheckoutPricingPreview(params: {
       ? Math.max(0, Math.min(Math.max(0, preCouponTotal - 0.01), appliedCoupon.discount_amount))
       : 0;
   const payableAfterCoupon = Math.max(0.01, Number((preCouponTotal - couponOff).toFixed(2)));
-  const promoUsedPreview = matchedServerPreview
-    ? matchedServerPreview.promo_used_amount
-    : !isPrivateProduct && !isAgentWholesaleOrder && usePromoBalance && user && availablePromo >= 0.01
-      ? Number(Math.min(payableAfterCoupon, availablePromo).toFixed(2))
-      : 0;
+  const promoUsedPreview = matchedServerPreview ? matchedServerPreview.promo_used_amount : 0;
   const totalAmount = matchedServerPreview
     ? matchedServerPreview.total_amount
     : Math.max(0, Number((payableAfterCoupon - promoUsedPreview).toFixed(2)));
   const totalSaved = Math.max(0, Number(((retailUnitPrice - unitPrice) * quantity + couponOff).toFixed(2)));
 
   const hasSignedInUser = Boolean(user);
-  const availablePayments = useMemo<BootstrapPayload['payment_methods']>(() => {
-    if (product.collector) {
-      if (effectiveGroupBuyMode || selectedCardId) return [];
-      // 代收商户的支付能力独立于分店自有渠道，禁止回退到本店余额。
-      if (host.checkout) {
-        const channel = host.checkout;
-        return channel.methods.filter(
-          (m) =>
-            m.enabled &&
-            m.id !== 'balance' &&
-            (!channel.collectorMethods || channel.collectorMethods.includes(m.id)) &&
-            channel.channel(m.id) === 'alipay'
-        );
+  const { availablePayments, blockedPayments } = useMemo(() => {
+    const collector = product.collector;
+    const own = bootstrap?.tenant_payment_methods ?? [];
+    const all = bootstrap?.payment_methods ?? [];
+    const methods = collector
+      ? (host.checkout?.methods ?? [
+          { id: 'alipay', name: 'Alipay', enabled: 1, description: '' },
+          { id: 'epay_alipay', name: 'Epay · Alipay', enabled: 1, description: '' },
+          { id: 'epay_wxpay', name: 'Epay · WeChat Pay', enabled: 1, description: '' },
+        ])
+      : isPrivateProduct
+        ? own.length
+          ? own
+          : all.filter((m) => m.is_tenant_own)
+        : all.filter((m) => !m.is_tenant_own);
+    const availablePayments: BootstrapPayload['payment_methods'] = [];
+    const blockedPayments: { name: string; reason: Restriction }[] = [];
+    const cents = BigInt(Math.round(totalAmount * 100));
+    for (const m of methods) {
+      if (!m.enabled) continue;
+      if (m.id === 'balance') {
+        if (hasSignedInUser && !collector) availablePayments.push(m);
+        continue;
       }
-      const providers = product.collector.providers ?? [];
-      return [
-        { id: 'alipay', name: 'Alipay' },
-        { id: 'epay_alipay', name: 'Epay · Alipay' },
-        { id: 'epay_wxpay', name: 'Epay · WeChat Pay' },
-      ]
-        .filter((m) => providers.includes(m.id.split('_')[0]))
-        .map((m) => ({ ...m, enabled: 1, description: '' }));
+      if (collector && host.checkout?.collectorMethods && !host.checkout.collectorMethods.includes(m.id))
+        continue;
+      const provider =
+        host.checkout?.protocol?.(m.id) ?? (host.checkout?.channel(m.id) ?? m.id).split('_')[0];
+      const reason = paymentRestriction(provider, cents, {
+        collector: collector ? (collector.providers ?? []) : undefined,
+        walletOnly: !!effectiveGroupBuyMode || !!selectedCardId,
+      });
+      if (reason) blockedPayments.push({ name: m.name, reason });
+      else availablePayments.push(m);
     }
-    if (isPrivateProduct) {
-      const own = bootstrap?.tenant_payment_methods ?? [];
-      const available =
-        own.length > 0 ? own : (bootstrap?.payment_methods ?? []).filter((m) => Boolean(m.is_tenant_own));
-      return available.filter(
-        (m) =>
-          Boolean(m.enabled) &&
-          (m.id !== 'balance' || hasSignedInUser) &&
-          (m.id !== 'stripe' || totalAmount >= 5)
-      );
-    }
-    return (bootstrap?.payment_methods ?? []).filter(
-      (m) =>
-        ((!effectiveGroupBuyMode && !selectedCardId) || m.id === 'balance') &&
-        (m.id !== 'stripe' || totalAmount >= 5) &&
-        !m.is_tenant_own &&
-        (m.id !== 'balance' || hasSignedInUser) &&
-        Boolean(m.enabled)
-    );
+    return { availablePayments, blockedPayments };
   }, [
     bootstrap?.payment_methods,
     bootstrap?.tenant_payment_methods,
@@ -358,8 +349,7 @@ export function useCheckoutPricingPreview(params: {
   ]);
 
   const selectedPaymentObj = availablePayments.find((p) => p.id === paymentMethod) ?? null;
-  const paymentFeeRatePct =
-    paymentMethod === 'balance' || false ? 0 : Number(selectedPaymentObj?.fee_rate_pct || 0);
+  const paymentFeeRatePct = paymentMethod === 'balance' ? 0 : Number(selectedPaymentObj?.fee_rate_pct || 0);
   const paymentFeeAmount = computePaymentFee(totalAmount, paymentFeeRatePct);
   const payableWithFee = roundCurrency(totalAmount + paymentFeeAmount);
   const balanceInsufficient =
@@ -382,6 +372,7 @@ export function useCheckoutPricingPreview(params: {
     totalAmount,
     totalSaved,
     availablePayments,
+    blockedPayments,
     paymentFeeRatePct,
     paymentFeeAmount,
     payableWithFee,

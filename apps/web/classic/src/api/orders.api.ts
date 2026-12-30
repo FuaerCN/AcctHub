@@ -73,7 +73,8 @@ export const ordersApi = {
     query_password?: string;
     payment_method: string;
     coupon_code?: string;
-    use_promo_balance?: boolean;
+    promoCents?: string;
+    walletCents?: string;
     custom_inputs?: Record<string, string>;
     form?: FormAnswers;
     idempotency_key?: string;
@@ -92,7 +93,8 @@ export const ordersApi = {
         payload.group_buy_mode ||
         payload.form ||
         payload.coupon_code ||
-        payload.use_promo_balance ||
+        payload.promoCents ||
+        payload.walletCents ||
         Object.keys(payload.custom_inputs ?? {}).length
       )
         throw new Error('INVALID');
@@ -112,7 +114,7 @@ export const ordersApi = {
       (payload.payment_method !== 'balance' && !!payload.group_buy_mode) ||
       payload.spec_id ||
       (payload.coupon_code && payload.saleId) ||
-      payload.use_promo_balance ||
+      (payload.group_buy_mode && (payload.promoCents || payload.walletCents)) ||
       Object.keys(payload.custom_inputs ?? {}).length
     )
       throw new Error('INVALID');
@@ -142,10 +144,12 @@ export const ordersApi = {
           instant: payload.instant,
           form: payload.form,
           coupon: payload.coupon_code,
+          promoCents: payload.promoCents,
           expectedCents: payload.expectedCents,
           requestId: requestId(payload.idempotency_key),
         },
-        payload.payment_method
+        payload.payment_method,
+        payload.walletCents
       );
 
       return pending;
@@ -157,6 +161,7 @@ export const ordersApi = {
         instant: payload.instant,
         form: payload.form,
         coupon: payload.coupon_code,
+        promoCents: payload.promoCents,
         expectedCents: payload.expectedCents,
         requestId: requestId(payload.idempotency_key),
       }),

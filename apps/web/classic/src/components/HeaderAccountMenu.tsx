@@ -6,6 +6,7 @@ import { ChevronDown, LogOut, ReceiptText, ShieldCheck, Store, Wallet } from 'lu
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useI18n } from '../i18n';
+import { fundsText } from '../i18n/funds';
 import { useCommonModalsI18n } from '../i18n/namespaces/common-modals';
 import { prefetchAccountRoute } from '../lib/routePrefetch';
 import type { UserProfile } from '../types';
@@ -28,7 +29,8 @@ export function HeaderAccountMenu({
   onOpenBackend,
   onLogout,
 }: HeaderAccountMenuProps) {
-  const { messages: t } = useI18n();
+  const { messages: t, locale } = useI18n();
+  const funds = fundsText[locale];
   const m = useCommonModalsI18n();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -161,6 +163,16 @@ export function HeaderAccountMenu({
                 ¥{user.balance.toFixed(2)}
               </span>
             </div>
+            {user.hold && (
+              <div className="mt-2 text-xs break-words space-y-1" style={{ color: 'var(--ink-muted)' }}>
+                <p>
+                  {funds[2]} · ¥{user.hold.wallet.toFixed(2)} · {funds[3]} ¥{user.hold.promo.toFixed(2)}
+                </p>
+                <p>{user.hold.title}</p>
+                <p className="break-all">{user.hold.id}</p>
+                <p>{funds[4]}</p>
+              </div>
+            )}
           </div>
           {accountMenuItems.map((item) => {
             const ItemIcon = item.icon;

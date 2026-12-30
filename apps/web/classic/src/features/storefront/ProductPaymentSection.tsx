@@ -9,7 +9,9 @@ const LazyProductRestockBox = lazy(() =>
   import('./ProductRestockBox').then((m) => ({ default: m.ProductRestockBox }))
 );
 
-import { fmt } from '../../i18n';
+import type { Restriction } from '../../../../../../packages/contracts/payment-policy';
+import { fmt, useI18n } from '../../i18n';
+import { cartText } from '../../i18n/cart';
 import { useRiskControlI18n } from '../../i18n/namespaces/risk-control';
 import { useStorefrontI18n } from '../../i18n/namespaces/storefront';
 import { useDisplayCurrency } from '../../lib/currency';
@@ -17,7 +19,9 @@ import type { AgentTierInfo, PaymentMethod, UserProfile } from '../../types';
 
 interface ProductPaymentSectionProps {
   availablePayments: PaymentMethod[];
+  blockedPayments: { name: string; reason: Restriction }[];
   paymentMethod: string;
+  walletOption?: React.ReactNode;
   user: UserProfile | null;
   agentTier?: AgentTierInfo | null;
   couponInput: string;
@@ -51,7 +55,9 @@ interface ProductPaymentSectionProps {
 
 export const ProductPaymentSection = memo(function ProductPaymentSection({
   availablePayments,
+  blockedPayments,
   paymentMethod,
+  walletOption,
   user,
   agentTier,
   couponInput,
@@ -83,6 +89,7 @@ export const ProductPaymentSection = memo(function ProductPaymentSection({
   onRestockSubscribe,
 }: ProductPaymentSectionProps) {
   const sf = useStorefrontI18n();
+  const reasons = cartText[useI18n().locale];
   const rf = useRiskControlI18n();
   const { formatMoneyFixed } = useDisplayCurrency();
   const finalPayAmount = payableWithFee ?? totalAmount;
@@ -181,7 +188,18 @@ export const ProductPaymentSection = memo(function ProductPaymentSection({
             );
           })}
         </div>
+        {!!blockedPayments.length && !guestRequiresLogin && (
+          <details className="mt-3 text-xs leading-relaxed text-[var(--ink-muted)]">
+            <summary className="cursor-pointer">{reasons.options}</summary>
+            {blockedPayments.map(({ name, reason }) => (
+              <p key={name} className="mt-1">
+                {name} · {reasons[reason]}
+              </p>
+            ))}
+          </details>
+        )}
       </fieldset>
+      {walletOption}
 
       <div>
         <label htmlFor="order-coupon" className="block text-xs font-semibold mb-1">

@@ -2,12 +2,14 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { Registration } from '../../packages/branches/collection.ts';
+import { cartPlan, cartSelection } from '../../packages/contracts/payment-policy.ts';
 import { catalog, command, coupon, uuid } from '../../packages/contracts/store.ts';
 import { unavailable } from '../../packages/database/availability.ts';
 import { platformDatabase, tenantDatabase, withVisit } from '../../packages/database/scope.ts';
 import { grantAgent } from '../../packages/identity/agents.ts';
 import { channelGateways } from '../../packages/returns/channels.ts';
 import { channelCart, checkoutCart, reserveCart, walletCart } from '../../packages/store/cart.ts';
+import { planCart } from '../../packages/store/cart-plan.ts';
 import { cancelCheckout, currentCheckout, openCheckout, preflight } from '../../packages/store/checkout.ts';
 import { type Actor, buy, Conflict, finish } from '../../packages/store/index.ts';
 import { orderDetail, paymentIntent, paymentResults } from '../../packages/store/journey.ts';
@@ -61,7 +63,8 @@ import { installUsdt } from './usdt.ts';
 export function createApp(
   root: PostgresJsDatabase,
   channels = channelGateways(),
-  registrations?: Registration[]
+  registrations?: Registration[],
+  checkoutMethods = createCheckoutMethods()
 ) {
   const platform = platformDatabase(root);
   const db = tenantDatabase(root);
@@ -103,7 +106,7 @@ export function createApp(
   installContent(app, db);
   installBranches(app, platform, db, registrations);
   installPartnerships(app, platform);
-  installListings(app, platform, db);
+  installListings(app, platform, db, checkoutMethods);
   installLocales(app, db);
   installReturns(app, db, undefined, channels);
   installPartialRefunds(app, db, undefined, channels);
@@ -192,7 +195,6 @@ export function createApp(
     if (!input.success) return c.json({ code: 'INVALID' }, 400);
     return c.json(await preflight(db, c.get('actor'), input.data.sku, input.data.coupon));
   });
-  const checkoutMethods = createCheckoutMethods();
   app.get('/api/checkout/methods', (c) => {
     const { tenant, role } = c.get('actor');
     return c.json(checkoutMethods(tenant, role));
@@ -215,6 +217,11 @@ export function createApp(
     return c.json(await paymentResults(db, c.get('actor'), page.data, id.data));
   });
   app.get('/api/checkout', async (c) => c.json(await currentCheckout(db, c.get('actor'))));
+  app.get('/api/checkout/cart-plan', async (c) => {
+    const input = cartSelection.safeParse(c.req.query('skus')?.split(','));
+    if (!input.success) return c.json({ code: 'INVALID' }, 400);
+    return c.json(cartPlan.parse(await planCart(db, c.get('actor'), input.data)));
+  });
   app.post('/api/checkout/cart', async (c) => {
     const input = channelCart.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ code: 'INVALID' }, 400);

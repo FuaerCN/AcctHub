@@ -3,6 +3,7 @@ import type { Hono } from 'hono';
 import { z } from 'zod';
 import { coupon } from '../../packages/contracts/store.ts';
 import { allowance, credentials, type SignedIn, session } from '../../packages/identity/index.ts';
+import { guestMailbox, mailboxInput } from '../../packages/identity/mailbox.ts';
 import {
   createReceipt,
   linkedReceipts,
@@ -87,6 +88,17 @@ export function installPublicReceipts(app: App, db: Db) {
       return c.json(limited, 429);
     return (await createReceipt(db, tenant, data.data)) ? c.json({ token: secret }) : c.json(denied, 403);
   });
+  app.post('/api/guest/mailbox', async (c) => {
+    const input = mailboxInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json(invalid, 400);
+    const { slug } = input.data;
+    if (!enabled() || (mappedSlug(c.req.url) ?? slug) !== slug) return c.json(denied, 403);
+    const tenant = await shopTenant(db, slug);
+    if (!tenant) return c.json(denied, 403);
+    const result = await guestMailbox(db, tenant, input.data, clientAddress(c.req.raw) ?? 'local');
+    if (result === 'limited') return c.json(limited, 429);
+    return result ? c.json(result) : c.json(denied, 403);
+  });
   app.post('/api/guest/recover', async (c) => {
     const data = recover.safeParse(await c.req.json().catch(() => null));
     if (!data.success) return c.json(invalid, 400);
@@ -146,8 +158,9 @@ export async function scopedReceipt(
   if (!last.success || parts.length > 2) return;
   const owner =
     parts.length === 2 && /^[a-f0-9]{64}$/.test(parts[0]) ? await session(db, parts[0]) : undefined;
-  if (parts.length === 2 && !owner) return;
-  const a = await receiptActor(db, last.data, owner);
+  const recovered = parts.length === 2 && z.uuidv4().safeParse(parts[0]).success;
+  if (parts.length === 2 && !owner && !recovered) return;
+  const a = await receiptActor(db, recovered ? token : last.data, owner);
   if (!a) return;
   const target = path.slice('/api/'.length);
   if (

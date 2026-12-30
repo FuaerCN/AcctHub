@@ -13,20 +13,23 @@
 
 ## 公开入口与身份
 
-| 方法与路径                                                                                               | 用途                                                                                                                                            |
-| -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET `/readyz`                                                                                            | API 进程就绪状态，200 或 503，响应 `{ready}`                                                                                                    |
-| GET `/api/site`、`/api/shops/:slug`、`/api/shops/:slug/articles`                                         | 当前域名绑定、公开店铺与商品、文章。域名已绑定时限制店铺                                                                                        |
-| GET `/api/fx`                                                                                            | 参考汇率状态 `off`、`unavailable` 或 `ready`。可用时附 `quote` 与 `remainingMs`                                                                 |
-| POST `/api/auth/register`、`/api/auth/login`                                                             | `slug,email,password`。注册可带 `invite`，登录可带 `code`。若收到 `factorRequired: true`，补充验证器或恢复码后重试。成功返回 `token` 等身份信息 |
-| GET `/api/auth/mail`，POST `/api/auth/guest`                                                             | 邮件开关。游客先提交 `slug,email` 获取邮件，再带 `code` 验证。可选 `lang`                                                                       |
-| POST `/api/auth/mail/{request,reset}`                                                                    | 前者请求找回码，后者加 `reset,password` 和必要的 `code`                                                                                         |
-| GET `/api/oidc/status`、`/api/oidc/callback`，POST `/api/oidc/{start,complete}`，DELETE `/api/oidc/link` | [OIDC 登录与绑定](../packages/oidc/README.md)。写操作检查 Origin，绑定和解绑需要本站会话                                                        |
-| GET `/api/auth/me`、`/api/auth/security`，DELETE `/api/auth/sessions/:id`                                | 以下需会话。查询身份、安全状态与撤销会话                                                                                                        |
-| POST `/api/auth/{logout,password}`、`/api/auth/mfa/{start,confirm,disable}`                              | 注销、修改密码、启用或停用验证器。改密传 `currentPassword,newPassword` 和必要的 `code`                                                          |
+| 方法与路径                                                                                               | 用途                                                                                                                                                                                                                                                       |
+| -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET `/readyz`                                                                                            | API 进程就绪状态，200 或 503，响应 `{ready}`                                                                                                                                                                                                               |
+| GET `/api/site`、`/api/shops/:slug`、`/api/shops/:slug/articles`                                         | 当前域名绑定、公开店铺与商品、文章。域名已绑定时限制店铺                                                                                                                                                                                                   |
+| GET `/api/fx`                                                                                            | 参考汇率状态 `off`、`unavailable` 或 `ready`。可用时附 `quote` 与 `remainingMs`                                                                                                                                                                            |
+| POST `/api/auth/register`、`/api/auth/login`                                                             | `slug,email,password`。注册可带 `invite`，登录可带 `code`。若收到 `factorRequired: true`，补充验证器或恢复码后重试。成功返回 `token` 等身份信息                                                                                                            |
+| GET `/api/auth/mail`，POST `/api/auth/guest`                                                             | 邮件开关。游客先提交 `slug,email` 获取邮件，再带 `code` 验证。可选 `lang`                                                                                                                                                                                  |
+| POST `/api/guest/mailbox`                                                                                | 需启用邮件。提交 `slug,email,lang` 发一次性查单码，再带 `code` 取回 `access,seconds,items,more`。续页带 `access,before`（上页最后一个 buyer），退出带 `access,close:true`。查单授权仅通过 Bearer `access.buyer` 用于对应游客单，详见[游客购买](guest.md)。 |
+| POST `/api/auth/mail/{request,reset}`                                                                    | 前者请求找回码，后者加 `reset,password` 和必要的 `code`                                                                                                                                                                                                    |
+| GET `/api/oidc/status`、`/api/oidc/callback`，POST `/api/oidc/{start,complete}`，DELETE `/api/oidc/link` | [OIDC 登录与绑定](../packages/oidc/README.md)。写操作检查 Origin，绑定和解绑需要本站会话                                                                                                                                                                   |
+| GET `/api/auth/me`、`/api/auth/security`，DELETE `/api/auth/sessions/:id`                                | 以下需会话。查询身份、安全状态与撤销会话                                                                                                                                                                                                                   |
+| POST `/api/auth/{logout,password}`、`/api/auth/mfa/{start,confirm,disable}`                              | 注销、修改密码、启用或停用验证器。改密传 `currentPassword,newPassword` 和必要的 `code`                                                                                                                                                                     |
 
 ## 收银台与售后
 
+- `GET /api/checkout/cart-plan?skus=...` 按逗号分隔的 1 至 50 个不同 SKU 查询本店会员支付分组。返回分组商品与分价、收款主体、拆单原因及各支付协议的限制。对照店铺已启用渠道展示，未列出的商品不可合并。预检不预留库存，不返回渠道商户资料。
+- `POST /api/orders/cart` 用 `id,items` 发起钱包合并购买。`POST /api/checkout/cart` 用 `items` 和可选的 `collector` 预留外部合并支付。每组 2 至 10 个不同规格，逐件传 `requestId,sku,expectedCents,instant`。外部支付按服务端返回的主请求号和整组金额执行，取消释放整组。
 - `POST /api/checkout/preflight` 提交 `sku` 和可选的 `coupon`。返回基础报价、余额、可售数、期限、表单要求、能否预留及是否预计审核。试算不生成订单。
 - `GET /api/checkout/results?page=0` 每页 10 笔预留，传 `id` 精确查询购买请求号。`GET /api/refunds?checkout=<购买请求号>` 定位本人的关联退款。
 - `GET /api/orders/:id` 用订单号读取本人的商城订单、交付快照、最近售后动作和补偿。
@@ -107,6 +110,7 @@
 - `GET /api/manage/{card,mfa,mail}-keys` 返回本店当前版本、待处理数与可切换版本。管理员提交 `POST /api/manage/{card,mfa,mail}-keys` 的 version、next。每次最多处理 50 行，版本相等时继续当前轮换。
 - `POST /api/audit/export` 记录 area（audit 或 finance）及导出行数 count，前端得到确认后再生成文件。
 - `GET /api/finance/statements` 返回最近 30 批核对结果。管理员可 POST 同一路径上传[标准日结单](integrations.md)。`POST /api/finance/statements/period` 使用 from、to 和 close 执行[期间核对或关账](closing.md)。
+- `POST /api/finance/statements?preview=1` 限管理员。提交与日结相同的 JSON，只读返回本地笔数、渠道笔数、差异数与至多 20 条脱敏差异样本，按分列出双方金额。确认时使用不带预览参数的日结接口重新核对。
 - `GET /api/tiers` 查询等级。管理员使用 `POST /api/tiers/config` 设定价格、直接奖励与让利。用户通过 `POST /api/tiers/upgrade` 明确确认单次升级。
 - 普通购买可传 promoCents。试算与退款见[消费金规则](../packages/referrals/README.md)。选号规则 premiums 按库存编号映射到 label 和 extra（非负分字符串），最多 100 项。
 - 分销余额与批量请求见[分销 API](../packages/reseller/README.md)。采购参考量见 `GET /api/upstream/availability`。

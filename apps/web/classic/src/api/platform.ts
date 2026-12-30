@@ -42,7 +42,7 @@ export function key(value: string) {
 }
 export async function identify(token: string, signal?: AbortSignal): Promise<UserProfile> {
   const me = await api(person, token, '/auth/me', { signal });
-  const wallet = await api(z.object({ balance: z.string() }), token, '/store', { signal });
+  const wallet = await api(catalog, token, '/store', { signal });
   return {
     id: key(me.buyer),
     buyer: me.buyer,
@@ -50,6 +50,16 @@ export async function identify(token: string, signal?: AbortSignal): Promise<Use
     display_name: me.displayName ?? me.email.split('@')[0],
     role: me.role === 'member' ? 'user' : me.role,
     balance: yuan(wallet.balance),
+    promo_balance: yuan(wallet.promoBalance),
+    hold:
+      wallet.checkout && (Number(wallet.checkout.walletHeld) || wallet.checkout.promoCents)
+        ? {
+            id: wallet.checkout.requestId,
+            title: wallet.checkout.title,
+            wallet: yuan(wallet.checkout.walletHeld ?? '0'),
+            promo: yuan(wallet.checkout.promoCents ?? '0'),
+          }
+        : undefined,
   };
 }
 export async function enter(input: {

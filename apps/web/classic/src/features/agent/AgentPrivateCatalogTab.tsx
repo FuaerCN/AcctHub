@@ -7,7 +7,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentPrivateProductItem } from '../../api/tenant-agent.api';
 import { BrandBadge } from '../../components/BrandIcon';
 import { openConfirm } from '../../components/ConfirmDialog';
-import { ListingDesk } from '../../components/ListingDesk';
+import { ListingCheck, ListingDesk } from '../../components/ListingDesk';
 import { PaginationBar } from '../../components/ui/PaginationBar';
 import { fmt } from '../../i18n';
 import { useAdminAgentsI18n } from '../../i18n/namespaces/admin-agents';
@@ -309,6 +309,7 @@ export function AgentPrivateCatalogTab({
                       /{p.slug}
                       {p.subtitle ? ` · ${p.subtitle}` : ''}
                     </div>
+                    <ListingCheck sku={p.slug} branch />
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">

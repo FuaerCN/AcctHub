@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import type { BuyCommand } from '../contracts/store.ts';
+import { holdFunds, releaseFunds } from './checkout-holds.ts';
 import { Conflict } from './conflict.ts';
 import { releaseSupply, reserveSupply } from './consignment.ts';
 import { pendingQuota } from './controls.ts';
@@ -56,7 +57,7 @@ export async function lockedCheckout(tx: Db, { tenant, buyer }: Actor, input: Bu
 export async function currentCheckout(tx: Db, { tenant, buyer }: Actor) {
   const [row] =
     await tx.execute(sql`select collector,request_id as "requestId",sku,title,kind,list_price::text as retail,discount::text,case when cart_head is null then price::text else (select sum(i.price)::text from checkouts i where (i.tenant,i.buyer,i.cart_head)=(h.tenant,h.buyer,h.request_id)) end as "expectedCents",
-    instant,coupon,nullif(promo_cents,0)::text as "promoCents",warranty_days as "warrantyDays",expires_at as "expiresAt",
+    coalesce((select cents from ledger_balances where tenant=h.tenant::text and account='held_wallet:'||h.buyer),0)::text as "walletHeld",instant,coupon,nullif(promo_cents,0)::text as "promoCents",warranty_days as "warrantyDays",expires_at as "expiresAt",
     greatest(0,ceil(extract(epoch from expires_at-clock_timestamp())))::int as "secondsLeft"
     from checkouts h where (cart_head is null or cart_head=request_id) and tenant=${tenant} and buyer=${buyer} and state='pending' and expires_at>clock_timestamp()`);
   return row ?? null;
@@ -72,6 +73,7 @@ async function release(tx: Db, head: Pending, state: 'cancelled' | 'expired') {
 async function releaseOne(tx: Db, h: Pending, state: 'cancelled' | 'expired') {
   const { tenant, buyer, sku, coupon } = h;
   await releaseSupply(tx, tenant, buyer, h.request_id);
+  await releaseFunds(tx, h, h.request_id);
   await tx.execute(
     sql`update offers set available=available+1,version=version+1 where tenant=${tenant} and sku=${sku}`
   );
@@ -186,6 +188,7 @@ export async function openCheckout(
     if (cartHead && supply) throw new Conflict('INVALID');
     await tx.execute(sql`insert into checkouts(cart_head,withheld,collector,supply_order,source_address,instant,list_price,tenant,buyer,request_id,sku,title,kind,price,cost,discount,coupon,promo_cents,warranty_days)
       values(${cartHead ?? null},${input.acceptStandby ?? false},${input.collector ?? null},${supply},${address ?? null},${item.instant},${item.retail},${tenant},${buyer},${input.requestId},${input.sku},${item.title},${item.kind},${price},${item.cost},${discount},${input.coupon ?? null},${input.promoCents ?? '0'},${item.warranty_days})`);
+    if (input.promoCents) await holdFunds(tx, actor, input.requestId, 'promo', BigInt(input.promoCents));
     await tx.execute(
       sql`update offers set available=available-1,version=version+1 where tenant=${tenant} and sku=${input.sku}`
     );
@@ -217,8 +220,10 @@ export function preflight(db: Db, actor: Actor, sku: string, coupon?: string) {
         price: string;
         days: number;
         review: string;
+        cap: string;
+        credit: string;
       }>(sql`
-   select saleable_stock(o.tenant,o.sku) as available,o.kind,t.paused,o.instant,o.warranty_days as warranty,
+   select (select coalesce(max(cents),0)::text from ledger_balances where tenant=o.tenant::text and account=${`promo:${buyer}`}) as credit,greatest(o.cost,1)::text as cap, saleable_stock(o.tenant,o.sku) as available,o.kind,t.paused,o.instant,o.warranty_days as warranty,
    retail_price(o.tenant,${buyer},o.price,o.cost,o.member_bps)::text as price,
    coalesce((select cents from ledger_balances where tenant=o.tenant::text and account=${`wallet:${buyer}`}),0)::text as balance,
    coalesce((select jsonb_array_length(fields)>0 from purchase_forms where tenant=o.tenant and sku=o.sku order by revision desc limit 1),false) as "hasForm",
@@ -237,8 +242,19 @@ export function preflight(db: Db, actor: Actor, sku: string, coupon?: string) {
       )
         throw new Conflict('SOLD_OUT');
       const total = coupon ? (await previewSale(tx, actor, sku, coupon)).price : row.price;
+      const { cap, credit, ...summary } = row;
+      // 以折后全额对应的服务费保守预留，实际成交仍按扣减消费金后的实付核算。
+      const [fees] =
+        BigInt(credit) > 0n
+          ? await tx.execute<{ amount: string }>(
+              sql`select listing_fee(${tenant},${sku},${total}::bigint)::text as amount`
+            )
+          : [];
+      const margin = BigInt(total) - BigInt(cap) - BigInt(fees?.amount ?? 0);
+      const promo = BigInt(credit) < margin ? BigInt(credit) : margin;
       return {
-        ...row,
+        ...summary,
+        promoAvailable: String(promo > 0n ? promo : 0n),
         price: total,
         review: BigInt(row.review) > 0n && BigInt(total) >= BigInt(row.review),
         reservable: row.kind !== 'card' || (await reservable(tx, tenant, sku)),

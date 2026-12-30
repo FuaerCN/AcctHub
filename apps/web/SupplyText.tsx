@@ -1,4 +1,25 @@
 const translations = {
+  verifySupply: [
+    '先查清待核对采购，避免重复进货。',
+    '先查清待核對採購，避免重複進貨。',
+    'Resolve pending purchases before restocking.',
+    '重複仕入れを避けるため未確認の取引を確認してください。',
+    '중복 매입 전에 미확정 매입을 확인하세요.',
+  ],
+  gather: [
+    '样本不足，暂不建议调整来源顺序。',
+    '樣本不足，暫不建議調整來源順序。',
+    'Too few samples to change source priority.',
+    'サンプル不足のため仕入先の優先順は維持してください。',
+    '표본이 부족해 공급처 순서 유지를 권합니다.',
+  ],
+  compare: [
+    '请复核故障批次和拒单，再比较同规格备用来源的成本与时效。',
+    '請複核故障批次和拒單，再比較同規格備用來源的成本與時效。',
+    'Review faulty batches and rejected orders, then compare equivalent sources by cost and lead time.',
+    '不良ロットと拒否注文を確認し、同一仕様の候補の原価と納期を比較してください。',
+    '불량 재고와 거절 주문을 확인한 뒤 동일 사양 대체 공급처의 비용과 납기를 비교하세요.',
+  ],
   delivery: ['零售交付', '零售交付', 'Retail delivery', '小売の納品', '소매 배송'],
   keep: ['不修改', '不修改', 'Unchanged', '変更なし', '변경 없음'],
   manual: ['确认后领取', '確認後領取', 'Claim manually', '手動受取', '직접 수령'],

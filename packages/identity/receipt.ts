@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { sendGuestCode } from '../mail/index.ts';
 import { hash, type SignedIn, verify } from './index.ts';
+import { mailboxScope } from './mailbox.ts';
 
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 export type ReceiptActor = {
@@ -43,10 +44,12 @@ export async function createReceipt(
   });
 }
 export async function receiptActor(db: Db, token: string, owner?: SignedIn) {
+  const [mailbox, buyer] = token.split('.');
   const [row] =
     await db.execute<ReceiptActor>(sql`select r.tenant,r.buyer,t.slug,r.email,r.sku as "receiptSku",a.role
  from guest_receipts r join tenants t using(tenant) join accounts a using(tenant,buyer)
- where ${owner ? sql`r.tenant=${owner.tenant} and r.member=${owner.buyer} and r.buyer=${token}` : sql`r.digest=${digest(token)}`}
+ ${buyer ? sql`join checkouts c using(tenant,buyer,request_id)` : sql``}
+ where ${buyer ? sql`r.buyer=${buyer} and ${mailboxScope(mailbox)}` : owner ? sql`r.tenant=${owner.tenant} and r.member=${owner.buyer} and r.buyer=${token}` : sql`r.digest=${digest(token)}`}
  and not a.suspended and a.role='member' and a.password_hash='receipt'`);
   return row;
 }

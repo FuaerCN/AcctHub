@@ -164,6 +164,9 @@ const funds = z.object({
     fee: cents,
     estimate: cents,
     processing: cents.nullable(),
+    collector: z.string().nullable(),
+    cart: z.uuid().nullable(),
+    channelTotal: cents.nullable(),
     external: cents,
     wallet: cents,
     provider: z.string().nullable(),
@@ -414,7 +417,7 @@ function Case({ item, selectOrder, ...props }: Panel & { item: z.infer<typeof in
           </>
         ) : (
           <>
-            {help.guide} · {help.steps[item.reason]}
+            {item.reason === 'unknown' ? help.verify : help.manual} · {help.guide} · {help.steps[item.reason]}
           </>
         )}
       </p>
@@ -682,7 +685,7 @@ function Customers(props: Panel) {
     </>
   );
 }
-function OrderFunds({ id, lang, t, session }: Common & { id: string }) {
+export function OrderFunds({ id, lang, t, session }: Common & { id: string }) {
   const w = deskWords(lang);
   const { data, error } = useDesk(funds, session, `orders/${id}`);
   if (error) return <p role="alert">{t[issue(error)]}</p>;
@@ -706,6 +709,16 @@ function OrderFunds({ id, lang, t, session }: Common & { id: string }) {
         {t.netFee} {money(o.fee)} · {t.estimatedFee} {money(o.estimate)} · {t.actualFee}{' '}
         {o.processing === null ? '—' : money(o.processing)}
       </p>
+      {o.collector && (
+        <p>
+          {w.external} · {o.collector}
+        </p>
+      )}
+      {o.cart && o.channelTotal && (
+        <p>
+          {w.receipt} · {money(o.channelTotal)} · <code>{o.cart}</code>
+        </p>
+      )}
       {o.receipt && (
         <p>
           {o.provider} · {w.receipt} <code>{o.receipt}</code> · {w.returns} {o.returnState ?? '—'}

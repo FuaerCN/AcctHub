@@ -60,6 +60,37 @@ export async function dailyReport(
     GROUP BY GROUPING SETS ((day),()) ORDER BY day DESC NULLS FIRST`);
   return daily;
 }
+// 店铺损益沿用日报口径，另列费用构成。时间范围为 UTC 左闭右开，退款和采购冲正只计一次。
+export async function operatingStatement(
+  tx: PostgresJsDatabase,
+  tenant: string,
+  range: z.infer<typeof period>
+) {
+  const [total] = await dailyReport(tx, tenant, range);
+  const [parts] = await tx.execute(sql`
+ with entries as (
+   select debit,credit,cents from ledger_entries where tenant=${tenant}
+    and posted_at>=${range.from}::date::timestamp at time zone 'UTC'
+    and posted_at<${range.to}::date::timestamp at time zone 'UTC'
+ ), expense as (
+   select account,sum(value) as amount from entries
+   cross join lateral (values(debit,cents),(credit,-cents)) as lines(account,value)
+   where account in ('cost_of_sales','processing_expense','warranty_cost','service_cost','promo_expense','voucher_expense','service_expense')
+   group by account
+ )
+ select
+  (select coalesce(sum(cents),0)::text from entries where debit='sales') as reversed,
+  coalesce(sum(amount) filter(where account='cost_of_sales'),0)::text as merchandise,
+  coalesce(sum(amount) filter(where account='processing_expense'),0)::text as processing,
+  coalesce(sum(amount) filter(where account in ('warranty_cost','service_cost')),0)::text as support,
+  coalesce(sum(amount) filter(where account in ('promo_expense','voucher_expense')),0)::text as marketing,
+  (coalesce(sum(amount) filter(where account='service_expense'),0)+
+   (select coalesce(sum(expense),0) from owner_fee_expenses where tenant=${tenant}
+     and posted_at>=${range.from}::date::timestamp at time zone 'UTC'
+     and posted_at<${range.to}::date::timestamp at time zone 'UTC'))::text as fees
+ from expense`);
+  return { ...total, ...parts };
+}
 /** 按入账日归属。充值、打款与采购是资金流动，和确认收入及销售成本分开显示。 */
 export function reports(db: PostgresJsDatabase, tenant: string, { from, to }: z.infer<typeof period>) {
   return db.transaction(

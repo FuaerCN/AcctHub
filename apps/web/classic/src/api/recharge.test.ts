@@ -93,6 +93,44 @@ it('链上同金额订单按本人、网络、请求标识绑定精确尾数', a
   expect(calls).toEqual(['/api/usdt/quote', '/api/usdt']);
 });
 
+it('混合支付区分成交额与渠道金额，刷新只恢复原来的补差请求', async () => {
+  const command = {
+    sku: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+    expectedCents: '1000',
+    promoCents: '100',
+  };
+  const held = {
+    ...command,
+    kind: 'card',
+    title: '数字授权',
+    retail: null,
+    discount: '0',
+    coupon: null,
+    expiresAt: new Date(Date.now() + 60000).toISOString(),
+    secondsLeft: 60,
+    instant: false,
+    warrantyDays: 0,
+  };
+  const intent = { requestId: crypto.randomUUID(), cents: '600' };
+  const receipt = { id: crypto.randomUUID(), url: 'https://checkout.stripe.com/pay' };
+  const calls = endpoint([
+    held,
+    intent,
+    receipt,
+    { ...held, walletHeld: '300' },
+    { items: [{ payments: [{ provider: 'stripe', method: '', state: 'pending', cents: '600' }] }] },
+    intent,
+    receipt,
+  ]);
+  await expect(startCheckout('test', command, 'stripe', '401')).rejects.toThrow('INVALID');
+  const first = await startCheckout('test', command, 'stripe', '300');
+  expect(first.order.total_amount).toBe(10);
+  expect(first.payment_intent.amount_cny).toBe(6);
+  const resumed = await resumeCheckout('test', command.requestId);
+  expect(resumed?.payment_intent).toEqual(first.payment_intent);
+  expect(calls.filter((v) => v.endsWith('/payments'))).toHaveLength(2);
+});
 it('商品直接支付先锁价，核单后按支付分配结果区分履约与待退款', async () => {
   const sku = crypto.randomUUID(),
     id = crypto.randomUUID(),
@@ -179,7 +217,7 @@ it('平台代收不得切换其他渠道，锁价与恢复时核对原支付主�
   const calls = endpoint([
     { ...held, collector: null },
     held,
-    { items: [{ payments: [{ provider: 'stripe', method: '', state: 'pending' }] }] },
+    { items: [{ payments: [{ provider: 'stripe', method: '', state: 'pending', cents: '500' }] }] },
   ]);
   await expect(startCheckout('test', command, 'stripe')).rejects.toThrow('FORBIDDEN');
   await expect(startCheckout('test', command, 'alipay')).rejects.toThrow('CONFLICT');

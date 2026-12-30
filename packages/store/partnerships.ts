@@ -3,7 +3,9 @@ import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
 import { Conflict } from './conflict.ts';
+import { economySnapshot } from './economy.ts';
 import type { Actor } from './index.ts';
+import { changePrice, type priceInput } from './supply-price.ts';
 
 const amount = z.string().regex(/^[1-9]\d{0,11}$/);
 export const invitation = z.strictObject({
@@ -42,6 +44,23 @@ async function merchant(tx: Db, a: Actor, write = false) {
   return shop;
 }
 
+export function shopEconomy(db: Db, a: Actor, days: 7 | 30 | 90) {
+  return db.transaction(
+    async (tx) => {
+      const { balance } = await merchant(tx, a);
+      return economySnapshot(tx, a.tenant, balance, days);
+    },
+    { isolationLevel: 'repeatable read', accessMode: 'read only' }
+  );
+}
+
+export function priceDecision(db: Db, a: Actor, id: string, input: z.infer<typeof priceInput>) {
+  return db.transaction(async (tx) => {
+    if ((await merchant(tx, a, true)).paused && input.action !== 'cancel') throw new Conflict('PAUSED');
+    return changePrice(tx, a, id, input);
+  });
+}
+
 // 真实可售量逐级取最小值。同一来源即使授权多个店铺，也只在成交时占用一次。
 export async function partnershipList(db: Db, a: Actor) {
   return db.transaction(
@@ -55,7 +74,9 @@ export async function partnershipList(db: Db, a: Actor) {
    order by o.title,o.sku`);
       const contracts =
         await tx.execute(sql`select r.id,r.version,s.slug as supplier,t.slug as retailer,r.source,o.title,o.category,r.sku,r.cents::text,
-   r.units,r.used,r.depth,r.warranty,r.expires,r.state,r.terms,r.response_hours as "responseHours",r.refund_days as "refundDays",r.settlement_days as "settlementDays",r.extra_days as "extraDays",r.retailer=${a.tenant} as incoming,case when s.paused or r.state='ended' or r.expires<=now() or o.cost>r.cents or o.variant<>r.variant or o.warranty_days<r.warranty then 0
+   case when q.id is not null then jsonb_build_object('id',q.id,'cents',q.cents::text,'starts',q.starts,'state',q.state,
+     'spread',(d.price-listing_fee(d.tenant,d.sku,d.price)-q.cents)::text) end as adjustment,
+   r.units,r.used,r.depth,r.warranty,coalesce(q.valid_until,r.expires) as expires,r.state,r.terms,r.response_hours as "responseHours",r.refund_days as "refundDays",r.settlement_days as "settlementDays",r.extra_days as "extraDays",r.retailer=${a.tenant} as incoming,case when s.paused or r.state='ended' or r.expires<=now() or o.cost>r.cents or o.variant<>r.variant or o.warranty_days<r.warranty then 0
    else least(r.units-r.used,saleable_stock(r.supplier,r.source)) end as stock,
    case when not s.paused and d.sku is not null and d.archived_at is null and r.state='active' and r.expires>now() and o.published and not o.restricted then
     jsonb_build_object('follows',d.follows,'local',jsonb_build_object('title',d.title,'category',d.category,'description',d.description,'cover',d.cover,'priority',d.priority,'revision',d.version),
@@ -64,6 +85,7 @@ export async function partnershipList(db: Db, a: Actor) {
    from supply_agreements r join tenants s on s.tenant=r.supplier join tenants t on t.tenant=r.retailer
    join offers o on o.tenant=r.supplier and o.sku=r.source
    left join offers d on d.tenant=r.retailer and d.sku=r.sku and d.tenant=${a.tenant}
+   left join supply_price_changes q on q.agreement=r.id and r.state='active' and q.state in ('pending','scheduled')
    where r.supplier=${a.tenant} or r.retailer=${a.tenant}
    order by r.proposed_at desc,r.id`);
       const orders = await tx.execute(sql`select s.id, a.version, o.title, t.slug as partner, s.cents::text,
@@ -105,8 +127,9 @@ async function validateChain(
     if (visited.has(shop)) throw new Conflict('INVALID');
     visited.add(shop);
     const [upstream] = await tx.execute<{ supplier: string; source: string; allowed: boolean }>(sql`
-     select supplier,source,state='active' and expires>=${expires}::timestamptz and depth>=${depth + level} as allowed
-     from supply_agreements where retailer=${shop} and sku=${sku} for share`);
+     select supplier,source,state='active' and expires>clock_timestamp() and
+     coalesce((select c.valid_until from supply_price_changes c where c.agreement=a.id and c.state='scheduled'),expires)>=${expires}::timestamptz and depth>=${depth + level} as allowed
+     from supply_agreements a where retailer=${shop} and sku=${sku} for share`);
     if (!upstream) return;
     if (!upstream.allowed) throw new Conflict('FORBIDDEN');
     shop = upstream.supplier;

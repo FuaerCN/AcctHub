@@ -6,6 +6,7 @@ import type { BootstrapPayload, PaymentIntentInfo } from './types';
 export interface HostedCheckout {
   methods: BootstrapPayload['payment_methods'];
   collectorMethods?: readonly string[];
+  protocol?(name: string): string;
   channel(name: string): string;
   prepare(id: string, method: string | undefined, title: string): void;
   Cashier: ComponentType<{
@@ -18,6 +19,7 @@ export interface HostedCheckout {
 interface StorefrontHost {
   Banner?: ComponentType<{ lang: string; session: string; exit: () => void }>;
   Login?: ComponentType<{ signIn: (authenticate: () => Promise<string>) => void }>;
+  orderCode?: (request: { slug: string; email: string; lang: string }) => Promise<string>;
   branchSession?: (token: string) => Promise<{ token: string; slug: string }>;
   checkout?: HostedCheckout;
   topup?: {

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { formatCny } from '../../packages/money';
 import { askDecision } from './decision';
 import { Notice, type Props, post } from './fields';
+import { type RefundSale, refundProgress } from './refund-progress';
 import { api, issue } from './shop';
 
 const labels = {
@@ -18,6 +19,10 @@ const labels = {
     cents: '独立补偿（分）',
     grant: '发放钱包补偿',
     title: '退款进度',
+    settled: '已退回',
+    outstanding: '待退回',
+    promo: '消费金',
+    channel: '原渠道已退',
     waiting: '待审核',
     processing: '原路处理中',
     returned: '已原路退回',
@@ -40,6 +45,10 @@ const labels = {
     cents: '獨立補償（分）',
     grant: '發放錢包補償',
     title: '退款進度',
+    settled: '已退回',
+    outstanding: '待退回',
+    promo: '消費金',
+    channel: '原管道已退',
     waiting: '待審核',
     processing: '原路處理中',
     returned: '已原路退回',
@@ -62,6 +71,10 @@ const labels = {
     cents: 'Separate compensation (CNY cents)',
     grant: 'Credit wallet',
     title: 'Refund progress',
+    settled: 'Refunded',
+    outstanding: 'Outstanding',
+    promo: 'Store credit',
+    channel: 'Returned by provider',
     waiting: 'Awaiting review',
     processing: 'Returning to original method',
     returned: 'Returned to original method',
@@ -84,6 +97,10 @@ const labels = {
     cents: '別途補償（分）',
     grant: '残高に補償',
     title: '返金状況',
+    settled: '返金済み',
+    outstanding: '未返金',
+    promo: 'ストアクレジット',
+    channel: '決済元に返金済み',
     waiting: '審査待ち',
     processing: '元の決済方法へ返金中',
     returned: '元の決済方法へ返金済み',
@@ -106,6 +123,10 @@ const labels = {
     cents: '별도 보상(펀)',
     grant: '지갑 보상',
     title: '환불 진행',
+    settled: '환불 완료',
+    outstanding: '미환불',
+    promo: '스토어 크레딧',
+    channel: '원 결제 수단 환불 완료',
     waiting: '검토 대기',
     processing: '원 결제 수단 처리 중',
     returned: '원 결제 수단 환불 완료',
@@ -141,7 +162,16 @@ export function RefundQueue({
   checkout,
   showEmpty,
   readOnly,
-}: Props & { lang: string; checkout?: string; showEmpty?: boolean; readOnly?: boolean }) {
+  sale,
+  help,
+}: Props & {
+  lang: string;
+  checkout?: string;
+  showEmpty?: boolean;
+  readOnly?: boolean;
+  sale?: RefundSale;
+  help?: { hint: string; label: string; open: () => void };
+}) {
   const w = service(lang);
   const client = useQueryClient();
   const list = useQuery({
@@ -182,9 +212,40 @@ export function RefundQueue({
       </p>
     );
   if (!list.data?.length) return showEmpty ? <p role="status">{list.isPending ? t.busy : t.empty}</p> : null;
+  const totals = refundProgress(sale, list.data);
   return (
     <section>
       <h3>{w.title}</h3>
+      {totals && (
+        <div role="status" className="space-y-1 break-words text-sm">
+          <b>
+            {w.settled} ¥{formatCny(totals.settled)} · {w.outstanding} ¥{formatCny(totals.outstanding)}
+          </b>
+          {totals.wallet > 0n && (
+            <p>
+              {w.wallet} · ¥{formatCny(totals.wallet)}
+            </p>
+          )}
+          {totals.promo > 0n && (
+            <p>
+              {w.promo} · {w.settled} ¥{formatCny(totals.promo)}
+            </p>
+          )}
+          {totals.channel > 0n && (
+            <p>
+              {w.channel} · ¥{formatCny(totals.channel)}
+            </p>
+          )}
+        </div>
+      )}
+      {help && list.data.some((row) => row.status === 'failed') && (
+        <div role="alert">
+          <p>{help.hint}</p>
+          <button type="button" onClick={help.open}>
+            {help.label}
+          </button>
+        </div>
+      )}
       <button type="button" disabled={list.isFetching} onClick={() => void list.refetch()}>
         {t.refresh}
       </button>

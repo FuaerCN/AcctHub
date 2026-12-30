@@ -1,9 +1,11 @@
 import { type SetStateAction, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { paymentRestriction } from '../../../../../../packages/contracts/payment-policy';
 import { guestCheckout, guestReceipts } from '../../api/guest-checkout';
 import { ApiRequestError, getCurrentHostScope } from '../../api/http';
 import { type CheckoutResult, ordersApi } from '../../api/orders.api';
 import { openConfirm } from '../../components/ConfirmDialog';
+import { host } from '../../host';
 import { fmt, useI18n } from '../../i18n';
 import { collectionText } from '../../i18n/collection';
 import { useStorefrontI18n } from '../../i18n/namespaces/storefront';
@@ -134,7 +136,16 @@ export function useProductCheckout({
   });
 
   const collector = appliedCoupon ? appliedCoupon.collector : product.collector;
-  const usePromoBalance = !collector && promoSelected;
+  const [mixed, setMixed] = useState(false);
+  const allowCredit =
+    !!user &&
+    user.role !== 'agent' &&
+    !product.is_private &&
+    !product.owner_agent_id &&
+    !collector &&
+    groupBuyMode === 'regular' &&
+    !product.allow_card_selection;
+  const usePromoBalance = allowCredit && promoSelected;
   const appliedCouponCode = appliedCoupon?.code ?? '';
   const customInputsJson = useMemo(
     () => JSON.stringify(Object.entries(customInputs).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
@@ -150,7 +161,7 @@ export function useProductCheckout({
         scope: checkoutKey,
         specId: selectedSpecId,
         quantity,
-        paymentMethod,
+        paymentMethod: mixed ? `${paymentMethod}-wallet` : paymentMethod,
         groupBuyMode,
         groupBuyCode,
         selectedCardId,
@@ -200,6 +211,7 @@ export function useProductCheckout({
     setQuantity(nextQuantity);
     setQueryPassword('');
     setUsePromoBalance(false);
+    setMixed(false);
     setCustomInputs({});
     setSubmitError('');
     invalidateCouponState(true);
@@ -278,6 +290,7 @@ export function useProductCheckout({
       setSubmitError('');
       if (prevUser.id !== null) {
         setUsePromoBalance(false);
+        setMixed(false);
         const curEmail = contactEmailRef.current;
         if (!curEmail || curEmail === prevUser.email) {
           autoFilledEmailRef.current = userEmail || null;
@@ -355,6 +368,22 @@ export function useProductCheckout({
     setPaymentMethod(preferred.id);
   }, [pricing.availablePayments, paymentMethod]);
 
+  const walletPart =
+    user &&
+    !collector &&
+    paymentMethod !== 'balance' &&
+    paymentMethod &&
+    groupBuyMode === 'regular' &&
+    !product.allow_card_selection &&
+    user.balance > 0 &&
+    user.balance < pricing.totalAmount &&
+    !paymentRestriction(
+      host.checkout?.protocol?.(paymentMethod) ?? paymentMethod.split('_')[0],
+      BigInt(Math.round(pricing.totalAmount * 100) - Math.round(user.balance * 100)),
+      {}
+    )
+      ? user.balance
+      : 0;
   const handleApplyCoupon = () =>
     applyCouponWithContext({
       preCouponTotal: pricing.preCouponTotal,
@@ -469,6 +498,10 @@ export function useProductCheckout({
       toast.error(msg, { alertRole: false });
       return 'settled';
     }
+    if (usePromoBalance && !pricing.promoUsedPreview) {
+      setSubmitError(sf.errOrderFailed);
+      return 'settled';
+    }
     if (!pricing.availablePayments.some((method) => method.id === paymentMethod)) {
       setSubmitError(sf.checkoutNoPayment);
       toast.error(sf.checkoutNoPayment, { alertRole: false });
@@ -553,7 +586,9 @@ export function useProductCheckout({
         sku: product.slug,
         collector: collector?.id,
         acceptStandby: collector?.standby ? (true as const) : undefined,
-        expectedCents: String(Math.round(pricing.totalAmount * 100)),
+        expectedCents: String(
+          Math.round(pricing.totalAmount * 100) + Math.round(pricing.promoUsedPreview * 100)
+        ),
         saleId: groupId,
         spec_id: activeSpec?.id,
         quantity,
@@ -561,7 +596,11 @@ export function useProductCheckout({
         form,
         payment_method: paymentMethod,
         coupon_code: appliedCoupon?.code,
-        use_promo_balance: usePromoBalance || undefined,
+        promoCents:
+          usePromoBalance && pricing.promoUsedPreview > 0
+            ? String(Math.round(pricing.promoUsedPreview * 100))
+            : undefined,
+        walletCents: mixed && walletPart ? String(Math.round(walletPart * 100)) : undefined,
         custom_inputs: customInputs,
         ...proof,
         turnstile_token: !user && turnstileToken ? turnstileToken : undefined,
@@ -692,7 +731,14 @@ export function useProductCheckout({
     queryPassword,
     setQueryPassword,
     paymentMethod,
-    setPaymentMethod: handleSetPaymentMethod,
+    setPaymentMethod: (id: string) => {
+      setMixed(false);
+      handleSetPaymentMethod(id);
+    },
+    mixed,
+    setMixed,
+    walletPart,
+    allowCredit,
     usePromoBalance,
     setUsePromoBalance,
     customInputs,
@@ -730,6 +776,7 @@ export function useProductCheckout({
     totalSaved: pricing.totalSaved,
     balanceInsufficient: pricing.balanceInsufficient,
     availablePayments: pricing.availablePayments,
+    blockedPayments: pricing.blockedPayments,
     handleApplyCoupon,
     handleRestockSubscribe,
     handleCheckout,

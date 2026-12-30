@@ -1,15 +1,18 @@
 import { sql } from 'drizzle-orm';
 import type { PostgresJsDatabase as Db } from 'drizzle-orm/postgres-js';
 import { z } from 'zod';
+import { externalProviders, paymentRestriction } from '../contracts/payment-policy.ts';
 import { holdRefund } from '../finance/refund-routing.ts';
-import { balance, post } from '../ledger/index.ts';
+import { checkoutHolds } from '../ledger/holds.ts';
+import { post } from '../ledger/index.ts';
 import { cancelCheckout, lockRequest } from './checkout.ts';
+import { holdFunds } from './checkout-holds.ts';
 import { deliverSupply } from './consignment.ts';
 import { type Actor, buy, Conflict } from './index.ts';
 
 export const tender = z
   .strictObject({
-    provider: z.enum(['stripe', 'alipay', 'epay', 'usdt']),
+    provider: z.enum(externalProviders),
     method: z.enum(['alipay', 'wxpay', 'TRC20', 'ERC20', 'BEP20']).optional(),
     cents: z.string().regex(/^[1-9]\d{0,7}$/),
   })
@@ -33,11 +36,13 @@ export function preparePayment(db: Db, { tenant, buyer }: Actor, id: string, inp
     if (!checkout) throw new Conflict('ORDER_FINAL');
     const { provider, cents } = input;
     if (
-      checkout.cart &&
-      (checkout.cart !== id || provider === 'usdt' || provider === 'epay' || cents !== checkout.due)
+      (checkout.cart && checkout.cart !== id) ||
+      paymentRestriction(provider, BigInt(cents), {
+        cart: !!checkout.cart,
+        collector: checkout.collector ? checkout.providers : undefined,
+        due: BigInt(checkout.due),
+      })
     )
-      throw new Conflict('INVALID');
-    if (checkout.collector && (!checkout.providers.includes(provider) || cents !== checkout.due))
       throw new Conflict('INVALID');
     const method = input.method ?? '';
     const [prior] = await tx.execute<{
@@ -46,11 +51,13 @@ export function preparePayment(db: Db, { tenant, buyer }: Actor, id: string, inp
     }>(sql`select request_id as "requestId",cents::text from checkout_payments
       where tenant=${tenant} and buyer=${buyer} and checkout_id=${id} and provider=${provider} and method=${method} and cents=${cents}`);
 
-    if (provider === 'stripe' && BigInt(cents) < 500n) throw new Conflict('INVALID');
     const due = BigInt(checkout.due);
-    if (BigInt(cents) !== due && BigInt(cents) !== due - (await balance(tx, tenant, `wallet:${buyer}`)))
-      throw new Conflict('PRICE_CHANGED');
     if (prior) return prior;
+    if (BigInt(cents) !== due) {
+      const held = (await checkoutHolds(tx, tenant, buyer, id)).find((r) => r.debit === `wallet:${buyer}`);
+      if (!held) await holdFunds(tx, { tenant, buyer }, id, 'wallet', due - BigInt(cents));
+      else if (BigInt(held.cents) !== due - BigInt(cents)) throw new Conflict('PRICE_CHANGED');
+    }
     const bps = z.coerce
       .number()
       .int()

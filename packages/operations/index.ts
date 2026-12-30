@@ -93,6 +93,10 @@ export async function detail(db: Db, tenant: string, id: string) {
   const [row] = await db.execute(sql`select ${summary},p.sku,p.finished_at as finished,p.discount::text,
  p.state='reserved' and p.group_id is null and p.bundle_id is null and p.channel='store' as refundable,
  r.created_at as revoked,o.created_at as "adminRefund",
+ p.instant,p.warranty_days as days,p.asset_revision as "assetVersion",p.price_kind as "priceKind",p.request_id as "checkoutId",
+ (select s.agreement from supply_steps s where (s.tenant,s.buyer,s.request_id,s.retailer)=(p.tenant,p.buyer,p.request_id,p.tenant) order by hop limit 1) as agreement,
+ (select s.batch_id from stock_cards s where s.tenant=p.tenant and s.sku=p.sku and s.order_id=p.id limit 1) as batch,
+ (select coalesce(sum(cents),0)::text from commission_plan where tenant=p.tenant and purchase=p.id) as commission,
  (select action from support_events where tenant=p.tenant and order_id=p.id order by revision desc limit 1) as support,
  (select count(*)::int from support_events where tenant=p.tenant and order_id=p.id and action='replace') as replacements,
  case when p.state='claimed' and p.warranty_days>0 then p.finished_at + p.warranty_days*interval '24 hours' end as warranty

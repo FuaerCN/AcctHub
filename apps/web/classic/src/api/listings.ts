@@ -4,6 +4,30 @@ import { branchSession, ok, post } from './branch';
 import { session } from './orders.api';
 
 const path = '/manage/listings';
+const reason = z.enum([
+  'unavailable',
+  'review',
+  'loss',
+  'source',
+  'emptyStock',
+  'recount',
+  'nearExpiry',
+  'capital',
+  'file',
+  'payment',
+]);
+const readiness = z.object({
+  status: z.enum(['ready', 'risk', 'stop']),
+  reasons: z.array(reason),
+  warnings: z.array(reason),
+  held: z.int(),
+  expiring: z.int(),
+  stock: z.int(),
+  capacity: z.int(),
+  guest: z.boolean(),
+  instant: z.boolean(),
+  fee: z.string(),
+});
 const policy = z.object({
   branch: z.uuid(),
   slug: z.string(),
@@ -49,6 +73,8 @@ type Command =
 export function listingDesk(branch: boolean) {
   const token = branch ? branchSession : session;
   return {
+    readiness: (sku: string, signal: AbortSignal) =>
+      api(readiness, token(), `${path}/${sku}/readiness`, { signal }),
     read: () => api(data, token(), path),
     save: (input: Command) => api(ok, token(), path, post(input)),
     copy: (sku: string, version: number, title: string) =>

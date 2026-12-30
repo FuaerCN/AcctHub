@@ -672,6 +672,13 @@ export default function Supply({
                 </strong>{' '}
                 · {w('samples')} {row.samples} · {w('bad')} {row.bad} ({percent(row.bad, row.samples)})
               </p>
+              {row.pending > 0 ? (
+                <p>{w('verifySupply')}</p>
+              ) : row.bad > 0 || row.attempts > row.imported ? (
+                <p>{w('compare')}</p>
+              ) : row.score === null ? (
+                <p>{w('gather')}</p>
+              ) : null}
               {!row.manual && (
                 <>
                   <p>

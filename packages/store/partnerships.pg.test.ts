@@ -14,14 +14,18 @@ import {
   accept,
   invitation,
   partnershipList,
+  priceDecision,
   propose,
   settleBooks,
+  shopEconomy,
   supplyReturn,
   syncListing,
   terminate,
 } from './partnerships.ts';
 import { previewSale } from './promotions.ts';
 import { snapshot } from './read.ts';
+import { listingReadiness } from './readiness.ts';
+import { applyDuePrices } from './supply-price.ts';
 import { preparePayment, receive } from './tenders.ts';
 
 async function setup() {
@@ -96,6 +100,101 @@ async function setup() {
     throw e;
   }
 }
+
+it('调价须双方确认，生效点后停机不再接旧价单，并发执行只改一次且亏损停售', async () => {
+  const { client, db, close, root, a, b, source, sign } = await setup();
+  try {
+    const { id, sku } = await sign(a, root, source, '5000', '6500');
+    const check = () => listingReadiness(db, root, sku, ['alipay'], async () => undefined);
+    expect(await check()).toMatchObject({ status: 'stop', reasons: ['capital'], stock: 1, capacity: 0 });
+    expect(await shopEconomy(db, root, 30)).toMatchObject({
+      gap: '5000',
+      available: '0',
+      affected: 1,
+      profit: '0',
+    });
+    await expect(shopEconomy(db, { ...root, role: 'member' }, 30)).rejects.toThrow('FORBIDDEN');
+    await expect(listingReadiness(db, b, sku, [], async () => undefined)).rejects.toThrow('NOT_FOUND');
+    await post(db, root.tenant, `fund:${root.buyer}`, 'cash', `wallet:${root.buyer}`, 6500n);
+    expect(await check()).toMatchObject({ status: 'ready', stock: 1, capacity: 1 });
+    const quote = {
+      action: 'quote' as const,
+      prior: '5000',
+      cents: '7000',
+      starts: new Date(Date.now() + 3600000).toISOString(),
+    };
+    await expect(priceDecision(db, root, id, quote)).rejects.toThrow('FORBIDDEN');
+    await priceDecision(db, a, id, quote);
+    const [revision] = await client`select id from supply_price_changes where agreement=${id}`;
+    const cmd = { action: 'approve' as const, id: String(revision.id) };
+    await expect(priceDecision(db, a, id, cmd)).rejects.toThrow('FORBIDDEN');
+    await expect(priceDecision(db, b, id, cmd)).rejects.toThrow('STALE');
+    expect((await partnershipList(db, root)).contracts[0].adjustment).toMatchObject({
+      spread: '-500',
+      state: 'pending',
+    });
+    expect((await partnershipList(db, a)).contracts[0].adjustment).toMatchObject({ spread: null });
+    await priceDecision(db, root, id, cmd);
+    await expect(priceDecision(db, root, id, cmd)).rejects.toThrow('STALE');
+    await applyDuePrices(db, root.tenant);
+    expect(await check()).toMatchObject({ status: 'ready', capacity: 1 });
+    await client`update supply_price_changes set starts=now()-interval '1 minute' where agreement=${id}`;
+    await client`update supply_agreements set expires=now()-interval '1 minute' where id=${id}`;
+    expect(await check()).toMatchObject({ status: 'stop', capacity: 0 });
+    const [before] = await client`select version from offers where tenant=${root.tenant} and sku=${sku}`;
+    await Promise.all([applyDuePrices(db, root.tenant), applyDuePrices(db, a.tenant)]);
+    expect(
+      await client`select published,price::text,cost::text,version from offers where tenant=${root.tenant} and sku=${sku}`
+    ).toMatchObject([{ published: false, price: '6500', cost: '7000', version: Number(before.version) + 1 }]);
+    expect(await client`select state from supply_price_changes where agreement=${id}`).toMatchObject([
+      { state: 'paused' },
+    ]);
+    // 新成本 70 元既高于标价 65 元，也超过独立经营余额 65 元，两项均应提示。
+    expect(await check()).toMatchObject({ status: 'stop', reasons: ['loss', 'capital'], capacity: 0 });
+  } finally {
+    await close();
+  }
+});
+
+it('立即调价不改变已预留的采购成本与履约', async () => {
+  const { client, db, scoped, close, root, a, customer, source, sign } = await setup();
+  try {
+    const { id, sku } = await sign(a, root, source, '5000', '6500');
+    for (const actor of [root, customer])
+      await post(db, root.tenant, `fund:${actor.buyer}`, 'cash', `wallet:${actor.buyer}`, 6500n);
+    const input = { sku, instant: true, requestId: randomUUID(), expectedCents: '6500' };
+    await withTenant(root.tenant, () => openCheckout(scoped, customer, input));
+    expect(await shopEconomy(db, root, 7)).toMatchObject({
+      available: '1500',
+      frozen: '5000',
+      profit: '0',
+      gap: '0',
+    });
+    await priceDecision(db, a, id, { action: 'quote', prior: '5000', cents: '5100', starts: null });
+    const [revision] = await client`select id from supply_price_changes where agreement=${id}`;
+    await priceDecision(db, root, id, { action: 'approve', id: String(revision.id) });
+    const order = await withTenant(root.tenant, () => buy(scoped, customer, input));
+    expect(order.state).toBe('claimed');
+    expect(
+      await client`select cost::text from purchases where id=${order.id} and tenant=${root.tenant}`
+    ).toMatchObject([{ cost: '5000' }]);
+    expect(
+      await client`select cost::text from offers where tenant=${root.tenant} and sku=${sku}`
+    ).toMatchObject([{ cost: '5100' }]);
+    expect(await shopEconomy(db, root, 7)).toMatchObject({
+      sales: '6500',
+      merchandise: '5000',
+      profit: '1500',
+      frozen: '0',
+      topups: '0',
+      payable: '5000',
+    });
+    expect(await shopEconomy(db, a, 90)).toMatchObject({ sales: '5000', profit: '2000', receivable: '5000' });
+    expect(await inspect(db, root.tenant)).toMatchObject({ count: 0 });
+  } finally {
+    await close();
+  }
+});
 
 it('同级签约与主站反向采购，50、65、90 逐层核算，撤权后继续完成原预留且仅有一笔交付', async () => {
   const { client, db, scoped, close, root, a, b, customer, source, sign } = await setup();

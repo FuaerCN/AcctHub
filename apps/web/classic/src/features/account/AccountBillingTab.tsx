@@ -4,6 +4,7 @@
 
 import { CreditCard, Loader2, Wallet } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { OrderStatus } from '../../components/OrderStatus';
 import { useAccountI18n } from '../../i18n/namespaces/account';
 import { handleRovingTabKeyDown } from '../../lib/uiHelpers';
 import { useAccountOrdersQuery, useAccountTransactionsQuery } from '../../queries/account.queries';
@@ -252,17 +253,19 @@ export function AccountBillingTab() {
                               : 'var(--success)',
                       }}
                     >
-                      {order.status === 'refunded'
-                        ? acc.statusRefunded
-                        : order.status === 'fulfillment_failed'
-                          ? acc.statusDeliveryFailed
-                          : order.status === 'risk_review'
-                            ? acc.statusRiskReview
-                            : order.status === 'grouping'
-                              ? acc.statusGrouping
-                              : order.status === 'delivered'
-                                ? acc.statusDelivered
-                                : acc.statusProcessing}
+                      {order.status === 'refunded' ? (
+                        <OrderStatus order={order} />
+                      ) : order.status === 'fulfillment_failed' ? (
+                        acc.statusDeliveryFailed
+                      ) : order.status === 'risk_review' ? (
+                        acc.statusRiskReview
+                      ) : order.status === 'grouping' ? (
+                        acc.statusGrouping
+                      ) : order.status === 'delivered' ? (
+                        acc.statusDelivered
+                      ) : (
+                        acc.statusProcessing
+                      )}
                     </span>
                   </td>
                   <td

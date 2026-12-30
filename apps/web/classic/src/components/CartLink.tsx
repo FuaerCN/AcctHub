@@ -23,7 +23,6 @@ export function CartLink({ product, ...props }: CartProps & { product?: Product 
   const add =
     product &&
     product.available_stock > 0 &&
-    !product.allow_card_selection &&
     (!product.require_login || props.user) &&
     !rows.some((r) => r.sku === product.slug);
   return (

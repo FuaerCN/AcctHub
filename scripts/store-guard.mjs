@@ -191,6 +191,7 @@ const writers = {
   prepurchase_policies: ['packages/store'],
   prepurchase_receipts: ['packages/store'],
   supply_agreements: ['packages/store'],
+  supply_price_changes: ['packages/store'],
   capital_moves: ['packages/store'],
   branch_capital: ['packages/store'],
   wallet_carts: ['packages/store'],
@@ -265,6 +266,7 @@ const writers = {
   stock_cards: ['packages/store', 'packages/support'],
 };
 const extraReaders = {
+  supply_steps: ['packages/operations'],
   integration_deliveries: ['packages/store'],
   member_password_changes: ['packages/audit'],
   stock_access_events: ['packages/audit'],

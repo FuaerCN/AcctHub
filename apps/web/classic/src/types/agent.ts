@@ -19,6 +19,7 @@ export type AgentWithdrawalRecord = AgentWithdrawalRecordDto;
 
 export interface UserProfile extends Omit<AuthUserDto, 'site_agent_id' | 'total_recharged'> {
   buyer?: string;
+  hold?: { id: string; title: string; wallet: number; promo: number };
   site_agent_id?: number;
   total_recharged?: number;
   agent?: AgentInfo | null;

@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { z } from 'zod';
+import { stripeActivity, stripeMerchant } from '../../packages/contracts/stripe-activity';
 import { askDecision } from './decision';
 import { type Props, post } from './fields';
 import { api, issue } from './shop';
@@ -8,7 +9,7 @@ import { api, issue } from './shop';
 const labels: Record<string, string[]> = {
   'zh-CN': [
     '渠道日结核对',
-    '只接受完整 UTC 日结单，最多一万行。仅核对，不调账。',
+    '完整 UTC 日结 JSON 或 Stripe CSV，最多一万行。预览只读，正式核对按匹配的手续费记账。',
     '核对',
     '本地 / 渠道',
     '差异',
@@ -18,7 +19,7 @@ const labels: Record<string, string[]> = {
   ],
   'zh-TW': [
     '渠道日結核對',
-    '只接受完整 UTC 日結單，最多一萬行。僅核對，不調帳。',
+    '完整 UTC 日結 JSON 或 Stripe CSV，最多一萬行。預覽唯讀，正式核對依匹配的手續費記帳。',
     '核對',
     '本地 / 渠道',
     '差異',
@@ -28,7 +29,7 @@ const labels: Record<string, string[]> = {
   ],
   en: [
     'Settlement checks',
-    'Complete UTC day only, up to 10,000 entries. No funds are moved.',
+    'One UTC day, JSON or Stripe CSV, up to 10,000 rows. Preview is read-only. Comparing posts matched fees.',
     'Compare',
     'Local / Provider',
     'Differences',
@@ -38,7 +39,7 @@ const labels: Record<string, string[]> = {
   ],
   ja: [
     '日次照合',
-    'UTC 日単位の全明細のみ、最大1万件。残高は変更されません。',
+    'UTC 1日分の JSON または Stripe CSV、最大1万件。プレビューは読み取り専用です。照合で一致した手数料を計上します。',
     '照合',
     '内部 / 外部',
     '差異',
@@ -48,7 +49,7 @@ const labels: Record<string, string[]> = {
   ],
   ko: [
     '일별 대사',
-    'UTC 하루 전체 내역 최대 1만 건. 잔액은 변경되지 않습니다.',
+    'UTC 하루 전체 JSON 또는 Stripe CSV, 최대 1만 건. 미리보기는 읽기 전용이며 비교 시 일치하는 수수료가 기록됩니다.',
     '비교',
     '내부 / 외부',
     '차이',
@@ -134,6 +135,65 @@ const periods: Record<string, string[]> = {
     '첫 기간에 첫 기장을 포함하고 이후 연속으로 지정하세요. 최대 366일입니다.',
   ],
 };
+const imports: Record<string, string[]> = {
+  'zh-CN': [
+    'Stripe 商户账号',
+    '预览差异',
+    '手续费不符',
+    '已确认该 UTC 日单据完整。正式核对会登记匹配的渠道手续费。',
+    'Stripe 余额活动明细 CSV，仅支持单日人民币收款及退款。原始文件仅在本地解析。',
+    '人民币分',
+    '重复流水，请检查原始账单。',
+  ],
+  'zh-TW': [
+    'Stripe 商戶帳號',
+    '預覽差異',
+    '手續費不符',
+    '已確認該 UTC 日單據完整。正式核對將登記匹配的通路手續費。',
+    'Stripe 餘額活動明細 CSV，限單日人民幣收款及退款。原始檔案僅在本機解析。',
+    '人民幣分',
+    '流水重複，請檢查原始帳單。',
+  ],
+  en: [
+    'Stripe account',
+    'Preview differences',
+    'Fee differs',
+    'I confirm this file covers the complete UTC day.',
+    'Stripe itemized balance activity CSV, one day of CNY charges and refunds. The raw file is parsed locally.',
+    'CNY cents',
+    'Duplicate receipt. Check the source file.',
+  ],
+  ja: [
+    'Stripe アカウント',
+    '差異をプレビュー',
+    '手数料不一致',
+    'UTC 1日分がすべて含まれることを確認しました。照合時に一致した手数料が記録されます。',
+    'Stripe 残高の取引明細 CSV。人民元の支払いと返金の1日分のみ。元ファイルは端末内で解析します。',
+    '人民元の分',
+    '取引が重複しています。元ファイルをご確認ください。',
+  ],
+  ko: [
+    'Stripe 계정',
+    '차이 미리보기',
+    '수수료 불일치',
+    'UTC 하루 전체 내역을 확인했습니다. 비교 시 일치하는 수수료가 기록됩니다.',
+    'Stripe 잔액 활동 상세 CSV. 하루치 위안화 결제 및 환불만 지원합니다. 원본은 기기에서 처리합니다.',
+    '위안화 펀',
+    '중복 거래입니다. 원본을 확인하세요.',
+  ],
+};
+const sample = z.object({
+  code: z.enum(['local', 'external', 'amount', 'fee']),
+  key: z.string(),
+  local: z.string().nullable(),
+  external: z.string().nullable(),
+});
+const summary = z.object({
+  local: z.number(),
+  external: z.number(),
+  issues: z.number(),
+  samples: z.array(sample),
+});
 const outcome = z.enum(['ready', 'blocked', 'closed']);
 const path = '/finance/statements';
 const payload = z.object({
@@ -163,15 +223,11 @@ const payload = z.object({
     })
   ),
   items: z.array(
-    z.object({
+    summary.extend({
       id: z.uuid(),
       at: z.string(),
       day: z.string(),
       channel: z.string(),
-      local: z.number(),
-      external: z.number(),
-      issues: z.number(),
-      samples: z.array(z.object({ code: z.enum(['local', 'external', 'amount']), key: z.string() })),
     })
   ),
 });
@@ -179,6 +235,10 @@ export function Statements({ lang, t, session }: Props & { lang: string }) {
   const [show, setShow] = useState(false);
   const [file, setFile] = useState<File>();
   const [title, help, run, counts, issues, local, external, amount] = labels[lang] ?? labels.en;
+  const [merchant, setMerchant] = useState('');
+  const [complete, setComplete] = useState(false);
+  const csv = !!file?.name.toLowerCase().endsWith('.csv');
+  const [account, previewLabel, fee, confirm, guide, unit, duplicate] = imports[lang] ?? imports.en;
   const q = useQuery({ queryKey: ['statements'], enabled: show, queryFn: () => api(payload, session, path) });
   const [
     review,
@@ -214,19 +274,55 @@ export function Statements({ lang, t, session }: Props & { lang: string }) {
     onSettled: () => q.refetch(),
   });
   const latest = q.data?.checks[0];
-  const check = useMutation({
-    mutationFn: async (f: File) => {
-      if (f.size > 4000000) throw new Error('INVALID');
-      let input: unknown;
-      try {
-        input = JSON.parse(await f.text());
-      } catch {
-        throw new Error('INVALID');
-      }
-      return api(z.object({ issues: z.number() }), session, path, post(input));
+  async function normalized() {
+    if (!file || !q.data || file.size > 4000000) throw new Error('INVALID');
+    try {
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+      return csv ? stripeActivity(text, q.data.tenant, merchant) : (JSON.parse(text) as unknown);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'DUPLICATE') throw error;
+      throw new Error('INVALID');
+    }
+  }
+  const preview = useMutation({
+    mutationFn: async () => {
+      const input = await normalized();
+      const info = z.object({ day: z.iso.date(), channel: z.string() }).safeParse(input);
+      if (!info.success) throw new Error('INVALID');
+      return { ...info.data, ...(await api(summary, session, `${path}?preview=1`, post(input))) };
     },
-    onSuccess: () => q.refetch(),
   });
+  const check = useMutation({
+    mutationFn: async () => api(z.object({ issues: z.number() }), session, path, post(await normalized())),
+    onSuccess: () => {
+      setComplete(false);
+      preview.reset();
+      return q.refetch();
+    },
+  });
+  const running = check.isPending || preview.isPending;
+  const invalid = !file || !q.data || running || (csv && !stripeMerchant.safeParse(merchant).success);
+  const error = check.error ?? preview.error ?? q.error;
+  function reset() {
+    setComplete(false);
+    check.reset();
+    preview.reset();
+  }
+  function discrepancies(r: z.infer<typeof summary>) {
+    return (
+      <>
+        <p>
+          {counts} · {r.local} / {r.external} · {issues} {r.issues}
+        </p>
+        {r.samples.map((s) => (
+          <p key={s.code + s.key}>
+            {{ local, external, amount, fee }[s.code]} · <code>{s.key}</code> · {s.local ?? '—'} /{' '}
+            {s.external ?? '—'} {unit}
+          </p>
+        ))}
+      </>
+    );
+  }
   return (
     <details onToggle={(e) => setShow(e.currentTarget.open)}>
       <summary>{title}</summary>
@@ -234,18 +330,63 @@ export function Statements({ lang, t, session }: Props & { lang: string }) {
       <code>{q.data?.tenant}</code>
       <input
         type="file"
-        accept=".json"
+        accept=".json,.csv"
         aria-label={title}
         onChange={(e) => {
           setFile(e.target.files?.[0]);
-          check.reset();
+          reset();
         }}
-        disabled={check.isPending}
+        disabled={running}
       />
-      <button type="button" disabled={!file || check.isPending} onClick={() => file && check.mutate(file)}>
+      {csv && (
+        <>
+          <p>{guide}</p>
+          <label>
+            {account}
+            <input
+              type="text"
+              autoComplete="off"
+              value={merchant}
+              maxLength={80}
+              disabled={running}
+              onChange={(e) => {
+                setMerchant(e.target.value.trim());
+                reset();
+              }}
+            />
+          </label>
+        </>
+      )}
+      <button type="button" disabled={invalid} onClick={() => preview.mutate()}>
+        {previewLabel}
+      </button>
+      {preview.data && (
+        <article role="status">
+          <strong>
+            {preview.data.day} UTC · {preview.data.channel}
+          </strong>
+          {discrepancies(preview.data)}
+        </article>
+      )}
+      {csv && preview.data && (
+        <label>
+          <input
+            type="checkbox"
+            checked={complete}
+            disabled={running}
+            onChange={(e) => setComplete(e.target.checked)}
+          />
+          {confirm}
+        </label>
+      )}
+      <button
+        type="button"
+        disabled={invalid || (csv && (!complete || !preview.data))}
+        onClick={() => check.mutate()}
+      >
         {run}
       </button>
-      {(check.error || q.error) && <p role="alert">{t[issue(check.error ?? q.error ?? new Error())]}</p>}
+      {error && <p role="alert">{error.message === 'DUPLICATE' ? duplicate : t[issue(error)]}</p>}
       {q.data && (
         <section>
           <h3>{review} · UTC</h3>
@@ -319,14 +460,7 @@ export function Statements({ lang, t, session }: Props & { lang: string }) {
             {r.day} · {r.channel}
           </strong>
           <small>{r.at}</small>
-          <p>
-            {counts} · {r.local} / {r.external} · {issues} {r.issues}
-          </p>
-          {r.samples.map((s) => (
-            <p key={s.key}>
-              {{ local, external, amount }[s.code]} · <code>{s.key}</code>
-            </p>
-          ))}
+          {discrepancies(r)}
         </article>
       ))}
     </details>

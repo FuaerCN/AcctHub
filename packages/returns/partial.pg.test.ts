@@ -8,6 +8,7 @@ import { inspect } from '../finance/reconcile.ts';
 import { FinanceConflict, reverse } from '../finance/reversals.ts';
 import { localRows } from '../finance/statements.ts';
 import { balance, post } from '../ledger/index.ts';
+import { orderFunds } from '../operations/desk.ts';
 import { reserveCart } from '../store/cart.ts';
 import { cancelCheckout, currentCheckout, openCheckout } from '../store/checkout.ts';
 import { type Actor, buy, finish } from '../store/index.ts';
@@ -298,6 +299,24 @@ it('同商户合并收款，取消释放整组，一笔回执按行分摊费用�
     await client`select id,price::text,estimated_fee::int as fee,state from purchases where tenant=${tenant} and request_id in (${head},${rows[1].requestId}) order by sku`;
   expect(sales.map((r) => r.state)).toEqual(['claimed', 'claimed']);
   expect(sales[0].fee + sales[1].fee).toBe(9);
+  await client`insert into processing_fees(tenant,channel,reference,topup,kind,cents)
+  values(${tenant},'alipay',${trade},${id},'payment',9)`;
+  for (const sale of sales) {
+    const facts = await orderFunds(db, tenant, sale.id);
+    expect(facts?.order).toMatchObject({ processing: String(sale.fee), channelTotal: '803', cart: head });
+    const [share] =
+      await client`select coalesce(sum(cents),0)::text as amount from commission_plan where tenant=${tenant} and purchase=${sale.id}`;
+    expect(facts?.order.fee).toBe('201');
+    expect(facts?.entries[0].contribution).toBe(
+      String(
+        BigInt(sale.price) -
+          BigInt(String(facts?.order.cost)) -
+          BigInt(sale.fee) -
+          201n -
+          BigInt(share.amount)
+      )
+    );
+  }
   const send = vi.fn(async (r: Row) => ({ state: 'succeeded' as const, receipt: r.request_no }));
   for (const sale of sales) {
     await expect(reverse(db, f.owner, sale.id, '错误整退')).rejects.toThrow(FinanceConflict);

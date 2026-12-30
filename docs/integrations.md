@@ -50,7 +50,14 @@ UNION SELECT max(version) FROM card_rotations GROUP BY tenant;
 | epay    | 配置商户标识 | trade_no                     | refund_no                        |
 | usdt    | 网络名       | 交易哈希与事件序号用冒号拼接 | 退款交易哈希与事件序号用冒号拼接 |
 
-链上哈希使用小写且无 0x 前缀。最近 30 次结果展示笔数与差异数，每批保留至多 20 个差异样本，标识取 `SHA256(JSON.stringify([merchant,kind,receipt]))` 十六进制前 16 位。local 表示仅本地有，external 表示仅渠道有，amount 表示金额不同。按原渠道流水复核。核对不调账，完整性声明仍需由上游保证。
+链上哈希使用小写且无 0x 前缀。最近 30 次结果展示笔数与差异数，每批保留至多 20 个差异样本，标识取 `SHA256(JSON.stringify([merchant,kind,receipt]))` 十六进制前 16 位。local 表示仅本地有，external 表示仅渠道有，amount 表示金额不同。按原渠道流水复核。fee 表示手续费与已登记值不同。差异行按本地和渠道顺序列出整数分，缺失一侧标记为横线。预览不写账。正式核对仅在所有流水与既有手续费均匹配后登记新费用，不自动改写原始凭证。完整性声明仍需由上游保证。
+
+### Stripe 原始明细
+
+1. 从 [Stripe 余额报告](https://docs.stripe.com/reports/balance) 下载单商户单个 UTC 自然日的 Balance change from activity 明细 CSV。选择英文列名，包含 `created_utc`、`reporting_category`、`payment_intent_id`、`source_id`、`currency`、`gross`、`fee` 和 `net`。仅接收 UTF-8、人民币结算、仅含成功收款与退款的非空明细。原始时间需为 UTC，格式如 `2025-01-01 08:30:00`。
+2. 核对商户账号并填入 `acct_` 开头的签约标识。选择文件，先预览本地与渠道的单边缺失、金额和手续费差异。浏览器本地读取 CSV 并只上传必要的日结字段，商品备注等额外列不上传。商户需自行核实导出数据完整且属于该账号。
+3. 收款使用 `payment_intent_id`，退款使用 `source_id` 的退款编号。金额按元精确换算为分，收款为正数，退款为负数，费用为非负数，净额等于毛额减费用。遇到重复、跨日、非人民币、争议、其他类别或净额不平，拒绝整份导入。多商户、空单及不满足上述条件的渠道使用经过核实的完整日结 JSON，不能删除异常行后将剩余数据当成整日账单。
+4. 使用受控 HTTPS 数据源自动拉取时，在 `STATEMENT_FEEDS` 的 Stripe 项中添加 `stripeActivityMerchant` 并填写签约标识。数据源须按请求日期返回完整原始 CSV。该选项复用现有每小时任务和只允许昨日 UTC 数据的校验，并非直接调用 Stripe 商户接口。手动与自动提交同样通过日结核对，差异需先由商家核实。
 
 ## 登录、邮件和审计
 

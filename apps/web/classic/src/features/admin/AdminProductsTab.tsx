@@ -7,7 +7,7 @@ import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { formatWarrantyTypeShort } from '../../../shared/domain/warranty';
 import { BrandBadge } from '../../components/BrandIcon';
 import { openConfirm } from '../../components/ConfirmDialog';
-import { ListingDesk } from '../../components/ListingDesk';
+import { ListingCheck, ListingDesk } from '../../components/ListingDesk';
 import { SupplyMarket } from '../../components/SupplyMarket';
 import { PaginationBar } from '../../components/ui/PaginationBar';
 import { fmt } from '../../i18n';
@@ -204,6 +204,7 @@ export function AdminProductsTab({
                           <span>{fmt(act.prodSoldCount, { count: p.sales_count })}</span>
                           <span>{fmt(act.prodSortOrder, { order: p.sort_order })}</span>
                         </div>
+                        <ListingCheck sku={p.slug} />
                       </div>
                     </div>
                   </td>
