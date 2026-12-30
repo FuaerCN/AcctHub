@@ -19,6 +19,7 @@ try {
   );
   const env = {
     ...isolated,
+    ACCT_FRAME_LOAD: process.argv.includes('--frame-load') ? '1' : '0',
     STORE_RUNTIME_PASSWORD: randomBytes(32).toString('hex'),
     STORE_CARD_KEYS: JSON.stringify({
       1: randomBytes(32).toString('hex'),

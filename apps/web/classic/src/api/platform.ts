@@ -237,8 +237,10 @@ export function directory(
   }));
   return { items, bootstrap, offers, tree };
 }
-// 同一会话内只合并在途的游客请求。完成、失败或身份切换后重新读取。
-let pendingGuest: { scope: string; request: ReturnType<typeof readGuestDirectory> } | undefined;
+// 同一会话内只合并在途的目录请求。完成、失败或身份切换后重新读取。
+let pending:
+  | { scope: string; session: string | null; request: ReturnType<typeof readGuestDirectory> }
+  | undefined;
 export async function loadDirectory() {
   const scope = getAuthScope();
   const session = getAuthToken();
@@ -247,22 +249,26 @@ export async function loadDirectory() {
       throw new DOMException('会话已变更', 'AbortError');
   };
 
-  if (!session) {
-    if (pendingGuest?.scope === scope) return pendingGuest.request;
-    const request = readGuestDirectory(assertCurrent);
-    pendingGuest = { scope, request };
-    try {
-      return await request;
-    } finally {
-      if (pendingGuest?.request === request) pendingGuest = undefined;
-    }
+  if (pending?.scope === scope && pending.session === session) {
+    const result = await pending.request;
+    assertCurrent();
+    return result;
   }
+  const request = session ? readMemberDirectory(session, assertCurrent) : readGuestDirectory(assertCurrent);
+  pending = { scope, session, request };
+  try {
+    const result = await request;
+    assertCurrent();
+    return result;
+  } finally {
+    if (pending?.request === request) pending = undefined;
+  }
+}
+async function readMemberDirectory(session: string, assertCurrent: () => void) {
   const store = await api(catalog, session, '/store');
-  const { pickRules } = await import('./selection');
-  assertCurrent();
-  const pick = await pickRules(session);
   assertCurrent();
   const { slug } = await api(person, session, '/auth/me');
+  assertCurrent();
   const info = await api(
     z.object({
       brand: z.string(),
@@ -274,17 +280,7 @@ export async function loadDirectory() {
     `/shops/${slug}`
   );
   const result = directory(
-    [
-      ...store.offers,
-      ...pick.map((row) => ({
-        sku: row.sku,
-        kind: 'card' as const,
-        title: row.title,
-        price: row.price,
-        available: row.choices?.length ?? 0,
-        selection: true,
-      })),
-    ],
+    [...store.offers, ...store.selections.map((row) => ({ ...row, selection: true }))],
     info.brand || 'AcctHub',
     info.announcement,
     info.sections ?? [],

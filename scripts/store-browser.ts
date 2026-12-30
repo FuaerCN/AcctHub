@@ -60,6 +60,22 @@ async function checkLayout(page: Page, label: string) {
   });
   expect(overflow, label).toEqual([]);
 }
+// 等页面完成字体加载与连续绘制，单独报告渲染停顿，不把它算作点击失败。
+async function rendered(page: Page) {
+  await page.waitForFunction(
+    async () => {
+      await document.fonts.ready;
+      if (document.visibilityState !== 'visible') return false;
+      const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
+      const a = await frame();
+      const b = await frame();
+      return b > a && b - a < 250;
+    },
+    undefined,
+    { timeout: 6000 }
+  );
+}
+
 async function languagesAt(page: Page, stage: 'login' | 'buy') {
   const closeAccess = async () => {
     const dialog = page.locator('#access:modal');
@@ -81,7 +97,8 @@ async function languagesAt(page: Page, stage: 'login' | 'buy') {
       if (stage === 'login') {
         await expect(page.locator('#auth-submit')).toHaveText(login);
       } else {
-        await page.getByRole('button', { name: buy, exact: true }).click();
+        await rendered(page);
+        await page.getByRole('button', { name: buy, exact: true }).click({ timeout: 6000 });
         const modal = page.getByRole('dialog');
         await expect(modal).toHaveAccessibleName(`${buy} · ${title}`);
         await expect(modal).toContainText('12.90');
@@ -160,6 +177,27 @@ try {
       page.on('pageerror', (e) => errors.push(e.message));
       page.setDefaultTimeout(15000);
       await page.goto(`http://127.0.0.1:${addr.port}/`);
+      // 在本地测试页限定单线程负载，最多持续一分钟，页面跳转自动释放。
+      const load =
+        project === 'webkit' && process.env.ACCT_FRAME_LOAD === '1'
+          ? await page.evaluateHandle(() => {
+              const start = performance.now();
+              let last = start;
+              let worst = 0;
+              let frames = 0;
+              function busy() {
+                const now = performance.now();
+                worst = Math.max(worst, now - last);
+                last = now;
+                frames++;
+                if (now - start > 60000) return;
+                while (performance.now() - now < 28) Math.sqrt(performance.now());
+                requestAnimationFrame(busy);
+              }
+              requestAnimationFrame(busy);
+              return () => ({ frames, worst });
+            })
+          : undefined;
       await page.click('.sign');
       await page.fill('[name=slug]', slug);
       if (project === 'webkit') {
@@ -181,6 +219,12 @@ try {
       await page.click('#auth-submit');
       await page.locator('#nav-store').click();
       await languagesAt(page, 'buy');
+      if (load) {
+        const stats = await load.evaluate((read) => read());
+        await load.dispose();
+        expect(stats.frames).toBeGreaterThan(10);
+        console.log('WebKit 负载帧数及最大帧间隔毫秒', stats.frames, stats.worst);
+      }
       // 服务器已提交但浏览器未收到回执，刷新后只允许重试原请求。
       const requests: string[] = [];
       page.on('request', (req) => {
@@ -276,7 +320,8 @@ try {
       const openDetail = page.locator(`[data-detail="${claimed}"]`);
       await expect(openDetail).toHaveAccessibleName('订单详情');
       await openDetail.scrollIntoViewIfNeeded();
-      await openDetail.click();
+      await rendered(page);
+      await openDetail.click({ timeout: 6000 });
       const detail = page.locator('#order-detail');
       await expect(detail).toContainText('付款明细');
       await detail.getByText('交付快照').click();

@@ -49,8 +49,7 @@ async function quote(id: number | undefined, code: string, signal?: AbortSignal)
 export const storefrontApi = {
   bootstrap: async (_bypassCache = false) => {
     const { bootstrap } = await loadDirectory();
-    bootstrap.announcements.unshift(...(await content()).announcements);
-    return bootstrap;
+    return { ...bootstrap, announcements: [...(await content()).announcements, ...bootstrap.announcements] };
   },
   listProducts: async ({ category, q, tag }: { category?: string; q?: string; tag?: string }) => {
     const { items } = await loadDirectory();

@@ -7,8 +7,17 @@ import { orderFields } from './promotions.ts';
 export async function snapshot(db: PostgresJsDatabase, { tenant, buyer }: Actor) {
   return await db.transaction(
     async (tx) => {
-      const [wallet] = await tx.execute<{ amount: string; due: number }>(
+      const [wallet] = await tx.execute<{
+        amount: string;
+        due: number;
+        selections: { sku: string; kind: 'card'; title: string; price: string; available: number }[];
+      }>(
         sql`select coalesce((select cents::text from ledger_balances where tenant=${tenant} and account=${`wallet:${buyer}`}), '0') as amount,
+          coalesce((select jsonb_agg(jsonb_build_object('sku',o.sku,'kind','card','title',o.title,'price',o.price::text,
+            'available',(select count(*) from (select 1 from sellable_cards c where c.tenant=o.tenant and c.sku=o.sku limit 100) stock))
+            order by r.created_at desc,r.id)
+            from pricing_rules r join offers o using(tenant,sku)
+            where r.tenant=${tenant} and r.retired_at is null and r.mode='pick' and o.published and o.restricted and o.price>=o.cost),'[]'::jsonb) as selections,
           (select count(*)::int from seat_terms s join purchases p on p.tenant=s.tenant and p.id=s.order_id
             where s.tenant=${tenant} and p.buyer=${buyer} and p.channel='store' and p.state='claimed'
             and s.expires_at>now() and s.expires_at<=now()+interval '7 days'
@@ -23,6 +32,7 @@ export async function snapshot(db: PostgresJsDatabase, { tenant, buyer }: Actor)
       return {
         checkout: await currentCheckout(tx, { tenant, buyer }),
         balance: wallet.amount,
+        selections: wallet.selections,
         due: wallet.due,
         offers,
         orders,

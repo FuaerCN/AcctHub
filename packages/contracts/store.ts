@@ -79,6 +79,7 @@ export const checkout = product.omit({ price: true }).extend({
   warrantyDays: z.number().int(),
 });
 export const catalog = z.object({
+  selections: z.array(product.extend({ kind: z.literal('card'), available: z.int().min(0).max(100) })),
   checkout: checkout.nullable(),
   due: z.number().int().nonnegative(),
   balance: cents,

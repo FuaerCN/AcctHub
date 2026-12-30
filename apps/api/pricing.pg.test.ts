@@ -111,14 +111,18 @@ it('阶梯批发整批扣款，重放绑定数量和总价，余额不足时无�
 
 it('指定编号只交付对应卡密，重放不能换号', async () => {
   const codes = [randomUUID(), randomUUID()];
-  const { user, set, buy } = await setup({ codes });
+  const { sku, user, set, buy } = await setup({ codes });
   const { id } = (await (await set({ mode: 'pick' })).json()) as { id: string };
   const { items } = (await (await user('pricing')).json()) as { items: { choices: string[] }[] };
   const [a, b] = items[0].choices;
+  const selection = async () => ((await (await user('store')).json()) as { selections: unknown }).selections;
+  const summary = { sku, title: expect.any(String), price: '200', kind: 'card', available: 2 };
+  expect(await selection()).toEqual([summary]);
   const requestId = randomUUID();
   const sale = (await (await buy(id, { requestId, selection: b })).json()) as { orders: string[] };
   expect(await (await user(`orders/${sale.orders[0]}/card`)).json()).toEqual({ code: codes[1] });
   expect(await (await buy(id, { requestId, selection: a })).json()).toEqual({ code: 'REQUEST_CHANGED' });
+  expect(await selection()).toEqual([{ ...summary, available: 1 }]);
   expect((await buy(id, { selection: b })).status).toBe(409);
 });
 
